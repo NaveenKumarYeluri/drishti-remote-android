@@ -7,7 +7,7 @@ every milestone so the next session does not have to rediscover the state.
 ## 1. What we are building
 
 The **Android controller** for Drishti Remote. It connects to a Drishti Remote host (Windows app in
-`C:\Users\Naveen\Videos\windows-remote-access-application`, upstream
+the sibling `../windows-remote-access-application` checkout, upstream
 `NaveenKumarYeluri/drishti-remote`) and provides a modern remote-desktop experience.
 
 - **v1 scope:** controller only. Android-as-host is a later milestone.
@@ -112,8 +112,8 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
     first preview: tag `v0.1.0-preview.1` (run `50728924607`) produced a signed prerelease with
     `DrishtiRemote-android-0.1.0-preview.1.apk` + `.sha256`; `apksigner` cert SHA-256
     `AF:80:0C:D9:...:F7:83:26`.
-  - Release keystore backup + credentials live outside git at
-    `C:\Users\Naveen\keystores\drishti-remote-android\`; GitHub repo secrets
+  - Release keystore backup + credentials live outside git in an offline owner backup folder
+    (never inside the repo); GitHub repo secrets
     `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`drishti-release`),
     `ANDROID_KEY_PASSWORD` are set.
   - `:core` has crypto, protocol codecs, controller handshake, `SecureSession`, TCP/relay
