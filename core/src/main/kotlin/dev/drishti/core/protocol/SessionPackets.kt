@@ -1,0 +1,166 @@
+package dev.drishti.core.protocol
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+
+enum class PacketKind(val code: Int) {
+    VideoFrame(1),
+    Control(2),
+    Clipboard(3),
+    FileChunk(4),
+}
+
+data class VideoFramePacket(
+    val width: Int,
+    val height: Int,
+    val x: Int = 0,
+    val y: Int = 0,
+    val format: Int = FORMAT_JPEG,
+    val frameId: Int = 0,
+    val timestampMs: Long = 0L,
+    val data: ByteArray = ByteArray(0),
+) {
+    companion object {
+        const val FORMAT_JPEG = 0
+        const val HEADER_SIZE = 29 // 4+4+4+4+1+4+8
+        const val MAX_DIMENSION = 32768
+
+        fun tryDecode(payload: ByteArray): VideoFramePacket? {
+            if (payload.size < HEADER_SIZE) {
+                return null
+            }
+            val buffer = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+            val width = buffer.getInt(0)
+            val height = buffer.getInt(4)
+            if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                return null
+            }
+            val x = buffer.getInt(8)
+            val y = buffer.getInt(12)
+            val format = payload[16].toInt() and 0xFF
+            val frameId = buffer.getInt(17)
+            val timestampMs = buffer.getLong(21)
+            val data = payload.copyOfRange(HEADER_SIZE, payload.size)
+            return VideoFramePacket(
+                width = width,
+                height = height,
+                x = x,
+                y = y,
+                format = format,
+                frameId = frameId,
+                timestampMs = timestampMs,
+                data = data,
+            )
+        }
+    }
+
+    fun encode(): ByteArray {
+        require(width > 0 && height > 0) { "Frame dimensions must be positive." }
+        if (format != FORMAT_JPEG) {
+            throw UnsupportedOperationException("Unsupported frame format $format.")
+        }
+        val output = ByteArray(HEADER_SIZE + data.size)
+        val buffer = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(width)
+        buffer.putInt(height)
+        buffer.putInt(x)
+        buffer.putInt(y)
+        output[16] = format.toByte()
+        buffer.position(17)
+        buffer.putInt(frameId)
+        buffer.putLong(timestampMs)
+        data.copyInto(output, HEADER_SIZE)
+        return output
+    }
+}
+
+data class FileChunkPacket(
+    val transferId: UUID,
+    val offset: Long,
+    val data: ByteArray,
+) {
+    companion object {
+        const val HEADER_SIZE = 24 // 16-byte .NET GUID + 8-byte offset
+
+        fun tryDecode(payload: ByteArray): FileChunkPacket? {
+            if (payload.size < HEADER_SIZE) {
+                return null
+            }
+            val transferId = UuidWire.fromDotNetBytes(payload, 0)
+            if (transferId.mostSignificantBits == 0L && transferId.leastSignificantBits == 0L) {
+                return null
+            }
+            val offset = ByteBuffer.wrap(payload, 16, 8).order(ByteOrder.LITTLE_ENDIAN).getLong()
+            if (offset < 0) {
+                return null
+            }
+            val data = payload.copyOfRange(HEADER_SIZE, payload.size)
+            if (data.isEmpty() || data.size > FileTransferRules.CHUNK_SIZE) {
+                return null
+            }
+            return FileChunkPacket(transferId, offset, data)
+        }
+    }
+
+    fun encode(): ByteArray {
+        require(transferId.mostSignificantBits != 0L || transferId.leastSignificantBits != 0L) {
+            "Transfer id must not be empty."
+        }
+        require(offset >= 0) { "Offset must not be negative." }
+        val output = ByteArray(HEADER_SIZE + data.size)
+        UuidWire.toDotNetBytes(transferId).copyInto(output, 0)
+        ByteBuffer.wrap(output, 16, 8).order(ByteOrder.LITTLE_ENDIAN).putLong(offset)
+        data.copyInto(output, HEADER_SIZE)
+        return output
+    }
+}
+
+sealed interface SessionPacket {
+    data class Video(val frame: VideoFramePacket) : SessionPacket
+    data class Control(val message: ControlMessage) : SessionPacket
+    data class ClipboardText(val text: String) : SessionPacket
+    data class FileChunk(val chunk: FileChunkPacket) : SessionPacket
+}
+
+object SessionPacketCodec {
+    const val MAX_PLAINTEXT_BYTES = 16 * 1024 * 1024
+
+    fun encode(message: ControlMessage): ByteArray {
+        val payload = ControlMessageCodec.serializeToUtf8(message)
+        return wrap(PacketKind.Control, payload)
+    }
+
+    fun encodeClipboard(text: String): ByteArray {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_PLAINTEXT_BYTES - 1) { "Clipboard text is too large." }
+        return wrap(PacketKind.Clipboard, bytes)
+    }
+
+    fun encode(frame: VideoFramePacket): ByteArray = wrap(PacketKind.VideoFrame, frame.encode())
+
+    fun encode(chunk: FileChunkPacket): ByteArray = wrap(PacketKind.FileChunk, chunk.encode())
+
+    fun decode(plaintext: ByteArray): SessionPacket? {
+        if (plaintext.isEmpty() || plaintext.size > MAX_PLAINTEXT_BYTES) {
+            return null
+        }
+        val kind = plaintext[0].toInt() and 0xFF
+        val payload = plaintext.copyOfRange(1, plaintext.size)
+        return when (kind) {
+            PacketKind.Control.code -> ControlMessageCodec.deserialize(payload)?.let { SessionPacket.Control(it) }
+            PacketKind.Clipboard.code -> SessionPacket.ClipboardText(String(payload, Charsets.UTF_8))
+            PacketKind.VideoFrame.code -> VideoFramePacket.tryDecode(payload)?.let { SessionPacket.Video(it) }
+            PacketKind.FileChunk.code -> FileChunkPacket.tryDecode(payload)?.let { SessionPacket.FileChunk(it) }
+            else -> null
+        }
+    }
+
+    private fun wrap(kind: PacketKind, payload: ByteArray): ByteArray {
+        require(payload.size <= MAX_PLAINTEXT_BYTES - 1) { "Session packet is too large." }
+        val output = ByteArray(1 + payload.size)
+        output[0] = kind.code.toByte()
+        payload.copyInto(output, 1)
+        return output
+    }
+}
