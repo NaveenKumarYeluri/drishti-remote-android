@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeout
 
 class TcpTransportTests {
     @Test
-    fun framesRoundTripBetweenTransports() = runBlocking {
+    fun framesRoundTripBetweenTransports(): Unit = runBlocking {
         withTimeout(10_000) {
             val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
             val serverJob = launch(Dispatchers.IO) {
@@ -68,7 +68,7 @@ class TcpTransportTests {
     }
 
     @Test
-    fun wireFormatIsLengthPrefixedBigEndian() = runBlocking {
+    fun wireFormatIsLengthPrefixedBigEndian(): Unit = runBlocking {
         withTimeout(10_000) {
             val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
             val serverJob = launch(Dispatchers.IO) {
@@ -113,7 +113,7 @@ class TcpTransportTests {
     }
 
     @Test
-    fun oversizedOutgoingFramesAreRejected() = runBlocking {
+    fun oversizedOutgoingFramesAreRejected(): Unit = runBlocking {
         withTimeout(10_000) {
             val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
             val acceptJob = launch(Dispatchers.IO) { server.accept().close() }
@@ -131,7 +131,7 @@ class TcpTransportTests {
     }
 
     @Test
-    fun connectingToClosedPortFails() = runBlocking {
+    fun connectingToClosedPortFails(): Unit = runBlocking {
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         assertFailsWith<IOException> {
             TcpTransport.connect("127.0.0.1", port)
