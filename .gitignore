@@ -1,0 +1,68 @@
+# Gradle and build output
+.gradle/
+build/
+**/build/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+local.properties
+
+# Signing material and local secrets - NEVER commit these
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.snk
+keystore.properties
+signing.properties
+keystores/
+release-keystore/
+.env
+.env.*
+!.env.example
+secrets.json
+*.local
+
+# IDE, editor and compiler caches
+.idea/
+*.iml
+.vscode/
+.kotlin/
+*.hprof
+
+# Local toolchains and caches (never commit)
+.tools/
+.jdk/
+.gradle-home/
+.kotlin-home/
+TestResults/
+coverage/
+*.trx
+*.log
+
+# App runtime data (settings, history, device IDs are private to each device)
+data/
+AppData/
+settings.json
+*.settings.json
+device.json
+history.json
+updates/
+
+# OS and editor temp files
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.tmp
+*.bak
+*.swp
+*~
+~$*
