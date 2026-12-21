@@ -39,9 +39,9 @@ jobs:
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
+          if [ ! -d "$SDK_ROOT/platforms/android-37.1" ]; then
             yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" >/dev/null
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" >/dev/null
           fi
           ls -d "$SDK_ROOT"/platforms/android-37* || true
 

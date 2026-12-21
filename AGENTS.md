@@ -24,7 +24,7 @@ The **Android controller** for Drishti Remote. It connects to a Drishti Remote h
 | UI | Kotlin + Jetpack Compose, Material 3, dynamic color, dark/light/system. |
 | Connectivity | All three: LAN discovery (UDP 47825), direct TCP (47821), relay via 9-digit device ID. |
 | v1 features | Live view + touch/mouse control, view-only, keyboard + clipboard, quality presets, multi-monitor, saved devices + history, trackpad + gestures, file transfer both ways, themes. |
-| Android support | Android 8.0+ (`minSdk 26`), phones + tablets, `targetSdk 36`, `compileSdk 37`. |
+| Android support | Android 8.0+ (`minSdk 26`), phones + tablets, `targetSdk 36`, `compileSdk 37.1`. |
 | Builds | GitHub Actions only on the owner's PC. No local JDK/Android SDK is installed; do not install large toolchains locally. |
 | Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
 | Updates | GitHub Releases APK + in-app updater. Default: check weekly, ask first. User can pick daily, weekly, monthly, or custom every N days; toggle auto-update; stable channel by default. See `docs/UPDATES.md`. |
@@ -54,8 +54,8 @@ The **Android controller** for Drishti Remote. It connects to a Drishti Remote h
 | Gradle wrapper | 9.6.0 (sha256 pinned in wrapper properties) |
 | Android Gradle Plugin | 9.5.3 (built-in Kotlin; do **not** apply `org.jetbrains.kotlin.android`) |
 | Kotlin / Compose compiler / serialization plugin | 2.5.0 (declared via root plugins, aligns AGP's built-in KGP) |
-| compileSdk / targetSdk / minSdk | 37 / 36 / 26 |
-| Compose BOM | 2026.12.00 (Compose 1.13.1, Material3 1.5.0; requires compileSdk 37 + AGP 9.1+) |
+| compileSdk / targetSdk / minSdk | 37.1 (minorApiLevel 1) / 36 / 26 |
+| Compose BOM | 2026.12.00 (Compose 1.13.1, Material3 1.5.0; requires compileSdk 37.1 + AGP 9.3.1+) |
 | Core libs | core-ktx 1.20.0, activity-compose 1.13.1, lifecycle 2.11.1, navigation-compose 2.10.2, work 2.12.0, datastore 1.3.0, okhttp 5.5.1, coroutines 1.11.0, serialization-json 1.13.0 |
 | Tests | JUnit 4.13.2, kotlin-test 2.5.0, coroutines-test 1.11.0 |
 | CI actions | checkout v7, setup-java v6 (Temurin 21), gradle/actions/setup-gradle v6, upload-artifact v7, download-artifact v8, softprops/action-gh-release v3 |
@@ -129,8 +129,10 @@ runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on 
 
 - AGP 9 has built-in Kotlin: applying `org.jetbrains.kotlin.android` fails the build. Kotlin
   compiler plugins (Compose, serialization) must all use the same version as Kotlin (2.5.0).
-- `compileSdk = 37` needs AGP >= 9.1 and the `platforms;android-37.0` SDK package (preinstalled on
-  GitHub-hosted runners; CI installs it if missing).
+- `compileSdk` uses the AGP 9 block form `compileSdk { version = release(37) { minorApiLevel = 1 } }`
+  because Compose 1.13 AARs require API 37.1; this needs AGP >= 9.3.1 and the
+  `platforms;android-37.1` SDK package (preinstalled on GitHub-hosted runners; CI installs it if
+  missing).
 - kotlinx.serialization ignores unknown keys here, but is case-sensitive: `ControlMessageCodec`
   normalizes keys case-insensitively before decoding (Windows hosts/tests use both `id` and `ID`).
 - Java `Cipher` with `AES/GCM/NoPadding` returns ciphertext||tag; do not append the tag again.
