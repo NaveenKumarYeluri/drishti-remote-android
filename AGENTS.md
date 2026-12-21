@@ -123,6 +123,8 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
 - **Milestone 1 in progress** (see `docs/PLAN.md`): step 1 (`ControllerSession`) done in core;
   next are DataStore settings/history, the real Connect screen, Android LAN discovery with
   `MulticastLock`, viewer, presets, sessions history.
+  - Green CI on `main`: run `50735747236` (commit `2efc07f`) after adding `ControllerSession`
+    and its tests.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
