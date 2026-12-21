@@ -1,0 +1,292 @@
+package dev.drishti.core.session
+
+import dev.drishti.core.protocol.ControlMessage
+import dev.drishti.core.protocol.ControlTypes
+import dev.drishti.core.protocol.DisplayInfo
+import dev.drishti.core.protocol.FileChunkPacket
+import dev.drishti.core.protocol.VideoFramePacket
+import dev.drishti.core.transport.TransportKind
+import java.util.UUID
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+class ControllerSessionTests {
+    private fun transports(): Pair<MemoryTransport, MemoryTransport> {
+        val controller = MemoryTransport()
+        val host = MemoryTransport()
+        controller.link(host)
+        return controller to host
+    }
+
+    private fun sessionInfo(
+        viewOnly: Boolean = false,
+        supportsClipboard: Boolean = true,
+        supportsFileTransfer: Boolean = true,
+        displays: List<DisplayInfo> = listOf(
+            DisplayInfo(index = 0, name = "DISPLAY1", x = 0, y = 0, width = 1920, height = 1080, primary = true),
+        ),
+    ) = ControlMessage(
+        type = ControlTypes.SESSION_INFO,
+        hostName = "Office PC",
+        platform = "windows",
+        version = "0.1.0",
+        protocolVersion = 1,
+        displays = displays,
+        viewOnly = viewOnly,
+        supportsClipboard = supportsClipboard,
+        supportsFileTransfer = supportsFileTransfer,
+    )
+
+    @Test
+    fun connectAnnouncesHelloAndResolvesSessionInfo() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(
+            backgroundScope,
+            sessionInfo(
+                displays = listOf(
+                    DisplayInfo(index = 5, name = "SECOND", x = 1920, y = 0, width = 1280, height = 720),
+                    DisplayInfo(index = 2, name = "PRIMARY", x = 0, y = 0, width = 1920, height = 1080, primary = true),
+                ),
+            ),
+        )
+
+        val result = ControllerSession.connect(
+            transport = controllerTransport,
+            secret = "ABCD2345",
+            authMode = ControlTypes.AUTH_CODE,
+            controllerName = "Pixel",
+            platform = "android",
+            appVersion = "9.9.9",
+            scope = backgroundScope,
+        )
+
+        assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+        val session = assertNotNull(result.session)
+        assertEquals("Pixel", host.hello?.name)
+        assertEquals("android", host.hello?.platform)
+        assertEquals("9.9.9", host.hello?.version)
+        assertEquals("Office PC", session.info.hostName)
+        assertEquals("windows", session.info.platform)
+        assertFalse(session.info.viewOnly)
+        assertTrue(session.info.supportsClipboard)
+        assertTrue(session.info.supportsFileTransfer)
+        assertEquals(listOf("PRIMARY", "SECOND"), session.info.displays.map { it.name })
+        assertEquals(listOf(0, 1), session.info.displays.map { it.index })
+        assertEquals(ControllerConnectionState.Connected, session.state.value)
+        assertEquals(TransportKind.DirectTcp, session.transportKind)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun viewOnlySessionDisablesInputCapabilities() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(
+            controllerTransport,
+            "ABCD2345",
+            ControlTypes.AUTH_CODE,
+            viewOnly = true,
+            scope = backgroundScope,
+        )
+
+        val session = assertNotNull(result.session)
+        assertTrue(session.info.viewOnly)
+        assertFalse(session.info.supportsClipboard)
+        assertFalse(session.info.supportsFileTransfer)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun hostErrorDuringSessionSetupIsReported() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHostWithError(
+            backgroundScope,
+            ControlMessage(
+                type = ControlTypes.ERROR,
+                reason = "connections_disabled",
+                message = "Host is busy.",
+            ),
+        )
+
+        val result = ControllerSession.connect(controllerTransport, "ABCD2345", ControlTypes.AUTH_CODE, scope = backgroundScope)
+
+        assertFalse(result.success)
+        assertNull(result.session)
+        assertEquals("connections_disabled", result.errorCode)
+        assertEquals("Host is busy.", result.errorMessage)
+    }
+
+    @Test
+    fun missingSessionInfoTimesOut() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHostWithoutInfo(backgroundScope)
+
+        val result = ControllerSession.connect(
+            controllerTransport,
+            "ABCD2345",
+            ControlTypes.AUTH_CODE,
+            sessionInfoTimeoutMs = 50L,
+            scope = backgroundScope,
+        )
+
+        assertFalse(result.success)
+        assertEquals(HandshakeErrors.TIMEOUT, result.errorCode)
+        assertEquals("Connected, but the remote device did not describe its session in time.", result.errorMessage)
+    }
+
+    @Test
+    fun failedHandshakeClosesTransport() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        FakeHost(hostTransport, code = "ABCD2345").start(backgroundScope)
+
+        val result = ControllerSession.connect(controllerTransport, "WXYZ6789", ControlTypes.AUTH_CODE, scope = backgroundScope)
+
+        assertFalse(result.success)
+        assertEquals(HandshakeErrors.AUTH_FAILED, result.errorCode)
+        assertTrue(controllerTransport.closed)
+    }
+
+    @Test
+    fun sessionTrafficIsDeliveredOnFlows() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(controllerTransport, "ABCD2345", ControlTypes.AUTH_CODE, scope = backgroundScope)
+        val session = assertNotNull(result.session)
+
+        val controls = mutableListOf<ControlMessage>()
+        val clips = mutableListOf<String>()
+        val chunks = mutableListOf<FileChunkPacket>()
+        backgroundScope.launch { session.controlMessages.collect { controls += it } }
+        backgroundScope.launch { session.clipboard.collect { clips += it } }
+        backgroundScope.launch { session.fileChunks.collect { chunks += it } }
+        runCurrent()
+
+        host.sendControl(ControlMessage(type = ControlTypes.NOTICE, message = "Hello from host"))
+        host.sendClipboard("copied text")
+        val transferId = UUID.randomUUID()
+        host.sendFileChunk(FileChunkPacket(transferId, 0, byteArrayOf(1, 2, 3)))
+        host.sendVideo(VideoFramePacket(width = 2, height = 2, data = byteArrayOf(9, 8, 7)))
+        runCurrent()
+
+        assertEquals(1, controls.size)
+        assertEquals(ControlTypes.NOTICE, controls.single().type)
+        assertEquals("Hello from host", controls.single().message)
+        assertEquals(listOf("copied text"), clips)
+        assertEquals(1, chunks.size)
+        assertEquals(transferId, chunks.single().transferId)
+        val frame = session.videoFrames.first()
+        assertEquals(2, frame.width)
+        assertEquals(3, frame.data.size)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun pingLoopMeasuresLatency() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(
+            controllerTransport,
+            "ABCD2345",
+            ControlTypes.AUTH_CODE,
+            pingIntervalMs = 100L,
+            scope = backgroundScope,
+        )
+        val session = assertNotNull(result.session)
+        runCurrent()
+        assertNull(session.latencyMs.value)
+
+        advanceTimeBy(150L)
+        runCurrent()
+
+        assertTrue(host.pingCount >= 1)
+        assertNotNull(session.latencyMs.value)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun hostDisconnectClosesSessionWithReason() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(controllerTransport, "ABCD2345", ControlTypes.AUTH_CODE, scope = backgroundScope)
+        val session = assertNotNull(result.session)
+        runCurrent()
+
+        host.sendControl(ControlMessage(type = ControlTypes.DISCONNECT, reason = "host_shutdown"))
+        runCurrent()
+
+        assertEquals(ControllerConnectionState.Closed("host_shutdown"), session.state.value)
+        assertTrue(session.isClosed)
+        assertTrue(controllerTransport.closed)
+    }
+
+    @Test
+    fun disconnectSendsControlAndClosesTransport() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(controllerTransport, "ABCD2345", ControlTypes.AUTH_CODE, scope = backgroundScope)
+        val session = assertNotNull(result.session)
+        runCurrent()
+
+        session.disconnect()
+        runCurrent()
+
+        assertEquals(ControllerConnectionState.Closed(ControllerCloseReasons.DISCONNECTED), session.state.value)
+        assertEquals("disconnect", host.disconnectReason)
+        assertTrue(controllerTransport.closed)
+        assertTrue(session.isClosed)
+    }
+
+    @Test
+    fun streamAndDisplayHelpersSendControlMessages() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(controllerTransport, "ABCD2345", ControlTypes.AUTH_CODE, scope = backgroundScope)
+        val session = assertNotNull(result.session)
+        runCurrent()
+
+        session.setStream(quality = 80, maxFps = 30, scale = 0.5, paused = false)
+        session.selectDisplay(2)
+        runCurrent()
+
+        val stream = host.receivedControls.receive()
+        assertEquals(ControlTypes.SET_STREAM, stream.type)
+        assertEquals(80, stream.quality)
+        assertEquals(30, stream.maxFps)
+        assertEquals(0.5, stream.scale)
+        assertEquals(false, stream.paused)
+        val display = host.receivedControls.receive()
+        assertEquals(ControlTypes.SELECT_DISPLAY, display.type)
+        assertEquals(2, display.display)
+
+        session.disconnect()
+    }
+}

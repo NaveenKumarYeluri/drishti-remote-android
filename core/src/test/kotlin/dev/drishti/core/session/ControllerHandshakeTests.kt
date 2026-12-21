@@ -1,18 +1,11 @@
 package dev.drishti.core.session
 
-import dev.drishti.core.crypto.OneTimeCode
-import dev.drishti.core.crypto.SecureChannel
-import dev.drishti.core.crypto.Srp
-import dev.drishti.core.crypto.SrpHostSession
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.SessionPacket
 import dev.drishti.core.protocol.SessionPacketCodec
-import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.TransportFrame
 import dev.drishti.core.transport.TransportKind
-import java.io.IOException
-import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -21,19 +14,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 class ControllerHandshakeTests {
     private fun transports(): Pair<MemoryTransport, MemoryTransport> {
@@ -295,117 +277,5 @@ class ControllerHandshakeTests {
             "The connection could not be established.",
             HandshakeErrors.toUserMessage(null),
         )
-    }
-}
-
-/** In-memory bidirectional transport used to test the handshake without sockets. */
-private class MemoryTransport : Transport {
-    override val kind: TransportKind = TransportKind.DirectTcp
-    private val inbox = Channel<TransportFrame>(Channel.UNLIMITED)
-    private var peer: MemoryTransport? = null
-
-    @Volatile
-    var closed: Boolean = false
-        private set
-
-    fun link(other: MemoryTransport) {
-        peer = other
-        other.peer = this
-    }
-
-    override suspend fun sendText(text: String) = send(TransportFrame.Text(text))
-
-    override suspend fun sendBinary(data: ByteArray) = send(TransportFrame.Binary(data))
-
-    private fun send(frame: TransportFrame) {
-        val target = peer ?: throw IOException("Transport is not linked.")
-        if (closed || target.closed) {
-            throw IOException("Transport is closed.")
-        }
-        target.inbox.trySend(frame)
-    }
-
-    override suspend fun receive(): TransportFrame? =
-        inbox.receiveCatching().getOrNull()
-
-    override fun close() {
-        closed = true
-        inbox.close()
-        peer?.let { other ->
-            other.closed = true
-            other.inbox.close()
-        }
-    }
-}
-
-/** Minimal host that mirrors the Windows host handshake for controller tests. */
-private class FakeHost(
-    val transport: MemoryTransport,
-    private val code: String,
-    private val accept: Boolean = true,
-    private val rejectReason: String? = null,
-    private val negotiateViewOnly: Boolean? = null,
-    private val sendApproval: Boolean = true,
-) {
-    var channel: SecureChannel? = null
-        private set
-
-    var controllerName: String? = null
-        private set
-
-    fun start(scope: CoroutineScope): Job = scope.launch {
-        val helloText = (transport.receive() as? TransportFrame.Text)?.value ?: return@launch
-        val hello = Json.parseToJsonElement(helloText).jsonObject
-        assertEquals("hello", hello.getValue("t").jsonPrimitive.content)
-        assertEquals(1, hello.getValue("v").jsonPrimitive.int)
-        assertEquals(ControlTypes.AUTH_CODE, hello.getValue("auth").jsonPrimitive.content)
-        controllerName = hello.getValue("name").jsonPrimitive.content
-        val requestedViewOnly = hello["viewOnly"]?.jsonPrimitive?.booleanOrNull ?: false
-
-        val verifier = Srp.createVerifier(Srp.DEFAULT_IDENTITY, OneTimeCode.normalize(code))
-        val host = SrpHostSession(verifier)
-        transport.sendText(
-            buildJsonObject {
-                put("t", "challenge")
-                put("salt", Base64.getEncoder().encodeToString(host.salt))
-                put("b", Base64.getEncoder().encodeToString(host.B))
-            }.toString(),
-        )
-
-        val proofText = (transport.receive() as? TransportFrame.Text)?.value ?: return@launch
-        val proof = Json.parseToJsonElement(proofText).jsonObject
-        assertEquals("proof", proof.getValue("t").jsonPrimitive.content)
-        val a = Base64.getDecoder().decode(proof.getValue("a").jsonPrimitive.content)
-        val m1 = Base64.getDecoder().decode(proof.getValue("m1").jsonPrimitive.content)
-        if (!host.verifyClientProof(a, m1)) {
-            transport.sendText(
-                buildJsonObject {
-                    put("t", "error")
-                    put("code", HandshakeErrors.AUTH_FAILED)
-                    put("message", "Authentication failed.")
-                }.toString(),
-            )
-            transport.close()
-            return@launch
-        }
-
-        transport.sendText(
-            buildJsonObject {
-                put("t", "ok")
-                put("m2", Base64.getEncoder().encodeToString(host.hostEvidence))
-            }.toString(),
-        )
-        val (c2h, h2c) = Srp.deriveSessionKeys(host.sessionKey)
-        val hostChannel = SecureChannel(h2c, c2h)
-        channel = hostChannel
-        if (!sendApproval) {
-            return@launch
-        }
-        val response = if (accept) {
-            ControlMessage(type = ControlTypes.ACCEPTED, viewOnly = negotiateViewOnly ?: requestedViewOnly)
-        } else {
-            ControlMessage(type = ControlTypes.REJECTED, reason = rejectReason)
-        }
-        transport.sendBinary(hostChannel.seal(SessionPacketCodec.encode(response)))
     }
 }
