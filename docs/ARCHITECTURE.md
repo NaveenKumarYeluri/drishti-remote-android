@@ -28,7 +28,7 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 ```kotlin
 sealed interface TransportFrame {
     data class Text(val value: String) : TransportFrame
-    data class Binary(val value: ByteArray) : TransportFrame
+    data class Binary(val data: ByteArray) : TransportFrame
 }
 
 interface Transport {
@@ -36,7 +36,7 @@ interface Transport {
     suspend fun sendText(text: String)
     suspend fun sendBinary(data: ByteArray)
     suspend fun receive(): TransportFrame?   // null = closed
-    suspend fun close()
+    fun close()
 }
 ```
 
@@ -54,7 +54,7 @@ interface Transport {
 ```
 Connect screen
   -> build transport (TcpTransport.connect / RelaySession.open / discovered LAN endpoint)
-  -> ControllerHandshake.connectAsController(transport, secret, authMode, name, viewOnly)
+  -> ControllerHandshake.connect(transport, secret, authMode, name, viewOnly)
        hello            (text, plaintext SRP)
        challenge        (text)
        proof            (text)
