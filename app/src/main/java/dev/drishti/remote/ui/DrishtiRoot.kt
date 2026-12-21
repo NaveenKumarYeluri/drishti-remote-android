@@ -1,0 +1,104 @@
+package dev.drishti.remote.ui
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import dev.drishti.remote.ui.screens.ConnectScreen
+import dev.drishti.remote.ui.screens.HomeScreen
+import dev.drishti.remote.ui.screens.SessionsScreen
+import dev.drishti.remote.ui.screens.SettingsScreen
+
+enum class DrishtiDestination(val label: String, val icon: ImageVector) {
+    Home("Home", Icons.Filled.Home),
+    Connect("Connect", Icons.Filled.Add),
+    Sessions("Sessions", Icons.Filled.List),
+    Settings("Settings", Icons.Filled.Settings),
+}
+
+@Composable
+fun DrishtiRoot() {
+    var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
+    val selected = DrishtiDestination.valueOf(selectedName)
+    val select: (DrishtiDestination) -> Unit = { selectedName = it.name }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val compact = maxWidth < 600.dp
+
+        if (compact) {
+            Scaffold(
+                bottomBar = {
+                    NavigationBar {
+                        DrishtiDestination.entries.forEach { destination ->
+                            NavigationBarItem(
+                                selected = destination == selected,
+                                onClick = { select(destination) },
+                                icon = { Icon(destination.icon, contentDescription = null) },
+                                label = { Text(destination.label) },
+                            )
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                DestinationContent(
+                    destination = selected,
+                    modifier = Modifier.padding(innerPadding),
+                    onOpenConnect = { select(DrishtiDestination.Connect) },
+                )
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+                NavigationRail {
+                    DrishtiDestination.entries.forEach { destination ->
+                        NavigationRailItem(
+                            selected = destination == selected,
+                            onClick = { select(destination) },
+                            icon = { Icon(destination.icon, contentDescription = null) },
+                            label = { Text(destination.label) },
+                        )
+                    }
+                }
+                DestinationContent(
+                    destination = selected,
+                    modifier = Modifier.weight(1f),
+                    onOpenConnect = { select(DrishtiDestination.Connect) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DestinationContent(
+    destination: DrishtiDestination,
+    modifier: Modifier = Modifier,
+    onOpenConnect: () -> Unit,
+) {
+    when (destination) {
+        DrishtiDestination.Home -> HomeScreen(modifier = modifier, onOpenConnect = onOpenConnect)
+        DrishtiDestination.Connect -> ConnectScreen(modifier = modifier)
+        DrishtiDestination.Sessions -> SessionsScreen(modifier = modifier)
+        DrishtiDestination.Settings -> SettingsScreen(modifier = modifier)
+    }
+}
