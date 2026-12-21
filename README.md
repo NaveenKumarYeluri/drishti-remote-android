@@ -1,0 +1,94 @@
+# Drishti Remote for Android
+
+<p align="center">
+  <img src="assets/branding/drishti-256.png" width="112" height="112" alt="Drishti Remote icon">
+</p>
+
+**दृष्टि** (Drishti) means *vision*. Drishti Remote for Android is the Android controller for
+[Drishti Remote](https://github.com/NaveenKumarYeluri/drishti-remote): connect from an Android
+phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
+the clipboard, and transfer files, with end-to-end encryption.
+
+> **Status:** foundation (Milestone 0). The repository contains the build system, CI, signed
+> release pipeline, the Android protocol/crypto core library with unit tests, and the Material 3
+> app shell. The connect flow and remote viewer arrive in Milestone 1. There is no public
+> release APK yet.
+
+## What the app will do
+
+- **Controller for Drishti Remote hosts** (Windows today, Linux when available). Android-as-host is
+  a later milestone.
+- **All three connection routes** from the Windows app:
+  - **LAN discovery** - nearby PCs appear automatically (UDP `47825`, `DRISHTI_DISCOVERY_V1`).
+  - **Direct TCP** - `host` or `host:port` (default `47821`).
+  - **Relay** - 9-digit device ID through a self-hosted relay server (`ws://` or `wss://`).
+- **End-to-end security** - SRP-6a (RFC 3526 2048-bit group, SHA-256) with the host's one-time code
+  or unattended password, then AES-256-GCM session packets with directional keys and counter
+  nonces. The relay only forwards ciphertext.
+- **Modern Compose UI** - Material 3 with dynamic color, dark/light/system theme, adaptive
+  navigation bar/rail for phones and tablets.
+- **Viewer** - live JPEG stream, view-only mode, direct-touch and trackpad gestures, on-screen
+  keyboard and clipboard, multi-monitor switching, quality presets, connection stats.
+- **File transfer both ways** - 2 GiB limit, 64 KiB chunks, progress and cancel, safe file names.
+- **Saved devices and session history** stored only on the device.
+- **Auto-update from GitHub Releases** - optional, with daily, weekly (default), monthly, or custom
+  every-N-days checks; SHA-256 verified APK; in-place updates with no package conflicts.
+
+## Install and updates (planned)
+
+Releases will be published on the
+[GitHub Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases) as
+`DrishtiRemote-android-<version>.apk` plus a `.sha256` checksum. Install the first APK manually;
+later versions update in place from inside the app (same `applicationId`, same signing key,
+higher `versionCode`). See [docs/UPDATES.md](docs/UPDATES.md).
+
+## Build
+
+GitHub Actions is the authoritative build. Locally you need JDK 17+ (JDK 21 recommended) and the
+Android SDK (platform 37, build-tools 36+).
+
+```bash
+./gradlew :core:test                 # pure-JVM protocol/crypto tests (fast)
+./gradlew :app:assembleDebug         # debug APK
+./gradlew :app:lintDebug             # Android lint
+./gradlew :app:assembleRelease       # unsigned unless release env vars are set
+```
+
+Local builds are resource-heavy. If you build on a low-memory machine, cap Gradle:
+`GRADLE_OPTS="-Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx2g"` (already the default in
+`gradle.properties`) and prefer `:core:test` while iterating.
+
+## Repository layout
+
+```
+app/                     Android app (Jetpack Compose, Material 3)
+core/                    Pure Kotlin/JVM library: SRP-6a, AES-GCM channel, protocol codecs,
+                         handshake, TCP/relay transports, LAN discovery
+assets/branding/         Shared Drishti icon assets
+docs/                    Architecture, protocol notes, update design, plan, contributing
+gradle/libs.versions.toml Pinned toolchain and dependency versions
+.github/workflows/       CI and signed release workflows
+AGENTS.md                Compact handoff guide for AI contributors
+```
+
+## Documentation
+
+- [AGENTS.md](AGENTS.md) - project state and handoff notes for AI contributors
+- [docs/PLAN.md](docs/PLAN.md) - milestones, small-commit breakdown, acceptance criteria
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - modules, session lifecycle, app layers
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) - Android implementation notes for protocol v1
+- [docs/UPDATES.md](docs/UPDATES.md) - seamless updates and auto-update design
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) - commit, privacy and resource rules
+- Windows host, relay server and full protocol reference:
+  [NaveenKumarYeluri/drishti-remote](https://github.com/NaveenKumarYeluri/drishti-remote)
+
+## Privacy
+
+The app has no accounts, no analytics, and no telemetry. Settings, saved devices and history stay
+on the device. The only outbound requests are to the host/relay you choose and, when update checks
+are enabled, GitHub's public Releases API. Signing keys and local configuration never enter git.
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**. See
+[LICENSE](LICENSE).

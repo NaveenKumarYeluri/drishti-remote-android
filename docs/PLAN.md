@@ -1,0 +1,128 @@
+# Plan
+
+Goal: a modern Android controller for Drishti Remote that feels native, connects over LAN, direct
+TCP or relay, and updates itself safely from GitHub Releases. Work is split into milestones; each
+milestone is a sequence of small commits that keep CI green.
+
+Commit style: `type(scope): summary` with a short body when the "why" is not obvious. One feature,
+fix, test group or doc update per commit. Never mix unrelated work.
+
+## Milestone 0 - Foundation (done in initial repo)
+
+| Commit theme | Contents |
+|---|---|
+| Repo hygiene | `.gitignore`, `.gitattributes`, `.editorconfig`, AGPL-3.0 license, branding assets |
+| Docs | `README.md`, `AGENTS.md`, `docs/PLAN.md`, `ARCHITECTURE.md`, `PROTOCOL.md`, `UPDATES.md`, `CONTRIBUTING.md` |
+| Build skeleton | Gradle 9.6.0 wrapper, version catalog, AGP 9.5.3, Kotlin 2.5.0, Compose BOM 2026.12.00, `:core` and `:app` modules |
+| Core primitives | SRP-6a client/host, HKDF key derivation, AES-256-GCM secure channel, one-time code rules + tests |
+| Core codecs | Control messages, session packets (video/control/clipboard/file chunk), file rules, signaling, .NET GUID wire layout + tests |
+| Core session | Controller handshake state machine, secure session wrapper, in-memory handshake tests |
+| Core transports | Direct TCP transport, relay controller transport (OkHttp WebSocket), LAN discovery listener + tests |
+| App shell | Material 3 theme (dynamic color, dark/light/system), adaptive navigation bar/rail, Home/Connect/Sessions/Settings destinations |
+| CI | `ci.yml`: core tests, debug APK, app unit tests, lint, artifact upload |
+| Release | `release.yml`: tag-driven signed APK + SHA-256 + GitHub Release; keystore in repo secrets |
+
+Acceptance: CI green on `main`; `:core:test` covers crypto/codec/handshake/discovery; a signed
+release APK can be built by `workflow_dispatch` and installed on a device.
+
+## Milestone 1 - Connect and view (first usable release)
+
+1. **Controller session client** (`feat(core): add controller session client`)
+   - `ControllerSession`: open transport (direct or relay) -> `ControllerHandshake` -> send
+     `hello {name, version, platform}` control -> wait for `session_info` -> expose flows for
+     video frames, control messages, clipboard, file events, and connection state.
+   - Ping/pong latency probe (every 2 s), disconnect control + transport close.
+   - Tests with an in-memory host that mirrors the Windows handshake/session.
+2. **Settings and history store** (`feat(app): add DataStore settings and session history`)
+   - DataStore preferences: controller name, theme, stream defaults, saved devices, session history
+     (JSON-encoded), update preferences. No personal data leaves the device.
+3. **Connect screen** (`feat(app): add connect screen with relay, direct and LAN routes`)
+   - Route selector: Relay (device ID + relay URL), Direct (`host[:port]`), LAN (discovered PCs).
+   - Auth selector: one-time code / unattended password; view-only switch; connect button with
+     validation, progress ("Connecting...", "Waiting for approval on the PC..."), and clear errors
+     mapped from `HandshakeErrors`.
+   - Saved devices (add/remove/favorite) and "recent" list.
+4. **LAN discovery on Android** (`feat(app): discover hosts on the local network`)
+   - `LanDiscoveryListener` from core + `WifiManager.MulticastLock`; lifecycle-aware start/stop.
+5. **Viewer screen** (`feat(app): add viewer with live video and connection stats`)
+   - Decode JPEG frames off the main thread, keep-latest-frame conflation, aspect-fit rendering,
+     stats overlay (resolution, fps, kbps, ping), immersive fullscreen, connection-lost overlay,
+     reconnect/disconnect actions.
+6. **View-only + stream presets + monitor switch** (`feat(app): add view-only badge, stream presets and display picker`)
+   - Presets: Balanced, High quality, Text & office, Low bandwidth -> `set_stream`.
+   - Display picker -> `select_display`; honor negotiated `viewOnly`, `supportsClipboard`,
+     `supportsFileTransfer` from `session_info`.
+7. **Sessions screen** (`feat(app): add session history screen`)
+   - Outcome, duration, route, host name, bytes/frames stats, clear history.
+
+Acceptance: phone on the same LAN and over relay can view and disconnect from a Windows host;
+view-only suppresses all input; errors are human-readable.
+
+## Milestone 2 - Control and input
+
+1. **Input protocol helpers** (`feat(core): add input control builders and Windows virtual-key map`)
+   - `mouse_move`, `mouse_button`, `mouse_wheel`, `key` (VK + extended), `text`.
+   - Kotlin port of the Windows `VirtualKeys` mapping for hardware keyboards and shortcuts.
+2. **Touch and trackpad surface** (`feat(app): add direct-touch and trackpad gesture control`)
+   - Direct mode: tap = left click, long-press = right click, drag, two-finger scroll, pinch zoom
+     (local zoom or Ctrl+wheel).
+   - Trackpad mode: relative cursor, tap/double-tap drag, two-finger scroll, right-click button.
+   - Never send input when view-only or when the session is not interactive.
+3. **Keyboard** (`feat(app): add on-screen keyboard, IME text and modifier bar`)
+   - IME commit text -> `text`; hardware keyboard key events -> `key`; sticky Ctrl/Alt/Shift/Win,
+     function keys, Esc/Tab/Enter/arrows/Delete/Home/End/PgUp/PgDn.
+4. **Clipboard** (`feat(app): add clipboard text sync with explicit user action`)
+   - Get/set host clipboard, copy remote clipboard locally; opt-in auto-sync; disabled in view-only.
+
+Acceptance: full control of a Windows host from phone and tablet, including shortcuts and text
+input in non-Latin scripts.
+
+## Milestone 3 - File transfer
+
+1. **Transfer engine in core** (`feat(core): add file transfer send/receive engine`)
+   - Sequential 64 KiB chunks, 2 GiB limit, one active transfer per direction, offset validation,
+     partial-file cleanup, progress flows, cancel.
+2. **Send files from Android** (`feat(app): send files to the host with progress`)
+   - Storage Access Framework picker (multiple files, sequential queue), progress notification and
+     in-viewer progress, cancel.
+3. **Receive files from host** (`feat(app): accept and save files offered by the host`)
+   - Offer prompt with file name/size, accept/decline, save to `Downloads/DrishtiRemote` (MediaStore
+     on API 29+, direct file on API 26-28) with sanitized collision-free names.
+
+Acceptance: round-trip transfers of small and large files, cancel leaves no partial files, view-only
+blocks transfers.
+
+## Milestone 4 - Auto-update from GitHub Releases
+
+1. **Update checker** (`feat(app): check GitHub releases for updates`)
+   - Releases API client, channel filter (stable/beta), versionCode comparison, changelog parsing,
+     checksum asset selection; no personal data sent.
+2. **Update preferences and scheduler** (`feat(app): schedule update checks daily, weekly, monthly or custom days`)
+   - WorkManager periodic unique work + launch-time catch-up, DataStore prefs, notification channel.
+3. **Download and verify** (`feat(app): download update APK and verify SHA-256`)
+   - OkHttp download to cache, checksum verification, APK metadata check (package, versionCode,
+     signer), cleanup of old files.
+4. **Installer and updates UI** (`feat(app): install updates in place with PackageInstaller`)
+   - `REQUEST_INSTALL_PACKAGES` flow, `PackageInstaller` session, pending-user-action intent,
+     status mapping, Updates screen (check now, download, install, skip, last checked).
+5. **Update settings UI** (`feat(app): add update settings with frequency and channel controls`)
+
+Acceptance: a newer tag published on GitHub is detected on schedule, verified, and installs in
+place over the previous release with data intact; daily/weekly/monthly/custom intervals persist and
+reschedule correctly.
+
+## Milestone 5 - Release hardening
+
+- R8/minify with keep rules; baseline profile (optional).
+- Accessibility pass (content descriptions, touch targets, TalkBack labels), tablet/foldable layouts.
+- Privacy review: no logs of secrets/clipboard/screen content; rotating local diagnostics log.
+- Manual end-to-end test matrix: LAN discovery, direct TCP, relay, unattended password, view-only,
+  multi-monitor, clipboard, both file directions, auto-update.
+- Tag `v0.1.0` and publish release notes.
+
+## Later / ideas
+
+- Android as a host (MediaProjection + Accessibility input + foreground service).
+- UDP hole punching for server-less P2P (shared with the Windows roadmap).
+- Audio forwarding, chat, session recording, QR-code pairing from the host screen.
+- Linux host support in the Windows/Linux repo.

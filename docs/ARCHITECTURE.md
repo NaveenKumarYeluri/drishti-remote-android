@@ -1,0 +1,128 @@
+# Architecture
+
+## Modules
+
+```
+:core   Pure Kotlin/JVM library (no Android dependencies). Owns the wire protocol, cryptography,
+        transports, handshake and discovery. Unit-testable on the JVM without an emulator.
+:app    Android app. Jetpack Compose UI, ViewModels, DataStore persistence, Android-specific
+        networking glue (MulticastLock), updater and installer.
+```
+
+`:app` depends on `:core`; `:core` never depends on Android. Keeping protocol logic in `:core`
+means the Windows host and the Android controller can be verified against the same test vectors,
+and the whole protocol stack can be tested in seconds with `./gradlew :core:test`.
+
+## Core packages (`dev.drishti.core`)
+
+| Package | Key types | Responsibility |
+|---|---|---|
+| `crypto` | `Srp`, `SrpClientSession`, `SrpHostSession`, `SecureChannel`, `OneTimeCode` | SRP-6a over RFC 3526 group 14 with SHA-256; HKDF directional keys; AES-256-GCM with counter nonces; one-time code normalization. |
+| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets, relay signaling, and .NET-compatible GUID bytes. |
+| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive. |
+| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP and relay WebSocket, plus LAN discovery. |
+| `session` (next) | `ControllerSession` | Milestone 1: composes transport + handshake + hello/session_info + packet flows. |
+
+### Transport abstraction
+
+```kotlin
+sealed interface TransportFrame {
+    data class Text(val value: String) : TransportFrame
+    data class Binary(val value: ByteArray) : TransportFrame
+}
+
+interface Transport {
+    val kind: TransportKind
+    suspend fun sendText(text: String)
+    suspend fun sendBinary(data: ByteArray)
+    suspend fun receive(): TransportFrame?   // null = closed
+    suspend fun close()
+}
+```
+
+- **TcpTransport** - direct/LAN. Frames `[kind:1][length:4 BE][payload]`, max 16 MiB. Blocking
+  socket I/O on `Dispatchers.IO`; closing the socket unblocks a pending `receive()`.
+- **RelaySession** - relay. One controller WebSocket to `/ws/control`. Text frames are wrapped in
+  JSON with base64 data; binary frames are `[16-byte .NET GUID session id][sealed packet]`.
+  Incoming frames are delivered through a channel so `receive()` is suspending. `open()` performs
+  the `connect` -> `session_created` exchange with a 20 s timeout.
+- **LAN discovery** - separate from `Transport`: listens for host announcements on UDP 47825 and
+  exposes a list of `DiscoveredDevice`s; selecting one connects a `TcpTransport` to its address.
+
+### Controller session lifecycle
+
+```
+Connect screen
+  -> build transport (TcpTransport.connect / RelaySession.open / discovered LAN endpoint)
+  -> ControllerHandshake.connectAsController(transport, secret, authMode, name, viewOnly)
+       hello            (text, plaintext SRP)
+       challenge        (text)
+       proof            (text)
+       ok               (text)
+       accepted/rejected (encrypted control packet)
+  -> SecureSession (AES-256-GCM)
+       send hello control {name, version, platform}
+       receive session_info {hostName, displays, supportsClipboard, supportsFileTransfer, viewOnly}
+       receive video frames, clipboard, notices, file offers, pongs...
+       send input, clipboard, stream controls, file controls, pings...
+  -> disconnect: send disconnect control, close transport, record history
+```
+
+Effective view-only is `request.viewOnly || handshake.viewOnly || sessionInfo.viewOnly`; when true
+the app disables all input, clipboard and file controls locally, mirroring the Windows controller.
+
+### Threading
+
+- Network and crypto run on `Dispatchers.IO` (inside `:core` suspending functions).
+- Video JPEG decoding runs on `Dispatchers.Default`; only the newest frame is kept for rendering
+  so slow devices drop frames instead of building a backlog.
+- UI state lives in ViewModels as `StateFlow`; Compose collects with lifecycle awareness.
+- One reader coroutine per session owns `transport.receive()`; sends are serialized with a `Mutex`
+  inside `SecureSession` (AES-GCM counter order must match the transport order).
+
+## App layers (`dev.drishti.remote`)
+
+```
+ui/theme/      Material 3 color schemes, typography, DrishtiTheme (dynamic color on Android 12+)
+ui/navigation/ Adaptive navigation bar (compact) / navigation rail (medium+), destinations
+ui/screens/    Home, Connect, Sessions, Settings (Viewer added in Milestone 1)
+data/          DataStore-backed settings, saved devices, session history (Milestone 1)
+update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
+```
+
+- Single-activity Compose app (`MainActivity`), edge-to-edge, no XML layouts.
+- State hoisting: screens are stateless composables fed by ViewModels; navigation state in the
+  root composable.
+- Persistence is local only (DataStore). No accounts, analytics or telemetry.
+
+## Security boundaries
+
+- The relay server only sees SRP messages and AES-GCM ciphertext; it cannot derive the one-time
+  code, password, or session keys.
+- Session keys are derived per connection; counters are never reused across sessions.
+- Handshake text frames contain no secrets (SRP public values only).
+- Logs must never contain passwords, one-time codes, SRP material, clipboard text, screen content
+  or file bytes. Log connection outcomes and error codes only.
+- The Android app trusts release APKs only after package name, signing certificate, versionCode and
+  SHA-256 checks (see `docs/UPDATES.md`).
+
+## Update architecture (Milestone 4, design in `docs/UPDATES.md`)
+
+```
+GitHub Releases API -> UpdateChecker -> UpdateRepository (state) -> UpdatesViewModel / UI
+                              |
+                              v
+                    WorkManager periodic work (daily/weekly/monthly/custom N days)
+                              |
+                              v
+                 ApkDownloader (OkHttp + SHA-256) -> ApkInstaller (PackageInstaller)
+```
+
+## Relationship to the Windows repo
+
+- Protocol reference: `docs/PROTOCOL.md` here, backed by the Windows repo's `docs/PROTOCOL.md` and
+  `src/DrishtiRemote.Core/`.
+- Test vectors: `core/src/test` ports the Windows crypto/codec tests and adds an in-memory host
+  handshake test that mirrors `SessionHandshake.ConnectAsControllerAsync`.
+- When a host-side gap blocks Android, make the smallest fix in the Windows repo as its own commit
+  and document it in both repos.
