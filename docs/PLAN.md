@@ -25,6 +25,9 @@ fix, test group or doc update per commit. Never mix unrelated work.
 Acceptance: CI green on `main`; `:core:test` covers crypto/codec/handshake/discovery; a signed
 release APK can be built by `workflow_dispatch` and installed on a device.
 
+Status: **verified.** CI run `50728288566` is green; `workflow_dispatch` run `50728523773` and
+tag `v0.1.0-preview.1` run `50728924607` produced a signed, checksum-verified pre-release APK.
+
 ## Milestone 1 - Connect and view (first usable release)
 
 1. **Controller session client** (`feat(core): add controller session client`)

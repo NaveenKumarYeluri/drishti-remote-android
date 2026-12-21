@@ -9,10 +9,12 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** foundation (Milestone 0). The repository contains the build system, CI, signed
-> release pipeline, the Android protocol/crypto core library with unit tests, and the Material 3
-> app shell. The connect flow and remote viewer arrive in Milestone 1. There is no public
-> release APK yet.
+> **Status:** foundation (Milestone 0) with the first preview build. The repository contains the
+> build system, CI, signed release pipeline, the Android protocol/crypto core library with JVM
+> tests, and the Material 3 app shell. The connect flow and remote viewer arrive in Milestone 1.
+> A signed preview APK is available on the
+> [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
+> (`v0.1.0-preview.1`, pre-release).
 
 ## What the app will do
 
@@ -34,18 +36,19 @@ the clipboard, and transfer files, with end-to-end encryption.
 - **Auto-update from GitHub Releases** - optional, with daily, weekly (default), monthly, or custom
   every-N-days checks; SHA-256 verified APK; in-place updates with no package conflicts.
 
-## Install and updates (planned)
+## Install and updates
 
-Releases will be published on the
+Signed builds are published on the
 [GitHub Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases) as
 `DrishtiRemote-android-<version>.apk` plus a `.sha256` checksum. Install the first APK manually;
 later versions update in place from inside the app (same `applicationId`, same signing key,
-higher `versionCode`). See [docs/UPDATES.md](docs/UPDATES.md).
+higher `versionCode`). Tags with a suffix such as `v0.1.0-preview.1` are published as pre-releases.
+See [docs/UPDATES.md](docs/UPDATES.md).
 
 ## Build
 
 GitHub Actions is the authoritative build. Locally you need JDK 17+ (JDK 21 recommended) and the
-Android SDK (platform 37, build-tools 36+).
+Android SDK (platform 37.1, build-tools 37+).
 
 ```bash
 ./gradlew :core:test                 # pure-JVM protocol/crypto tests (fast)

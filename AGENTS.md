@@ -70,8 +70,8 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
 core/src/main/kotlin/dev/drishti/core/
   crypto/     Srp.kt (SRP-6a client+host), SecureChannel.kt (AES-256-GCM), OneTimeCode.kt
   protocol/   ControlMessage.kt, SessionPackets.kt, FileTransferRules.kt, Signaling.kt, UuidWire.kt
-  session/    ControllerHandshake.kt, SecureSession.kt
-  transport/  Transport.kt, TcpTransport.kt, RelayClient.kt, RelaySession.kt, Discovery.kt
+  session/    Handshake.kt (ControllerHandshake, HandshakeErrors), SecureSession.kt
+  transport/  Transport.kt, TcpTransport.kt, RelaySession.kt, LanDiscovery.kt
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
 docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
 .github/workflows/  ci.yml (push/PR), release.yml (tags v*, workflow_dispatch)
@@ -105,11 +105,22 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
 
 ## 7. Current state
 
-- **Milestone 0 (foundation) complete:** repo hygiene, AGPL license, docs, Gradle build skeleton,
-  core protocol/crypto library with JVM tests, Material 3 app shell, CI, signed release workflow,
-  release keystore in GitHub secrets.
-- **Next: Milestone 1** (see `docs/PLAN.md`): controller session client that ties handshake,
-  transport, and session packets together; then the real app flows.
+- **Milestone 0 (foundation) complete and verified.**
+  - Green CI on `main`: run `50728288566` (commit `24aa3e8`) - `:core:test` (70 tests),
+    `:app:assembleDebug`, `:app:testDebugUnitTest`, `:app:lintDebug`, debug APK artifact.
+  - Release workflow verified with `workflow_dispatch` (run `50728523773`) and by publishing the
+    first preview: tag `v0.1.0-preview.1` (run `50728924607`) produced a signed prerelease with
+    `DrishtiRemote-android-0.1.0-preview.1.apk` + `.sha256`; `apksigner` cert SHA-256
+    `AF:80:0C:D9:...:F7:83:26`.
+  - Release keystore backup + credentials live outside git at
+    `C:\Users\Naveen\keystores\drishti-remote-android\`; GitHub repo secrets
+    `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`drishti-release`),
+    `ANDROID_KEY_PASSWORD` are set.
+  - `:core` has crypto, protocol codecs, controller handshake, `SecureSession`, TCP/relay
+    transports, LAN discovery listener and JVM tests. The app is still the Material 3 shell with
+    placeholder screens.
+- **Next: Milestone 1** (see `docs/PLAN.md`): `ControllerSession` in core, then DataStore, real
+  Connect screen, Android LAN discovery with `MulticastLock`, viewer, presets, sessions history.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -140,3 +151,6 @@ runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on 
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Without them, `assembleRelease` is unsigned.
 - `versionCode` and `versionName` are Gradle properties (`-PversionCode=... -PversionName=...`);
   CI computes them from the tag. Scheme is in `docs/UPDATES.md`.
+- JUnit 4 test methods in Kotlin must return `Unit`: with `= runBlocking { ... }` add an explicit
+  `: Unit` return type if the last expression returns a value (e.g. `assertFailsWith`), otherwise
+  JUnit fails the class with `InvalidTestClassError: Method ... should be void`.
