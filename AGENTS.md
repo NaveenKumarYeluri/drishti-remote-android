@@ -117,10 +117,12 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
     `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`drishti-release`),
     `ANDROID_KEY_PASSWORD` are set.
   - `:core` has crypto, protocol codecs, controller handshake, `SecureSession`, TCP/relay
-    transports, LAN discovery listener and JVM tests. The app is still the Material 3 shell with
-    placeholder screens.
-- **Next: Milestone 1** (see `docs/PLAN.md`): `ControllerSession` in core, then DataStore, real
-  Connect screen, Android LAN discovery with `MulticastLock`, viewer, presets, sessions history.
+    transports, LAN discovery listener, `ControllerSession` (hello/session_info, packet flows,
+    2 s ping/pong latency probe, graceful disconnect) and JVM tests. The app is still the
+    Material 3 shell with placeholder screens.
+- **Milestone 1 in progress** (see `docs/PLAN.md`): step 1 (`ControllerSession`) done in core;
+  next are DataStore settings/history, the real Connect screen, Android LAN discovery with
+  `MulticastLock`, viewer, presets, sessions history.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

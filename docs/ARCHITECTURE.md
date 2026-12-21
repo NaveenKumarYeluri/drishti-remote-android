@@ -19,9 +19,8 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 |---|---|---|
 | `crypto` | `Srp`, `SrpClientSession`, `SrpHostSession`, `SecureChannel`, `OneTimeCode` | SRP-6a over RFC 3526 group 14 with SHA-256; HKDF directional keys; AES-256-GCM with counter nonces; one-time code normalization. |
 | `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets, relay signaling, and .NET-compatible GUID bytes. |
-| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive. |
+| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows, latency probe, graceful disconnect). |
 | `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP and relay WebSocket, plus LAN discovery. |
-| `session` (next) | `ControllerSession` | Milestone 1: composes transport + handshake + hello/session_info + packet flows. |
 
 ### Transport abstraction
 
@@ -54,17 +53,19 @@ interface Transport {
 ```
 Connect screen
   -> build transport (TcpTransport.connect / RelaySession.open / discovered LAN endpoint)
-  -> ControllerHandshake.connect(transport, secret, authMode, name, viewOnly)
-       hello            (text, plaintext SRP)
-       challenge        (text)
-       proof            (text)
-       ok               (text)
-       accepted/rejected (encrypted control packet)
-  -> SecureSession (AES-256-GCM)
-       send hello control {name, version, platform}
-       receive session_info {hostName, displays, supportsClipboard, supportsFileTransfer, viewOnly}
-       receive video frames, clipboard, notices, file offers, pongs...
-       send input, clipboard, stream controls, file controls, pings...
+  -> ControllerSession.connect(transport, secret, authMode, name, viewOnly, ...)
+       -> ControllerHandshake.connect(...)
+            hello            (text, plaintext SRP)
+            challenge        (text)
+            proof            (text)
+            ok               (text)
+            accepted/rejected (encrypted control packet)
+       -> SecureSession (AES-256-GCM)
+            send hello control {name, version, platform}
+            receive session_info {hostName, displays, supportsClipboard, supportsFileTransfer, viewOnly}
+            start receive pump + 2 s ping/pong latency probe
+  -> collect flows: videoFrames, controlMessages, clipboard, fileChunks, latencyMs, state
+  -> send setStream / selectDisplay / clipboard / input / file controls, pings...
   -> disconnect: send disconnect control, close transport, record history
 ```
 

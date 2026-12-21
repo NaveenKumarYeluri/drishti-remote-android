@@ -30,7 +30,7 @@ tag `v0.1.0-preview.1` run `50728924607` produced a signed, checksum-verified pr
 
 ## Milestone 1 - Connect and view (first usable release)
 
-1. **Controller session client** (`feat(core): add controller session client`)
+1. **Controller session client** (`feat(core): add controller session client`) - **done**
    - `ControllerSession`: open transport (direct or relay) -> `ControllerHandshake` -> send
      `hello {name, version, platform}` control -> wait for `session_info` -> expose flows for
      video frames, control messages, clipboard, file events, and connection state.
