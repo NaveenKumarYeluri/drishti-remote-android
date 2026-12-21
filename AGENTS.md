@@ -1,0 +1,140 @@
+# Drishti Remote Android - Project State & AI Handoff
+
+This file is the fast-start context for any AI or developer picking up this repository. Read it
+first, then only the specific doc or source file you need. Keep this file updated at the end of
+every milestone so the next session does not have to rediscover the state.
+
+## 1. What we are building
+
+The **Android controller** for Drishti Remote. It connects to a Drishti Remote host (Windows app in
+`C:\Users\Naveen\Videos\windows-remote-access-application`, upstream
+`NaveenKumarYeluri/drishti-remote`) and provides a modern remote-desktop experience.
+
+- **v1 scope:** controller only. Android-as-host is a later milestone.
+- **Name / ID:** Drishti Remote, `applicationId = dev.drishti.remote`, namespace `dev.drishti.remote`.
+- **License:** AGPL-3.0-or-later (same as the Windows app).
+- **Remote:** `NaveenKumarYeluri/drishti-remote-android` (public).
+- **Commits:** author `NaveenKumarYeluri <246624554+NaveenKumarYeluri@users.noreply.github.com>`.
+
+## 2. Agreed decisions (owner Q&A)
+
+| Topic | Decision |
+|---|---|
+| Scope | Controller only for v1 (view/control Windows/Linux hosts). |
+| UI | Kotlin + Jetpack Compose, Material 3, dynamic color, dark/light/system. |
+| Connectivity | All three: LAN discovery (UDP 47825), direct TCP (47821), relay via 9-digit device ID. |
+| v1 features | Live view + touch/mouse control, view-only, keyboard + clipboard, quality presets, multi-monitor, saved devices + history, trackpad + gestures, file transfer both ways, themes. |
+| Android support | Android 8.0+ (`minSdk 26`), phones + tablets, `targetSdk 36`, `compileSdk 37`. |
+| Builds | GitHub Actions only on the owner's PC. No local JDK/Android SDK is installed; do not install large toolchains locally. |
+| Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
+| Updates | GitHub Releases APK + in-app updater. Default: check weekly, ask first. User can pick daily, weekly, monthly, or custom every N days; toggle auto-update; stable channel by default. See `docs/UPDATES.md`. |
+| Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
+| Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
+
+## 3. Non-negotiable rules
+
+- **No personal or sensitive data in git.** No real names, personal emails, local user paths,
+  device IDs, keystores, passwords, settings/history files, or secrets. `.gitignore` already blocks
+  the usual suspects. Never weaken it.
+- **No secrets in logs or chat output.** Passwords and one-time codes are normalized/trimmed but
+  never logged.
+- **CI is the compiler.** Push small commits and read failed logs with
+  `gh run view <run-id> --log-failed` (filter, do not paste whole logs). Keep CI green.
+- **Token control:** read `AGENTS.md` first; prefer `docs/PROTOCOL.md` over re-reading the large
+  Windows sources; grep before reading whole files; never dump full CI logs.
+- **Do not edit the Windows repo** unless a protocol/host gap blocks Android; keep such changes
+  minimal and in their own commit.
+- **After local work:** remove temporary files you created (temp downloads, scratch folders,
+  scratch keystore copies, test output).
+
+## 4. Toolchain (pinned in `gradle/libs.versions.toml`)
+
+| Component | Version |
+|---|---|
+| Gradle wrapper | 9.6.0 (sha256 pinned in wrapper properties) |
+| Android Gradle Plugin | 9.5.3 (built-in Kotlin; do **not** apply `org.jetbrains.kotlin.android`) |
+| Kotlin / Compose compiler / serialization plugin | 2.5.0 (declared via root plugins, aligns AGP's built-in KGP) |
+| compileSdk / targetSdk / minSdk | 37 / 36 / 26 |
+| Compose BOM | 2026.12.00 (Compose 1.13.1, Material3 1.5.0; requires compileSdk 37 + AGP 9.1+) |
+| Core libs | core-ktx 1.20.0, activity-compose 1.13.1, lifecycle 2.11.1, navigation-compose 2.10.2, work 2.12.0, datastore 1.3.0, okhttp 5.5.1, coroutines 1.11.0, serialization-json 1.13.0 |
+| Tests | JUnit 4.13.2, kotlin-test 2.5.0, coroutines-test 1.11.0 |
+| CI actions | checkout v7, setup-java v6 (Temurin 21), gradle/actions/setup-gradle v6, upload-artifact v7, download-artifact v8, softprops/action-gh-release v3 |
+
+Bumping a version: change only the catalog (and `docs` if needed), let CI prove it, commit as
+`build: bump ...`.
+
+## 5. Repository map
+
+```
+app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and navigation shell
+core/src/main/kotlin/dev/drishti/core/
+  crypto/     Srp.kt (SRP-6a client+host), SecureChannel.kt (AES-256-GCM), OneTimeCode.kt
+  protocol/   ControlMessage.kt, SessionPackets.kt, FileTransferRules.kt, Signaling.kt, UuidWire.kt
+  session/    ControllerHandshake.kt, SecureSession.kt
+  transport/  Transport.kt, TcpTransport.kt, RelayClient.kt, RelaySession.kt, Discovery.kt
+core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
+docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
+.github/workflows/  ci.yml (push/PR), release.yml (tags v*, workflow_dispatch)
+```
+
+## 6. Protocol cheat sheet (details in `docs/PROTOCOL.md`)
+
+- Source of truth: Windows repo `docs/PROTOCOL.md` and `src/DrishtiRemote.Core/`. If this repo's
+  notes disagree, the Windows code wins - and fix the notes.
+- Handshake text frames (JSON, camelCase, nulls omitted):
+  - C->H `{"t":"hello","v":1,"auth":"code"|"password","name":"...","viewOnly":false}`
+  - H->C `{"t":"challenge","salt":"<b64 16B>","b":"<b64 256B>"}` or `{"t":"error","code":"...","message":"..."}`
+  - C->H `{"t":"proof","a":"<b64 256B>","m1":"<b64 32B>"}`
+  - H->C `{"t":"ok","m2":"<b64 32B>"}` then AES-GCM packets.
+- SRP-6a: RFC 3526 group 14, g=2, SHA-256, identity `drishti`, PAD to 256 bytes; keys via
+  HKDF-SHA256 (salt = 32 zero bytes), info `drishti/c2h/v1` and `drishti/h2c/v1`.
+- Secure channel: AES-256-GCM, no AAD, nonce = 4 zero bytes || 8-byte big-endian counter, tag
+  appended (16 bytes). Counters start at 0 per direction and must stay in lock-step.
+- Packet plaintext: `[kind:1][payload]`: 1 video (29-byte LE header + JPEG), 2 control JSON,
+  3 clipboard UTF-8, 4 file chunk (16-byte GUID + int64 LE offset + 1..65536 bytes).
+- **GUID byte order is .NET's**: `Guid.TryWriteBytes` writes Data1/Data2/Data3 little-endian, then
+  Data4 as-is. This applies to relay binary session IDs and file-chunk transfer IDs. Use
+  `UuidWire` in `core/protocol`; never `ByteBuffer.putLong(uuid.mostSignificantBits)`.
+- Relay: controller connects `ws(s)://<relay>/ws/control`, sends `connect {targetId, requestId,
+  controllerName}`, awaits `session_created {sessionId (32 hex), hostName}`. Text frames go as
+  `{"type":"relay","sessionId":"<32hex>","data":"<b64 of text>"}`; binary frames as
+  `[16-byte .NET GUID][sealed packet]`. Close with `close_session`.
+- Direct TCP: `[kind:1][len:4 BE][payload]`, kind 1 = text, 2 = binary, max frame 16 MiB.
+- LAN discovery: UDP 47825, JSON `{"magic":"DRISHTI_DISCOVERY_V1","deviceId","name","platform","directPort","version"}`;
+  multicast 239.255.47.82 + broadcast; announced every 2 s, expire after 12 s.
+
+## 7. Current state
+
+- **Milestone 0 (foundation) complete:** repo hygiene, AGPL license, docs, Gradle build skeleton,
+  core protocol/crypto library with JVM tests, Material 3 app shell, CI, signed release workflow,
+  release keystore in GitHub secrets.
+- **Next: Milestone 1** (see `docs/PLAN.md`): controller session client that ties handshake,
+  transport, and session packets together; then the real app flows.
+- After each milestone: update this section, record the green CI run/commit, and keep commits small.
+
+## 8. Build and verification
+
+```bash
+./gradlew :core:test                  # fast pure-JVM tests
+./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+gh run list --limit 5                 # CI status
+gh run view <run-id> --log-failed     # failed steps only
+```
+
+CI runs on every push to `main` and every PR: `:core:test`, `:app:assembleDebug`,
+`:app:testDebugUnitTest`, `:app:lintDebug`, and uploads the debug APK artifact. Release workflow
+runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on tags).
+
+## 9. Pitfalls learned
+
+- AGP 9 has built-in Kotlin: applying `org.jetbrains.kotlin.android` fails the build. Kotlin
+  compiler plugins (Compose, serialization) must all use the same version as Kotlin (2.5.0).
+- `compileSdk = 37` needs AGP >= 9.1 and the `platforms;android-37.0` SDK package (preinstalled on
+  GitHub-hosted runners; CI installs it if missing).
+- kotlinx.serialization ignores unknown keys here, but is case-sensitive: `ControlMessageCodec`
+  normalizes keys case-insensitively before decoding (Windows hosts/tests use both `id` and `ID`).
+- Java `Cipher` with `AES/GCM/NoPadding` returns ciphertext||tag; do not append the tag again.
+- Release signing env vars: `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Without them, `assembleRelease` is unsigned.
+- `versionCode` and `versionName` are Gradle properties (`-PversionCode=... -PversionName=...`);
+  CI computes them from the tag. Scheme is in `docs/UPDATES.md`.
