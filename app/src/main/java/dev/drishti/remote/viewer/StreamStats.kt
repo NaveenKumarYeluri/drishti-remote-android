@@ -48,7 +48,7 @@ class StreamStats(private val windowMs: Long = DEFAULT_WINDOW_MS) {
 
     private fun prune(nowMs: Long) {
         val cutoff = nowMs - windowMs
-        while (samples.isNotEmpty() && samples.first().atMs <= cutoff) {
+        while (samples.isNotEmpty() && samples.first().atMs < cutoff) {
             samples.removeFirst()
         }
     }
