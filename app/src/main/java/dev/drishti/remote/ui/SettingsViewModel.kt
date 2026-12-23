@@ -41,6 +41,10 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
         viewModelScope.launch { store.removeDevice(id) }
     }
 
+    fun clearSessionHistory() {
+        viewModelScope.launch { store.clearSessionHistory() }
+    }
+
     companion object {
         fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
             initializer { SettingsViewModel(store) }

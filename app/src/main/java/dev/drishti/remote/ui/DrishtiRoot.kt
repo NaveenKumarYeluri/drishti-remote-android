@@ -125,7 +125,10 @@ private fun DestinationContent(
             modifier = modifier,
         )
 
-        DrishtiDestination.Sessions -> SessionsScreen(modifier = modifier)
+        DrishtiDestination.Sessions -> SessionsScreen(
+            settingsViewModel = settingsViewModel,
+            modifier = modifier,
+        )
         DrishtiDestination.Settings -> SettingsScreen(modifier = modifier, viewModel = settingsViewModel)
     }
 }
