@@ -38,6 +38,7 @@ class SettingsStoreTests {
         assertEquals(ThemeMode.System, settings.theme)
         assertTrue(settings.dynamicColor)
         assertEquals(StreamDefaults(), settings.stream)
+        assertFalse(settings.clipboardAutoSync)
         assertTrue(settings.savedDevices.isEmpty())
         assertTrue(settings.sessionHistory.isEmpty())
         assertTrue(settings.updates.autoUpdateEnabled)
@@ -81,6 +82,16 @@ class SettingsStoreTests {
         assertEquals("quality", StreamDefaults.MIN_QUALITY, stream.quality)
         assertEquals("maxFps", StreamDefaults.MAX_FPS, stream.maxFps)
         assertEquals("scale", StreamDefaults.MAX_SCALE, stream.scale, 0.0)
+    }
+
+    @Test
+    fun clipboardAutoSyncPersistsAndDefaultsOff(): Unit = runTest {
+        val store = store()
+        assertFalse(store.settings.firstValue().clipboardAutoSync)
+        store.setClipboardAutoSync(true)
+        assertTrue(store.settings.firstValue().clipboardAutoSync)
+        store.setClipboardAutoSync(false)
+        assertFalse(store.settings.firstValue().clipboardAutoSync)
     }
 
     @Test

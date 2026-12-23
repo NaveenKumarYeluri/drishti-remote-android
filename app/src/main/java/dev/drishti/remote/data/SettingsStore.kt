@@ -56,6 +56,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         update { it.copy(stream = stream.normalized()) }
     }
 
+    suspend fun setClipboardAutoSync(enabled: Boolean) {
+        update { it.copy(clipboardAutoSync = enabled) }
+    }
+
     suspend fun saveDevice(device: SavedDevice) {
         update { current ->
             val others = current.savedDevices.filterNot { it.id == device.id }
@@ -110,6 +114,7 @@ private object Keys {
     val STREAM_QUALITY = intPreferencesKey("stream_quality")
     val STREAM_MAX_FPS = intPreferencesKey("stream_max_fps")
     val STREAM_SCALE = doublePreferencesKey("stream_scale")
+    val CLIPBOARD_AUTO_SYNC = booleanPreferencesKey("clipboard_auto_sync")
 
     val SAVED_DEVICES = stringPreferencesKey("saved_devices_json")
     val SESSION_HISTORY = stringPreferencesKey("session_history_json")
@@ -147,6 +152,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         theme = ThemeMode.fromName(this[Keys.THEME_MODE]),
         dynamicColor = this[Keys.DYNAMIC_COLOR] ?: true,
         stream = stream,
+        clipboardAutoSync = this[Keys.CLIPBOARD_AUTO_SYNC] ?: false,
         savedDevices = decodeList(this[Keys.SAVED_DEVICES]),
         sessionHistory = decodeList<SessionRecord>(this[Keys.SESSION_HISTORY])
             .take(AppSettings.MAX_HISTORY_ENTRIES),
@@ -163,6 +169,7 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.STREAM_QUALITY] = stream.quality
     this[Keys.STREAM_MAX_FPS] = stream.maxFps
     this[Keys.STREAM_SCALE] = stream.scale
+    this[Keys.CLIPBOARD_AUTO_SYNC] = settings.clipboardAutoSync
 
     this[Keys.SAVED_DEVICES] = DrishtiJson.encodeToString(
         settings.savedDevices.take(AppSettings.MAX_SAVED_DEVICES),

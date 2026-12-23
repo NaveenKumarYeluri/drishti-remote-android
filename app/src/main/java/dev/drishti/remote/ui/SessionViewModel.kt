@@ -39,8 +39,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -138,6 +141,12 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     private val _stats = MutableStateFlow(ViewerStatsSnapshot())
     val stats: StateFlow<ViewerStatsSnapshot> = _stats.asStateFlow()
 
+    private val _remoteClipboard = MutableStateFlow<String?>(null)
+    val remoteClipboard: StateFlow<String?> = _remoteClipboard.asStateFlow()
+
+    private val _clipboardEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val clipboardEvents: SharedFlow<String> = _clipboardEvents.asSharedFlow()
+
     private val _latencyMs = MutableStateFlow<Long?>(null)
     val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
 
@@ -217,6 +226,42 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         inputChannel?.trySend(message)
     }
 
+    /** Asks the host for its current clipboard text; ignored in view-only or unsupported sessions. */
+    fun requestClipboard() {
+        val current = active ?: return
+        if (current.info.viewOnly || !current.info.supportsClipboard) {
+            return
+        }
+        val session = current.session
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                session.requestClipboard()
+            } catch (_: Exception) {
+                // The connection watcher reports a closed session.
+            }
+        }
+    }
+
+    /** Replaces the host clipboard with [text]; ignored in view-only or unsupported sessions. */
+    fun setClipboard(text: String) {
+        val current = active ?: return
+        if (current.info.viewOnly || !current.info.supportsClipboard) {
+            return
+        }
+        val safe = text.take(MAX_CLIPBOARD_CHARS)
+        if (safe.isEmpty()) {
+            return
+        }
+        val session = current.session
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                session.setClipboard(safe)
+            } catch (_: Exception) {
+                // The connection watcher reports a closed session.
+            }
+        }
+    }
+
     /** Sends a stream preset to the host and remembers it as the default for future sessions. */
     fun applyStreamDefaults(defaults: StreamDefaults) {
         val normalized = defaults.normalized()
@@ -262,6 +307,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         _stats.value = ViewerStatsSnapshot()
         _latencyMs.value = null
         _selectedDisplay.value = 0
+        _remoteClipboard.value = null
     }
 
     private suspend fun runConnect(request: ConnectRequest) {
@@ -461,6 +507,12 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
             val latencyCollector = launch {
                 session.latencyMs.collect { _latencyMs.value = it }
             }
+            val clipboardCollector = launch {
+                session.clipboard.collect { text ->
+                    _remoteClipboard.value = text
+                    _clipboardEvents.tryEmit(text)
+                }
+            }
             val decoder = launch {
                 for (frame in pendingFrames) {
                     val image = decodeFrame(frame) ?: continue
@@ -489,6 +541,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
                 pendingFrames.close()
                 frameCollector.cancel()
                 latencyCollector.cancel()
+                clipboardCollector.cancel()
                 decoder.cancel()
                 statsTicker.cancel()
             }
@@ -596,6 +649,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     companion object {
         private const val STATS_TICK_MS = 500L
         private const val MAX_DECODE_DIMENSION = 2560
+        private const val MAX_CLIPBOARD_CHARS = 1024 * 1024
 
         fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
             initializer { SessionViewModel(store) }

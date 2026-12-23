@@ -1,9 +1,11 @@
 package dev.drishti.remote.ui.screens
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -13,11 +15,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
@@ -30,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,10 +51,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.pointer.awaitPointerEvent
-import androidx.compose.ui.input.pointer.awaitPointerEventScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -72,7 +75,9 @@ import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.ui.input.AndroidClipboard
 import dev.drishti.remote.ui.input.AndroidKeyMap
+import dev.drishti.remote.ui.input.ClipboardText
 import dev.drishti.remote.ui.input.InputMode
 import dev.drishti.remote.ui.input.KeyboardPanel
 import dev.drishti.remote.ui.input.TouchSurface
@@ -99,8 +104,20 @@ fun ViewerScreen(
     var keyboardOpen by rememberSaveable { mutableStateOf(false) }
     var imeFocused by remember { mutableStateOf(false) }
     val viewerFocus = remember { FocusRequester() }
+    val remoteClipboard by sessionViewModel.remoteClipboard.collectAsStateWithLifecycle()
+    val appContext = LocalContext.current.applicationContext
+    val clipboardManager = remember(appContext) {
+        appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
+    val clipboardSync = remember { ClipboardSyncState() }
     val connected = state as? SessionUiState.Connected
     val interactive = connected != null && !connected.info.viewOnly
+    val clipboardSupported = connected != null &&
+        !connected.info.viewOnly &&
+        connected.info.supportsClipboard
+    val latestAutoSync by rememberUpdatedState(settings.clipboardAutoSync)
+    val latestInteractive by rememberUpdatedState(interactive)
+    val latestClipboardSupported by rememberUpdatedState(clipboardSupported)
 
     fun tapKey(key: RemoteKey) {
         sessionViewModel.sendInput(InputControls.key(key, down = true))
@@ -144,6 +161,37 @@ fun ViewerScreen(
     LaunchedEffect(interactive, imeFocused) {
         if (interactive && !imeFocused) {
             runCatching { viewerFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.clipboardEvents.collect { text ->
+            if (latestInteractive && latestClipboardSupported && latestAutoSync) {
+                clipboardSync.lastAppliedFromHost = text
+                AndroidClipboard.write(appContext, text)
+            }
+        }
+    }
+
+    DisposableEffect(clipboardManager, interactive, settings.clipboardAutoSync, clipboardSupported) {
+        val enabled = interactive && settings.clipboardAutoSync && clipboardSupported
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            if (enabled) {
+                val text = AndroidClipboard.read(appContext)
+                if (text != null &&
+                    text != clipboardSync.lastAppliedFromHost &&
+                    text != clipboardSync.lastSentPhone
+                ) {
+                    clipboardSync.lastSentPhone = text
+                    sessionViewModel.setClipboard(text)
+                }
+            }
+        }
+        if (enabled) {
+            clipboardManager?.addPrimaryClipChangedListener(listener)
+        }
+        onDispose {
+            clipboardManager?.removePrimaryClipChangedListener(listener)
         }
     }
 
@@ -230,6 +278,29 @@ fun ViewerScreen(
                         messages.forEach(sessionViewModel::sendInput)
                     },
                     onTextFieldFocusChanged = { imeFocused = it },
+                    clipboardAutoSync = settings.clipboardAutoSync,
+                    remoteClipboard = remoteClipboard,
+                    clipboardSupported = clipboardSupported,
+                    onAutoSyncChange = settingsViewModel::setClipboardAutoSync,
+                    onRequestClipboard = sessionViewModel::requestClipboard,
+                    onSendPhoneClipboard = {
+                        val text = AndroidClipboard.read(appContext)
+                        if (text.isNullOrEmpty()) {
+                            Toast.makeText(appContext, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
+                        } else {
+                            clipboardSync.lastSentPhone = text
+                            sessionViewModel.setClipboard(text)
+                            Toast.makeText(appContext, "Sent to PC clipboard", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onCopyClipboardToPhone = {
+                        val text = remoteClipboard
+                        if (!text.isNullOrEmpty()) {
+                            clipboardSync.lastAppliedFromHost = text
+                            AndroidClipboard.write(appContext, text)
+                            Toast.makeText(appContext, "Copied PC clipboard to phone", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onSelectDisplay = sessionViewModel::selectDisplay,
                     onApplyPreset = { preset ->
                         sessionViewModel.applyStreamDefaults(preset.defaults)
@@ -294,6 +365,13 @@ private fun ConnectedOverlay(
     onKeyTap: (RemoteKey) -> Unit,
     onSendMessages: (List<dev.drishti.core.protocol.ControlMessage>) -> Unit,
     onTextFieldFocusChanged: (Boolean) -> Unit,
+    clipboardAutoSync: Boolean,
+    remoteClipboard: String?,
+    clipboardSupported: Boolean,
+    onAutoSyncChange: (Boolean) -> Unit,
+    onRequestClipboard: () -> Unit,
+    onSendPhoneClipboard: () -> Unit,
+    onCopyClipboardToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     onRightClick: () -> Unit,
@@ -446,6 +524,13 @@ private fun ConnectedOverlay(
                 inputMode = inputMode,
                 onInputModeChange = onInputModeChange,
                 onRightClick = onRightClick,
+                clipboardAutoSync = clipboardAutoSync,
+                remoteClipboard = remoteClipboard,
+                clipboardSupported = clipboardSupported,
+                onAutoSyncChange = onAutoSyncChange,
+                onRequestClipboard = onRequestClipboard,
+                onSendPhoneClipboard = onSendPhoneClipboard,
+                onCopyClipboardToPhone = onCopyClipboardToPhone,
                 onSelectDisplay = onSelectDisplay,
                 onApplyPreset = onApplyPreset,
                 modifier = Modifier
@@ -466,6 +551,13 @@ private fun StreamControlsPanel(
     inputMode: InputMode,
     onInputModeChange: (InputMode) -> Unit,
     onRightClick: () -> Unit,
+    clipboardAutoSync: Boolean,
+    remoteClipboard: String?,
+    clipboardSupported: Boolean,
+    onAutoSyncChange: (Boolean) -> Unit,
+    onRequestClipboard: () -> Unit,
+    onSendPhoneClipboard: () -> Unit,
+    onCopyClipboardToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     modifier: Modifier = Modifier,
@@ -478,7 +570,10 @@ private fun StreamControlsPanel(
         tonalElevation = 6.dp,
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -545,6 +640,55 @@ private fun StreamControlsPanel(
                 if (inputMode == InputMode.Trackpad) {
                     OutlinedButton(onClick = onRightClick) {
                         Text("Right click")
+                    }
+                }
+            }
+
+            if (!viewOnly && clipboardSupported) {
+                Text(
+                    text = "Clipboard",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Auto-sync clipboard",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = clipboardAutoSync,
+                        onCheckedChange = onAutoSyncChange,
+                    )
+                }
+                Text(
+                    text = if (remoteClipboard.isNullOrEmpty()) {
+                        "PC clipboard not fetched yet"
+                    } else {
+                        "PC clipboard: ${ClipboardText.preview(remoteClipboard)}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = onRequestClipboard) {
+                        Text("Get from PC")
+                    }
+                    if (!remoteClipboard.isNullOrEmpty()) {
+                        OutlinedButton(onClick = onCopyClipboardToPhone) {
+                            Text("Copy to phone")
+                        }
+                    }
+                    OutlinedButton(onClick = onSendPhoneClipboard) {
+                        Text("Send phone clipboard")
                     }
                 }
             }
@@ -662,6 +806,11 @@ private fun ClosedOverlay(
             }
         }
     }
+}
+
+private class ClipboardSyncState {
+    var lastAppliedFromHost: String? = null
+    var lastSentPhone: String? = null
 }
 
 private fun Modifier.consumeTouches(): Modifier = pointerInput(Unit) {

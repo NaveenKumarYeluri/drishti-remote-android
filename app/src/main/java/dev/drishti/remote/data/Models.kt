@@ -182,6 +182,8 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
     val dynamicColor: Boolean = true,
     val stream: StreamDefaults = StreamDefaults(),
+    /** Opt-in: keep the phone and host text clipboards in sync during sessions. */
+    val clipboardAutoSync: Boolean = false,
     val savedDevices: List<SavedDevice> = emptyList(),
     val sessionHistory: List<SessionRecord> = emptyList(),
     val updates: UpdatePreferences = UpdatePreferences(),

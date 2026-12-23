@@ -45,6 +45,10 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
         viewModelScope.launch { store.clearSessionHistory() }
     }
 
+    fun setClipboardAutoSync(enabled: Boolean) {
+        viewModelScope.launch { store.setClipboardAutoSync(enabled) }
+    }
+
     companion object {
         fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
             initializer { SettingsViewModel(store) }
