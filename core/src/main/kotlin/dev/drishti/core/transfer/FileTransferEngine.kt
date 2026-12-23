@@ -67,7 +67,7 @@ class FileTransferEngine(
 
     // Touched only by the command processor (and its shutdown cleanup).
     private var receiveState: ReceiveState? = null
-    private var pendingOffer: PendingOffer? = null
+    private var activeOffer: PendingOffer? = null
 
     private val _pendingOffer = MutableStateFlow<FileTransferOffer?>(null)
     val pendingOffer: StateFlow<FileTransferOffer?> = _pendingOffer.asStateFlow()
@@ -114,7 +114,10 @@ class FileTransferEngine(
         } catch (_: Exception) {
             -1L
         }
-        if (size < 0L || size > FileTransferRules.MAX_FILE_SIZE) {
+        if (size < 0L) {
+            return FileTransferOutcome.fail("Could not determine the file size.")
+        }
+        if (size > FileTransferRules.MAX_FILE_SIZE) {
             return FileTransferOutcome.fail("Files larger than 2 GB are not supported.")
         }
 
@@ -469,7 +472,7 @@ class FileTransferEngine(
             rejectHostFile(transferId, "The file name is not valid.")
             return
         }
-        if (pendingOffer != null || receiveState != null) {
+        if (activeOffer != null || receiveState != null) {
             rejectHostFile(transferId, "Another file transfer is already in progress.")
             return
         }
@@ -485,18 +488,18 @@ class FileTransferEngine(
             delay(offerTimeoutMs)
             commands.trySend(EngineCommand.OfferExpired(transferId))
         }
-        pendingOffer = pending
+        activeOffer = pending
         _pendingOffer.value = offer
         emitEvent(FileTransferEvent.Offered(offer))
     }
 
     private suspend fun handleAcceptOffer(transferId: UUID) {
-        val pending = pendingOffer
+        val pending = activeOffer
         if (pending == null || pending.offer.transferId != transferId) {
             return
         }
         pending.expiryJob?.cancel()
-        pendingOffer = null
+        activeOffer = null
         _pendingOffer.value = null
 
         val size = pending.offer.fileSize
@@ -700,22 +703,22 @@ class FileTransferEngine(
     }
 
     private suspend fun handleDeclineOffer(transferId: UUID) {
-        val pending = pendingOffer ?: return
+        val pending = activeOffer ?: return
         if (pending.offer.transferId != transferId) {
             return
         }
         pending.expiryJob?.cancel()
-        pendingOffer = null
+        activeOffer = null
         _pendingOffer.value = null
         rejectHostFile(transferId, "The file transfer was declined.")
     }
 
     private suspend fun handleOfferExpired(transferId: UUID) {
-        val pending = pendingOffer ?: return
+        val pending = activeOffer ?: return
         if (pending.offer.transferId != transferId) {
             return
         }
-        pendingOffer = null
+        activeOffer = null
         _pendingOffer.value = null
         rejectHostFile(transferId, "The file offer timed out.")
     }
@@ -802,8 +805,8 @@ class FileTransferEngine(
     }
 
     private fun cleanupOnClose() {
-        val offer = pendingOffer
-        pendingOffer = null
+        val offer = activeOffer
+        activeOffer = null
         offer?.expiryJob?.cancel()
         _pendingOffer.value = null
 
