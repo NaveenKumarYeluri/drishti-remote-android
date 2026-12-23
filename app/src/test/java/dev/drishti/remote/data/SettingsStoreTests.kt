@@ -5,14 +5,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 private class InMemoryPreferencesDataStore(
     initial: Preferences = emptyPreferences(),
@@ -202,7 +202,7 @@ class SettingsStoreTests {
     fun presetsStayInsideHostRanges(): Unit = runTest {
         StreamPreset.entries.forEach { preset ->
             val normalized = preset.defaults.normalized()
-            assertEquals(preset.defaults, normalized, "preset ${preset.name} must already be valid")
+            assertEquals("preset ${preset.name} must already be valid", preset.defaults, normalized)
         }
     }
 }
