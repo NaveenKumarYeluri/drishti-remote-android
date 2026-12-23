@@ -77,8 +77,8 @@ private suspend fun PointerInputScope.runDirectGestures(
         val startPoint = mapPoint(start, width, height, frameWidth, frameHeight) ?: continue
         multi.reset()
 
-        val completed: Boolean? = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-            awaitPointerEventScope {
+        val completed: Boolean? = withTimeoutOrNull<Boolean>(viewConfiguration.longPressTimeoutMillis) {
+            awaitPointerEventScope<Boolean> {
                 var leftDown = false
                 var multiTouch = false
                 var lastPoint = startPoint
@@ -180,7 +180,7 @@ private suspend fun PointerInputScope.runTrackpadGestures(
                     } else {
                         lastTapUptime = 0L
                     }
-                    return@awaitPointerEventScope true
+                    return@awaitPointerEventScope
                 }
                 if (pressed.size >= 2) {
                     if (dragging) {
