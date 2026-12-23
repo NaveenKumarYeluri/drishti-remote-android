@@ -38,9 +38,10 @@ class StreamStatsTests {
         stats.onFrame(1_000L, 800, 600, 10_000)
         stats.onFrame(1_500L, 800, 600, 10_000)
 
-        val before = stats.snapshot(2_000L)
-        assertEquals(2.0, before.fps, 0.0001)
-        assertEquals(160.0, before.kbps, 0.0001)
+        // A sample exactly windowMs old has expired.
+        val oneExpired = stats.snapshot(2_000L)
+        assertEquals(1.0, oneExpired.fps, 0.0001)
+        assertEquals(80.0, oneExpired.kbps, 0.0001)
 
         val stillOne = stats.snapshot(2_499L)
         assertEquals(1.0, stillOne.fps, 0.0001)
