@@ -69,6 +69,15 @@ data class ControllerHandshakeResult(
  * Controller side of the SRP-6a handshake carried over the pre-session text channel. The same
  * sequence is used for direct TCP and relayed sessions.
  */
+/** Coarse handshake progress reported to callers that show connection progress in the UI. */
+enum class ControllerHandshakeStage {
+    /** SRP hello/challenge/proof exchange with the host. */
+    Authenticating,
+
+    /** Proof verified; waiting for the person at the host to accept or reject the request. */
+    WaitingForApproval,
+}
+
 object ControllerHandshake {
     const val PROTOCOL_VERSION = 1
     const val DEFAULT_HANDSHAKE_TIMEOUT_MS = 20_000L
@@ -89,6 +98,7 @@ object ControllerHandshake {
         viewOnly: Boolean = false,
         handshakeTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS,
         approvalTimeoutMs: Long = DEFAULT_APPROVAL_TIMEOUT_MS,
+        onStage: ((ControllerHandshakeStage) -> Unit)? = null,
     ): ControllerHandshakeResult {
         require(authMode == ControlTypes.AUTH_CODE || authMode == ControlTypes.AUTH_PASSWORD) {
             "Auth mode must be 'code' or 'password'."
@@ -102,6 +112,7 @@ object ControllerHandshake {
         var session: SecureSession? = null
         var handedOff = false
         try {
+            notifyStage(onStage, ControllerHandshakeStage.Authenticating)
             val phaseOne = try {
                 withTimeout(handshakeTimeoutMs) {
                     performHandshake(transport, normalizedSecret, authMode, name, viewOnly)
@@ -119,6 +130,7 @@ object ControllerHandshake {
             val active = session ?: return ControllerHandshakeResult.fail(HandshakeErrors.PROTOCOL_ERROR)
 
             // Wait for host approval, encrypted under the fresh session keys.
+            notifyStage(onStage, ControllerHandshakeStage.WaitingForApproval)
             val firstPacket = try {
                 withTimeout(approvalTimeoutMs) { active.receive() }
             } catch (_: TimeoutCancellationException) {
@@ -257,6 +269,14 @@ object ControllerHandshake {
     }
 
     private fun toBase64(value: ByteArray): String = Base64.getEncoder().encodeToString(value)
+
+    private fun notifyStage(onStage: ((ControllerHandshakeStage) -> Unit)?, stage: ControllerHandshakeStage) {
+        try {
+            onStage?.invoke(stage)
+        } catch (_: Exception) {
+            // Progress listeners must never break an authentication handshake.
+        }
+    }
 
     private fun sanitizeName(name: String?): String {
         if (name.isNullOrBlank()) {

@@ -289,4 +289,31 @@ class ControllerSessionTests {
 
         session.disconnect()
     }
+
+    @Test
+    fun connectReportsStagesInOrder() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val stages = mutableListOf<ControllerConnectStage>()
+        val result = ControllerSession.connect(
+            controllerTransport,
+            "ABCD2345",
+            ControlTypes.AUTH_CODE,
+            scope = backgroundScope,
+            onStage = { stages += it },
+        )
+        val session = assertNotNull(result.session)
+
+        assertEquals(
+            listOf(
+                ControllerConnectStage.Authenticating,
+                ControllerConnectStage.WaitingForApproval,
+                ControllerConnectStage.NegotiatingSession,
+            ),
+            stages,
+        )
+        session.disconnect()
+    }
 }

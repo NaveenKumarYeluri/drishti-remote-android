@@ -40,6 +40,18 @@ object ControllerCloseReasons {
     const val SECURITY_ERROR = "security_error"
 }
 
+/** Progress stages reported while [ControllerSession.connect] is setting up a session. */
+enum class ControllerConnectStage {
+    /** SRP hello/challenge/proof exchange with the host. */
+    Authenticating,
+
+    /** Proof verified; waiting for the person at the host to accept or reject the request. */
+    WaitingForApproval,
+
+    /** Accepted; waiting for the host's `session_info` message. */
+    NegotiatingSession,
+}
+
 /** Connection state of a live [ControllerSession]. */
 sealed interface ControllerConnectionState {
     data object Connected : ControllerConnectionState
@@ -290,6 +302,7 @@ class ControllerSession private constructor(
             sessionInfoTimeoutMs: Long = DEFAULT_SESSION_INFO_TIMEOUT_MS,
             pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
             scope: CoroutineScope? = null,
+            onStage: ((ControllerConnectStage) -> Unit)? = null,
         ): ControllerSessionResult {
             val handshake = ControllerHandshake.connect(
                 transport = transport,
@@ -299,6 +312,16 @@ class ControllerSession private constructor(
                 viewOnly = viewOnly,
                 handshakeTimeoutMs = handshakeTimeoutMs,
                 approvalTimeoutMs = approvalTimeoutMs,
+                onStage = onStage?.let { callback ->
+                    { stage ->
+                        callback(
+                            when (stage) {
+                                ControllerHandshakeStage.Authenticating -> ControllerConnectStage.Authenticating
+                                ControllerHandshakeStage.WaitingForApproval -> ControllerConnectStage.WaitingForApproval
+                            },
+                        )
+                    }
+                },
             )
             val secure = handshake.session
             if (!handshake.success || secure == null) {
@@ -308,6 +331,7 @@ class ControllerSession private constructor(
                     handshake.errorMessage,
                 )
             }
+            notifyStage(onStage, ControllerConnectStage.NegotiatingSession)
 
             val earlyFrames = mutableListOf<VideoFramePacket>()
             val sessionInfo: ControlMessage = try {
@@ -417,6 +441,14 @@ class ControllerSession private constructor(
                 )
             }
             return valid.mapIndexed { index, display -> display.copy(index = index) }
+        }
+
+        private fun notifyStage(onStage: ((ControllerConnectStage) -> Unit)?, stage: ControllerConnectStage) {
+            try {
+                onStage?.invoke(stage)
+            } catch (_: Exception) {
+                // Progress listeners must never break session setup.
+            }
         }
 
         private fun closeQuietly(transport: Transport) {
