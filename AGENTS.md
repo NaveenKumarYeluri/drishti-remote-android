@@ -147,8 +147,31 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
     Commit `7cb7a31`.
   - Manual QA on a real phone + Windows host (LAN, direct, relay, view-only) is still pending
     before tagging a preview release.
-- **Next:** Milestone 2 (control/input) - core input control builders + Windows virtual-key map,
-  touch/trackpad surface, keyboard/IME, clipboard. See `docs/PLAN.md`.
+- **Milestone 2 (control and input) implementation complete.**
+  - Green CI on `main`: run `51236967830` (commit `8f081b8`) - `:core:test`,
+    `:app:assembleDebug`, `:app:testDebugUnitTest`, `:app:lintDebug`, debug APK.
+  - Step 1 done: `core/input/VirtualKeys.kt` (`RemoteKey` enum, Windows VK codes, extended and
+    text/modifier flags) and `InputControls.kt` (`mouseMove`, `mouseButton`, `mouseWheel`, `key`,
+    `text`, `textChunks` with clamping and surrogate-safe chunking) + tests. Commit `5e6e914`.
+  - Step 2 done: `ui/input/TouchInputMath.kt` (aspect-fit mapping, `VirtualCursor`,
+    `ScrollAccumulator`, `ZoomAccumulator`) + tests; `TouchSurface` implements direct touch
+    (tap, long-press right click, drag, two-finger scroll/pinch -> Ctrl+wheel) and trackpad mode
+    (relative cursor, tap/double-tap drag, two-finger scroll); `SessionViewModel` queues input in
+    order off the main thread and drops input in view-only/non-connected sessions. Commit
+    `9131c98` (compile fixes in `8b46e17`, `c0289fb`, test fix `8f081b8`).
+  - Step 3 done: `AndroidKeyMap` maps hardware keys to `RemoteKey`; `KeyboardInput` converts IME
+    text edits to `text`/Backspace/Enter messages (chunked, non-Latin safe); `KeyboardPanel` has
+    an IME text field, sticky Ctrl/Alt/Shift/Win chips, navigation and F1-F12 rows; viewer
+    intercepts hardware key events via `onPreviewKeyEvent`. Commit `f14c7d4`.
+  - Step 4 done: opt-in `AppSettings.clipboardAutoSync` persisted in DataStore; `SessionViewModel`
+    exposes remote clipboard state/events, `requestClipboard()` and `setClipboard()` gated by
+    view-only/supportsClipboard; viewer clipboard panel has Get from PC, Copy to phone, Send phone
+    clipboard, auto-sync switch, and Android clipboard listener/writer with echo suppression.
+    Commit `78f25bf`.
+  - Manual QA on a real phone + Windows host for touch/trackpad, shortcuts, IME scripts and
+    clipboard is still pending before tagging a preview release.
+- **Next:** Milestone 3 (file transfer) - core transfer engine, send files from Android,
+  receive files from host. See `docs/PLAN.md`.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

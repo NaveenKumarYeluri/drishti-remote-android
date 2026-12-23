@@ -71,22 +71,29 @@ device QA on a real phone + Windows host is still pending before tagging a previ
 
 ## Milestone 2 - Control and input
 
-1. **Input protocol helpers** (`feat(core): add input control builders and Windows virtual-key map`)
+1. **Input protocol helpers** (`feat(core): add input control builders and Windows virtual-key map`) - **done**
    - `mouse_move`, `mouse_button`, `mouse_wheel`, `key` (VK + extended), `text`.
    - Kotlin port of the Windows `VirtualKeys` mapping for hardware keyboards and shortcuts.
-2. **Touch and trackpad surface** (`feat(app): add direct-touch and trackpad gesture control`)
+   - Verified by CI run `51234701413` (commit `5e6e914`).
+2. **Touch and trackpad surface** (`feat(app): add direct-touch and trackpad gesture control`) - **done**
    - Direct mode: tap = left click, long-press = right click, drag, two-finger scroll, pinch zoom
      (local zoom or Ctrl+wheel).
    - Trackpad mode: relative cursor, tap/double-tap drag, two-finger scroll, right-click button.
    - Never send input when view-only or when the session is not interactive.
-3. **Keyboard** (`feat(app): add on-screen keyboard, IME text and modifier bar`)
+   - Commit `9131c98`; pointer-scope compile fixes in `8b46e17`, `c0289fb`; accumulator test fix
+     `8f081b8`.
+3. **Keyboard** (`feat(app): add on-screen keyboard, IME text and modifier bar`) - **done**
    - IME commit text -> `text`; hardware keyboard key events -> `key`; sticky Ctrl/Alt/Shift/Win,
      function keys, Esc/Tab/Enter/arrows/Delete/Home/End/PgUp/PgDn.
-4. **Clipboard** (`feat(app): add clipboard text sync with explicit user action`)
+   - Commit `f14c7d4` (compile fixes landed in `78f25bf`).
+4. **Clipboard** (`feat(app): add clipboard text sync with explicit user action`) - **done**
    - Get/set host clipboard, copy remote clipboard locally; opt-in auto-sync; disabled in view-only.
+   - Commit `78f25bf`.
+   - Verified by CI run `51236967830` (commit `8f081b8`).
 
 Acceptance: full control of a Windows host from phone and tablet, including shortcuts and text
-input in non-Latin scripts.
+input in non-Latin scripts. Implementation is complete; manual device QA on a real phone +
+Windows host is still pending before tagging a preview release.
 
 ## Milestone 3 - File transfer
 
