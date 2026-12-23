@@ -36,9 +36,11 @@ tag `v0.1.0-preview.1` run `50728924607` produced a signed, checksum-verified pr
      video frames, control messages, clipboard, file events, and connection state.
    - Ping/pong latency probe (every 2 s), disconnect control + transport close.
    - Tests with an in-memory host that mirrors the Windows handshake/session.
-2. **Settings and history store** (`feat(app): add DataStore settings and session history`)
+2. **Settings and history store** (`feat(app): add DataStore settings and session history`) - **done**
    - DataStore preferences: controller name, theme, stream defaults, saved devices, session history
      (JSON-encoded), update preferences. No personal data leaves the device.
+   - Verified by CI run `51222499107` (commit `395915d`): 12 app unit tests cover defaults,
+     normalization/clamping, device and history operations, corrupt JSON fallback and update prefs.
 3. **Connect screen** (`feat(app): add connect screen with relay, direct and LAN routes`)
    - Route selector: Relay (device ID + relay URL), Direct (`host[:port]`), LAN (discovered PCs).
    - Auth selector: one-time code / unattended password; view-only switch; connect button with

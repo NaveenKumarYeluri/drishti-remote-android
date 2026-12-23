@@ -84,10 +84,10 @@ the app disables all input, clipboard and file controls locally, mirroring the W
 ## App layers (`dev.drishti.remote`)
 
 ```
-ui/theme/      Material 3 color schemes, typography, DrishtiTheme (dynamic color on Android 12+)
-ui/navigation/ Adaptive navigation bar (compact) / navigation rail (medium+), destinations
+ui/theme/      Material 3 color schemes, typography, DrishtiTheme (theme mode + dynamic color on Android 12+)
+ui/            Drishti root navigation, SettingsViewModel
 ui/screens/    Home, Connect, Sessions, Settings (Viewer added in Milestone 1)
-data/          DataStore-backed settings, saved devices, session history (Milestone 1)
+data/          Models, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 
@@ -95,6 +95,13 @@ update/        Release checker, WorkManager scheduler, APK downloader/verifier, 
 - State hoisting: screens are stateless composables fed by ViewModels; navigation state in the
   root composable.
 - Persistence is local only (DataStore). No accounts, analytics or telemetry.
+- `SettingsStore` wraps Preferences DataStore (`drishti_settings`) and exposes `Flow<AppSettings>`.
+  Small keys hold controller name, theme, dynamic color, stream defaults and update preferences;
+  saved devices and session history are stored as JSON lists with unknown-field tolerance, corrupt
+  JSON falling back to empty lists, and caps of 50 saved devices / 100 history entries. Secrets are
+  never persisted. Unit tests use an in-memory stub `DataStore<Preferences>`.
+- `MainActivity` collects settings once and feeds `themeMode` / `dynamicColor` into `DrishtiTheme`;
+  `SettingsScreen` edits theme, dynamic color and controller name immediately through the store.
 
 ## Security boundaries
 

@@ -118,13 +118,15 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
     `ANDROID_KEY_PASSWORD` are set.
   - `:core` has crypto, protocol codecs, controller handshake, `SecureSession`, TCP/relay
     transports, LAN discovery listener, `ControllerSession` (hello/session_info, packet flows,
-    2 s ping/pong latency probe, graceful disconnect) and JVM tests. The app is still the
-    Material 3 shell with placeholder screens.
-- **Milestone 1 in progress** (see `docs/PLAN.md`): step 1 (`ControllerSession`) done in core;
-  next are DataStore settings/history, the real Connect screen, Android LAN discovery with
-  `MulticastLock`, viewer, presets, sessions history.
-  - Green CI on `main`: run `50735747236` (commit `2efc07f`) after adding `ControllerSession`
-    and its tests.
+    2 s ping/pong latency probe, graceful disconnect) and JVM tests.
+- **Milestone 1 in progress** (see `docs/PLAN.md`):
+  - Step 1 done: `ControllerSession` in core (CI run `50735747236`, commit `2efc07f`).
+  - Step 2 done: `app/data` DataStore `SettingsStore` + models (controller name, theme, dynamic
+    color, stream defaults, saved devices, session history, update prefs), `SettingsViewModel`,
+    persisted theme/name wiring into `DrishtiTheme`/`SettingsScreen`, 12 JVM app unit tests.
+    CI run `51222499107` (commit `395915d`) green.
+  - Next: step 3 Connect screen with relay/direct/LAN routes, then Android LAN discovery with
+    `MulticastLock`, viewer, presets/display picker, sessions history screen.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -158,3 +160,8 @@ runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on 
 - JUnit 4 test methods in Kotlin must return `Unit`: with `= runBlocking { ... }` add an explicit
   `: Unit` return type if the last expression returns a value (e.g. `assertFailsWith`), otherwise
   JUnit fails the class with `InvalidTestClassError: Method ... should be void`.
+- Android `:app` unit tests must import `org.junit.Test` (and `org.junit.Assert.*`); importing
+  `kotlin.test.Test` fails compilation there with `Unresolved reference 'Test'`. Use
+  `assertEquals(expected, actual, 0.0)` for `Double` comparisons to avoid the deprecated overload.
+- `.gitignore` runtime-data rules are root-anchored (`/data/`, `/AppData/`, `/updates/`); do not
+  re-add bare `data/`, which hides Kotlin `data` source packages such as `app/.../remote/data/`.
