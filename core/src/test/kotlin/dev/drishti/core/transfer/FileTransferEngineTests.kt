@@ -202,11 +202,11 @@ class FileTransferEngineTests {
         assertEquals("Another file transfer is already in progress.", busy.errorMessage)
 
         val start = forwarded.filterIsInstance<Outgoing.Control>().single()
-        assertEquals(ControlTypes.FILE_START, start.type)
+        assertEquals(ControlTypes.FILE_START, start.message.type)
         harness.sendHostControl(
             ControlMessage(
                 type = ControlTypes.FILE_ACCEPT,
-                transferId = start.transferId,
+                transferId = start.message.transferId,
                 fileName = "empty.bin",
             ),
         )
@@ -214,7 +214,7 @@ class FileTransferEngineTests {
         harness.sendHostControl(
             ControlMessage(
                 type = ControlTypes.FILE_DONE,
-                transferId = start.transferId,
+                transferId = start.message.transferId,
                 fileName = "empty.bin",
                 fileSize = 0L,
             ),
@@ -278,7 +278,7 @@ class FileTransferEngineTests {
         assertFalse(result.success)
         assertEquals("The host did not respond to the file offer.", result.errorMessage)
         val controls = forwarded.filterIsInstance<Outgoing.Control>()
-        assertEquals(listOf(ControlTypes.FILE_START, ControlTypes.FILE_CANCEL), controls.map { it.type })
+        assertEquals(listOf(ControlTypes.FILE_START, ControlTypes.FILE_CANCEL), controls.map { it.message.type })
         assertTrue(harness.engine.activeTransfers.value.isEmpty())
         harness.engine.close()
     }
@@ -298,7 +298,7 @@ class FileTransferEngineTests {
         val sendJob = launch { result = harness.engine.send(LocalFileSource(file)) }
         runCurrent()
         val start = forwarded.filterIsInstance<Outgoing.Control>().single()
-        assertEquals(ControlTypes.FILE_START, start.type)
+        assertEquals(ControlTypes.FILE_START, start.message.type)
 
         harness.engine.cancelSend()
         runCurrent()
@@ -307,7 +307,7 @@ class FileTransferEngineTests {
         assertTrue(result?.canceled == true)
         assertFalse(result?.success == true)
         val controls = forwarded.filterIsInstance<Outgoing.Control>()
-        assertEquals(listOf(ControlTypes.FILE_START, ControlTypes.FILE_CANCEL), controls.map { it.type })
+        assertEquals(listOf(ControlTypes.FILE_START, ControlTypes.FILE_CANCEL), controls.map { it.message.type })
         assertTrue(events.any { it is FileTransferEvent.Canceled && it.direction == FileTransferDirection.Send })
         assertTrue(harness.engine.activeTransfers.value.isEmpty())
         harness.engine.close()
@@ -352,11 +352,11 @@ class FileTransferEngineTests {
         val controls = forwarded.filterIsInstance<Outgoing.Control>()
         assertEquals(
             listOf(ControlTypes.HOST_FILE_ACCEPT, ControlTypes.HOST_FILE_DONE),
-            controls.map { it.type },
+            controls.map { it.message.type },
         )
-        assertEquals("report_.txt", controls.first().fileName)
-        assertEquals("report_.txt", controls.last().fileName)
-        assertEquals(payload.size.toLong(), controls.last().fileSize)
+        assertEquals("report_.txt", controls.first().message.fileName)
+        assertEquals("report_.txt", controls.last().message.fileName)
+        assertEquals(payload.size.toLong(), controls.last().message.fileSize)
         val saved = File(dir, "report_.txt")
         assertTrue(saved.exists())
         assertContentEquals(payload, saved.readBytes())
@@ -397,8 +397,8 @@ class FileTransferEngineTests {
         }
 
         val accepts = forwarded.filterIsInstance<Outgoing.Control>()
-            .filter { it.type == ControlTypes.HOST_FILE_ACCEPT }
-        assertEquals(listOf("notes.txt", "notes (1).txt"), accepts.map { it.fileName })
+            .filter { it.message.type == ControlTypes.HOST_FILE_ACCEPT }
+        assertEquals(listOf("notes.txt", "notes (1).txt"), accepts.map { it.message.fileName })
         assertTrue(File(dir, "notes.txt").exists())
         assertTrue(File(dir, "notes (1).txt").exists())
         harness.engine.close()
@@ -429,9 +429,9 @@ class FileTransferEngineTests {
         val controls = forwarded.filterIsInstance<Outgoing.Control>()
         assertEquals(
             listOf(ControlTypes.HOST_FILE_ACCEPT, ControlTypes.HOST_FILE_ERROR),
-            controls.map { it.type },
+            controls.map { it.message.type },
         )
-        assertEquals("The file data arrived out of order.", controls.last().message)
+        assertEquals("The file data arrived out of order.", controls.last().message.message)
         assertTrue(dir.listFiles().isNullOrEmpty(), "Partial file should be deleted")
         val failed = events.filterIsInstance<FileTransferEvent.Failed>().single()
         assertEquals(FileTransferDirection.Receive, failed.direction)
@@ -457,8 +457,8 @@ class FileTransferEngineTests {
         runCurrent()
 
         val error = forwarded.filterIsInstance<Outgoing.Control>().last()
-        assertEquals(ControlTypes.HOST_FILE_ERROR, error.type)
-        assertEquals("The file was larger than announced.", error.message)
+        assertEquals(ControlTypes.HOST_FILE_ERROR, error.message.type)
+        assertEquals("The file was larger than announced.", error.message.message)
         assertTrue(dir.listFiles().isNullOrEmpty(), "Partial file should be deleted")
         assertTrue(harness.engine.activeTransfers.value.isEmpty())
         harness.engine.close()
@@ -486,7 +486,7 @@ class FileTransferEngineTests {
         )
         runCurrent()
 
-        val types = forwarded.filterIsInstance<Outgoing.Control>().map { it.type }
+        val types = forwarded.filterIsInstance<Outgoing.Control>().map { it.message.type }
         assertEquals(listOf(ControlTypes.HOST_FILE_ACCEPT), types)
         assertTrue(dir.listFiles().isNullOrEmpty(), "Partial file should be deleted")
         val canceled = events.filterIsInstance<FileTransferEvent.Canceled>().single()
@@ -520,12 +520,12 @@ class FileTransferEngineTests {
         val controls = forwarded.filterIsInstance<Outgoing.Control>()
         assertEquals(
             listOf(ControlTypes.HOST_FILE_ACCEPT, ControlTypes.HOST_FILE_ERROR),
-            controls.map { it.type },
+            controls.map { it.message.type },
         )
-        assertEquals("The file transfer was canceled.", controls.last().message)
+        assertEquals("The file transfer was canceled.", controls.last().message.message)
         assertTrue(dir.listFiles().isNullOrEmpty(), "Partial file should be deleted")
         assertTrue(events.any { it is FileTransferEvent.Canceled && it.direction == FileTransferDirection.Receive })
-        harness.engine.sendHostChunk(FileChunkPacket(id, 2, byteArrayOf(3)))
+        harness.sendHostChunk(FileChunkPacket(id, 2, byteArrayOf(3)))
         runCurrent()
         assertTrue(dir.listFiles().isNullOrEmpty(), "Stray chunk after cancel must be ignored")
         harness.engine.close()
@@ -548,17 +548,17 @@ class FileTransferEngineTests {
         sendHostOffer(harness, secondId, "second.txt", 4L)
         runCurrent()
         val busyReject = forwarded.filterIsInstance<Outgoing.Control>().single()
-        assertEquals(ControlTypes.HOST_FILE_REJECT, busyReject.type)
-        assertEquals(secondId.toString(), busyReject.transferId)
-        assertEquals("Another file transfer is already in progress.", busyReject.message)
+        assertEquals(ControlTypes.HOST_FILE_REJECT, busyReject.message.type)
+        assertEquals(secondId.toString(), busyReject.message.transferId)
+        assertEquals("Another file transfer is already in progress.", busyReject.message.message)
         assertEquals(firstId, harness.engine.pendingOffer.value?.transferId)
 
         harness.engine.declineOffer(firstId)
         runCurrent()
         assertNull(harness.engine.pendingOffer.value)
         val declined = forwarded.filterIsInstance<Outgoing.Control>().last()
-        assertEquals(firstId.toString(), declined.transferId)
-        assertEquals("The file transfer was declined.", declined.message)
+        assertEquals(firstId.toString(), declined.message.transferId)
+        assertEquals("The file transfer was declined.", declined.message.message)
 
         val thirdId = UUID.randomUUID()
         sendHostOffer(harness, thirdId, "expire.txt", 4L)
@@ -567,8 +567,8 @@ class FileTransferEngineTests {
         runCurrent()
         assertNull(harness.engine.pendingOffer.value)
         val expired = forwarded.filterIsInstance<Outgoing.Control>().last()
-        assertEquals(thirdId.toString(), expired.transferId)
-        assertEquals("The file offer timed out.", expired.message)
+        assertEquals(thirdId.toString(), expired.message.transferId)
+        assertEquals("The file offer timed out.", expired.message.message)
         assertTrue(dir.listFiles().isNullOrEmpty())
         harness.engine.close()
     }
@@ -591,9 +591,9 @@ class FileTransferEngineTests {
         runCurrent()
         assertNull(harness.engine.pendingOffer.value)
         val reject = forwarded.filterIsInstance<Outgoing.Control>().single()
-        assertEquals(ControlTypes.HOST_FILE_REJECT, reject.type)
-        assertEquals(id.toString(), reject.transferId)
-        assertEquals("File transfer is disabled in view-only sessions.", reject.message)
+        assertEquals(ControlTypes.HOST_FILE_REJECT, reject.message.type)
+        assertEquals(id.toString(), reject.message.transferId)
+        assertEquals("File transfer is disabled in view-only sessions.", reject.message.message)
         harness.engine.close()
     }
 
