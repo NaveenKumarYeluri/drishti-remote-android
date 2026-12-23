@@ -1,7 +1,9 @@
 package dev.drishti.remote.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
@@ -19,6 +21,12 @@ import dev.drishti.core.session.ControllerSession
 import dev.drishti.core.session.ControllerSessionInfo
 import dev.drishti.core.transport.RelaySession
 import dev.drishti.core.transport.TcpTransport
+import dev.drishti.core.transfer.FileTransferDirection
+import dev.drishti.core.transfer.FileTransferEngine
+import dev.drishti.core.transfer.FileTransferEvent
+import dev.drishti.core.transfer.FileTransferOffer
+import dev.drishti.core.transfer.FileTransferProgress
+import dev.drishti.core.transfer.FileTransferSource
 import dev.drishti.core.transport.Transport
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.AppSettings
@@ -27,16 +35,23 @@ import dev.drishti.remote.data.ConnectRules
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.DirectAddress
 import dev.drishti.remote.data.SavedDevice
+import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.SessionOutcomes
 import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.StreamDefaults
+import dev.drishti.remote.transfer.AndroidReceiveTargets
+import dev.drishti.remote.transfer.ContentUriFileSource
+import dev.drishti.remote.transfer.TransferCancelBus
+import dev.drishti.remote.transfer.TransferNotifications
 import dev.drishti.remote.viewer.StreamStats
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -47,6 +62,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -128,7 +144,12 @@ sealed interface SessionUiState {
 }
 
 /** Owns the active [ControllerSession], connection progress and session history recording. */
-class SessionViewModel(private val store: SettingsStore) : ViewModel() {
+class SessionViewModel(
+    private val store: SettingsStore,
+    appContext: Context,
+) : ViewModel() {
+    private val appContext: Context = appContext.applicationContext
+
     private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Idle)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
@@ -153,10 +174,24 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     private val _selectedDisplay = MutableStateFlow(0)
     val selectedDisplay: StateFlow<Int> = _selectedDisplay.asStateFlow()
 
+    private val _activeTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
+    val activeTransfers: StateFlow<List<FileTransferProgress>> = _activeTransfers.asStateFlow()
+
+    private val _pendingOffer = MutableStateFlow<FileTransferOffer?>(null)
+    val pendingOffer: StateFlow<FileTransferOffer?> = _pendingOffer.asStateFlow()
+
+    private val _transferMessages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val transferMessages: SharedFlow<String> = _transferMessages.asSharedFlow()
+
     private var connectJob: Job? = null
     private var watchJob: Job? = null
     private var inputJob: Job? = null
     private var inputChannel: Channel<ControlMessage>? = null
+    private var transferEngine: FileTransferEngine? = null
+    private var transferScope: CoroutineScope? = null
+    private var transferCollectorJob: Job? = null
+    private var sendQueueJob: Job? = null
+    private var sendQueueChannel: Channel<FileTransferSource>? = null
     private var active: ActiveConnection? = null
     private var streamStats = StreamStats()
     private var lastRequest: ConnectRequest? = null
@@ -302,6 +337,146 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         }
     }
 
+    /** Queues files picked through the Storage Access Framework to be sent one at a time. */
+    fun queueFileSend(uris: List<Uri>) {
+        val current = active ?: return
+        if (!current.info.supportsFileTransfer) {
+            _transferMessages.tryEmit(
+                if (current.info.viewOnly) {
+                    "File transfer is disabled in view-only sessions."
+                } else {
+                    "File transfer is not supported by this session."
+                },
+            )
+            return
+        }
+        val channel = sendQueueChannel ?: return
+        if (uris.isEmpty()) {
+            return
+        }
+        uris.forEach { uri -> channel.trySend(ContentUriFileSource(appContext, uri)) }
+    }
+
+    /** Cancels the active outgoing file send; queued files continue afterwards. */
+    fun cancelSendTransfer() {
+        transferEngine?.cancelSend()
+    }
+
+    /** Cancels the active incoming file transfer and deletes its partial download. */
+    fun cancelReceiveTransfer() {
+        transferEngine?.cancelReceive()
+    }
+
+    fun acceptTransferOffer(transferId: UUID) {
+        transferEngine?.acceptOffer(transferId)
+    }
+
+    fun declineTransferOffer(transferId: UUID) {
+        transferEngine?.declineOffer(transferId)
+    }
+
+    private fun startTransferEngine(session: ControllerSession) {
+        stopTransferEngine()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        transferScope = scope
+        val engine = FileTransferEngine.forSession(
+            session = session,
+            createReceiveTarget = { name -> AndroidReceiveTargets.create(appContext, name) },
+            scope = scope,
+        )
+        transferEngine = engine
+
+        val channel = Channel<FileTransferSource>(Channel.UNLIMITED)
+        sendQueueChannel = channel
+        sendQueueJob = scope.launch {
+            for (source in channel) {
+                if (transferEngine !== engine) {
+                    break
+                }
+                val outcome = engine.send(source)
+                if (!outcome.success && !outcome.canceled) {
+                    outcome.errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                        _transferMessages.tryEmit(message)
+                    }
+                }
+            }
+        }
+
+        TransferCancelBus.cancelSend = { engine.cancelSend() }
+        TransferCancelBus.cancelReceive = { engine.cancelReceive() }
+
+        transferCollectorJob = viewModelScope.launch {
+            launch {
+                engine.activeTransfers.collect { activeTransfersNow ->
+                    _activeTransfers.value = activeTransfersNow
+                    TransferNotifications.update(appContext, activeTransfersNow)
+                }
+            }
+            launch {
+                engine.pendingOffer.collect { offer -> _pendingOffer.value = offer }
+            }
+            launch {
+                engine.events.collect { event -> handleTransferEvent(event) }
+            }
+        }
+    }
+
+    private fun stopTransferEngine() {
+        TransferCancelBus.cancelSend = null
+        TransferCancelBus.cancelReceive = null
+        transferCollectorJob?.cancel()
+        transferCollectorJob = null
+        sendQueueChannel?.close()
+        sendQueueChannel = null
+        sendQueueJob?.cancel()
+        sendQueueJob = null
+        val engine = transferEngine
+        transferEngine = null
+        try {
+            engine?.close()
+        } catch (_: Exception) {
+            // Best effort cleanup when the session is already gone.
+        }
+        transferScope?.cancel()
+        transferScope = null
+        _activeTransfers.value = emptyList()
+        _pendingOffer.value = null
+        TransferNotifications.update(appContext, emptyList())
+    }
+
+    private fun handleTransferEvent(event: FileTransferEvent) {
+        when (event) {
+            is FileTransferEvent.Completed -> {
+                val size = SessionFormat.bytes(event.fileSize)
+                if (event.direction == FileTransferDirection.Send) {
+                    _transferMessages.tryEmit("Sent ${event.fileName} ($size)")
+                } else {
+                    _transferMessages.tryEmit(
+                        "Received ${event.fileName} ($size) to Downloads/${AndroidReceiveTargets.FOLDER_NAME}",
+                    )
+                }
+            }
+
+            is FileTransferEvent.Failed -> {
+                if (event.direction == FileTransferDirection.Receive) {
+                    _transferMessages.tryEmit(event.message)
+                }
+            }
+
+            is FileTransferEvent.Canceled -> {
+                _transferMessages.tryEmit(
+                    if (event.direction == FileTransferDirection.Send) {
+                        "Transfer canceled."
+                    } else {
+                        "Receive canceled."
+                    },
+                )
+            }
+
+            else -> Unit
+        }
+    }
+
     private fun clearMedia() {
         _frame.value = null
         _stats.value = ViewerStatsSnapshot()
@@ -313,6 +488,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     private suspend fun runConnect(request: ConnectRequest) {
         val label = request.displayLabel
         clearMedia()
+        stopTransferEngine()
         _uiState.value = SessionUiState.Connecting(ConnectPhase.OpeningTransport, request.route, label)
 
         val initialSettings = try {
@@ -405,6 +581,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         _activeSession.value = session
         _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
         startInputSender(session)
+        startTransferEngine(session)
         if (request.saveDevice) {
             saveConnectedDevice(request, info, startedAt)
         }
@@ -583,6 +760,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         }
         active = null
         _activeSession.value = null
+        stopTransferEngine()
         stopInputSender()
         val endedAt = System.currentTimeMillis()
         val outcome = SessionOutcomes.fromCloseReason(reason)
@@ -629,6 +807,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     override fun onCleared() {
         connectJob?.cancel()
         watchJob?.cancel()
+        stopTransferEngine()
         stopInputSender()
         active?.session?.close()
         active = null
@@ -651,8 +830,8 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         private const val MAX_DECODE_DIMENSION = 2560
         private const val MAX_CLIPBOARD_CHARS = 1024 * 1024
 
-        fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
-            initializer { SessionViewModel(store) }
+        fun factory(store: SettingsStore, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
+            initializer { SessionViewModel(store, appContext) }
         }
     }
 }

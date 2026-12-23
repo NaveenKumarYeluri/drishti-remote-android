@@ -1,11 +1,16 @@
 package dev.drishti.remote.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,16 +32,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +67,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -67,7 +78,11 @@ import dev.drishti.core.input.InputControls
 import dev.drishti.core.input.RemoteKey
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.ControllerCloseReasons
+import dev.drishti.core.transfer.FileTransferDirection
+import dev.drishti.core.transfer.FileTransferOffer
+import dev.drishti.core.transfer.FileTransferProgress
 import dev.drishti.remote.data.ConnectionRoute
+import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.StreamPreset
 import dev.drishti.remote.ui.SessionUiState
@@ -84,6 +99,7 @@ import dev.drishti.remote.ui.input.TouchSurface
 import dev.drishti.remote.ui.input.VirtualCursor
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun ViewerScreen(
@@ -110,6 +126,47 @@ fun ViewerScreen(
         appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
     val clipboardSync = remember { ClipboardSyncState() }
+    val activeTransfers by sessionViewModel.activeTransfers.collectAsStateWithLifecycle()
+    val pendingOffer by sessionViewModel.pendingOffer.collectAsStateWithLifecycle()
+    var pendingNotificationPick by remember { mutableStateOf(false) }
+    var pendingNotificationAcceptId by remember { mutableStateOf<UUID?>(null) }
+    var pendingStorageAcceptId by remember { mutableStateOf<UUID?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            sessionViewModel.queueFileSend(uris)
+        }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        if (pendingNotificationPick) {
+            pendingNotificationPick = false
+            filePicker.launch(arrayOf("*/*"))
+        }
+        val acceptId = pendingNotificationAcceptId
+        pendingNotificationAcceptId = null
+        if (acceptId != null) {
+            sessionViewModel.acceptTransferOffer(acceptId)
+        }
+    }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val acceptId = pendingStorageAcceptId
+        pendingStorageAcceptId = null
+        if (acceptId != null) {
+            if (granted) {
+                sessionViewModel.acceptTransferOffer(acceptId)
+            } else {
+                Toast.makeText(
+                    appContext,
+                    "Storage permission is required to save files to Downloads",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
     val connected = state as? SessionUiState.Connected
     val interactive = connected != null && !connected.info.viewOnly
     val clipboardSupported = connected != null &&
@@ -150,6 +207,44 @@ fun ViewerScreen(
         }
     }
 
+    fun launchFilePicker() {
+        val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsNotificationPermission) {
+            pendingNotificationPick = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            filePicker.launch(arrayOf("*/*"))
+        }
+    }
+
+    fun acceptOfferWithPermissions(transferId: UUID) {
+        val needsLegacyStorage = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsLegacyStorage) {
+            pendingStorageAcceptId = transferId
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsNotificationPermission) {
+            pendingNotificationAcceptId = transferId
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            sessionViewModel.acceptTransferOffer(transferId)
+        }
+    }
+
     LaunchedEffect(interactive) {
         if (!interactive) {
             keyboardOpen = false
@@ -170,6 +265,12 @@ fun ViewerScreen(
                 clipboardSync.lastAppliedFromHost = text
                 AndroidClipboard.write(appContext, text)
             }
+        }
+    }
+
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.transferMessages.collect { message ->
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -314,6 +415,13 @@ fun ViewerScreen(
                             InputControls.mouseButton(MouseButtons.RIGHT, down = false, point.x, point.y),
                         )
                     },
+                    activeTransfers = activeTransfers,
+                    pendingOffer = pendingOffer,
+                    onAcceptOffer = { transferId -> acceptOfferWithPermissions(transferId) },
+                    onDeclineOffer = sessionViewModel::declineTransferOffer,
+                    onSendFiles = { launchFilePicker() },
+                    onCancelSend = sessionViewModel::cancelSendTransfer,
+                    onCancelReceive = sessionViewModel::cancelReceiveTransfer,
                     onDisconnect = sessionViewModel::disconnect,
                 )
 
@@ -375,6 +483,13 @@ private fun ConnectedOverlay(
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     onRightClick: () -> Unit,
+    activeTransfers: List<FileTransferProgress>,
+    pendingOffer: FileTransferOffer?,
+    onAcceptOffer: (UUID) -> Unit,
+    onDeclineOffer: (UUID) -> Unit,
+    onSendFiles: () -> Unit,
+    onCancelSend: () -> Unit,
+    onCancelReceive: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
     val info = state.info
@@ -446,6 +561,18 @@ private fun ConnectedOverlay(
             Button(onClick = onDisconnect) {
                 Text("Disconnect")
             }
+        }
+
+        if (activeTransfers.isNotEmpty()) {
+            TransferProgressCard(
+                transfers = activeTransfers,
+                onCancelSend = onCancelSend,
+                onCancelReceive = onCancelReceive,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp)
+                    .consumeTouches(),
+            )
         }
 
         if (!hasFrame) {
@@ -533,13 +660,121 @@ private fun ConnectedOverlay(
                 onCopyClipboardToPhone = onCopyClipboardToPhone,
                 onSelectDisplay = onSelectDisplay,
                 onApplyPreset = onApplyPreset,
+                fileTransferSupported = info.supportsFileTransfer,
+                onSendFiles = onSendFiles,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 56.dp)
                     .consumeTouches(),
             )
         }
+
+        pendingOffer?.let { offer ->
+            IncomingFileDialog(
+                offer = offer,
+                onAccept = { onAcceptOffer(offer.transferId) },
+                onDecline = { onDeclineOffer(offer.transferId) },
+            )
+        }
     }
+}
+
+@Composable
+private fun TransferProgressCard(
+    transfers: List<FileTransferProgress>,
+    onCancelSend: () -> Unit,
+    onCancelReceive: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.widthIn(max = 420.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            transfers.forEach { transfer ->
+                val sending = transfer.direction == FileTransferDirection.Send
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = transfer.fileName,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${if (sending) "Sending" else "Receiving"} ${transfer.percent}%  \u2022  " +
+                                    "${SessionFormat.bytes(transfer.bytesTransferred)} / " +
+                                    SessionFormat.bytes(transfer.totalBytes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                if (sending) onCancelSend() else onCancelReceive()
+                            },
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { transfer.percent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingFileDialog(
+    offer: FileTransferOffer,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDecline,
+        title = { Text("Incoming file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = offer.fileName,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = SessionFormat.bytes(offer.fileSize),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Save to Downloads/DrishtiRemote?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onAccept) {
+                Text("Accept")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDecline) {
+                Text("Decline")
+            }
+        },
+    )
 }
 
 @Composable
@@ -560,6 +795,8 @@ private fun StreamControlsPanel(
     onCopyClipboardToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
+    fileTransferSupported: Boolean,
+    onSendFiles: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -691,6 +928,33 @@ private fun StreamControlsPanel(
                         Text("Send phone clipboard")
                     }
                 }
+            }
+
+            if (!viewOnly && fileTransferSupported) {
+                Text(
+                    text = "Files",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = onSendFiles) {
+                        Text("Send files to PC")
+                    }
+                }
+                Text(
+                    text = "Files offered by the PC appear here for you to accept. Received files are saved to Downloads/DrishtiRemote.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (!viewOnly) {
+                Text(
+                    text = "File transfer is not supported by this host.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             if (viewOnly) {

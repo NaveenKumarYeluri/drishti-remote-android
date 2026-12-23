@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
                 factory = SettingsViewModel.factory(store),
             )
             val sessionViewModel: SessionViewModel = viewModel(
-                factory = SessionViewModel.factory(store),
+                factory = SessionViewModel.factory(store, applicationContext),
             )
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
             DrishtiTheme(
