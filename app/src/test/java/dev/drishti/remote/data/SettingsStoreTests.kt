@@ -78,9 +78,9 @@ class SettingsStoreTests {
         val store = store()
         store.setStreamDefaults(StreamDefaults(quality = 5, maxFps = 90, scale = 4.0))
         val stream = store.settings.firstValue().stream
-        assertEquals(StreamDefaults.MIN_QUALITY, stream.quality)
-        assertEquals(StreamDefaults.MAX_FPS, stream.maxFps)
-        assertEquals(StreamDefaults.MAX_SCALE, stream.scale)
+        assertEquals("quality", StreamDefaults.MIN_QUALITY, stream.quality)
+        assertEquals("maxFps", StreamDefaults.MAX_FPS, stream.maxFps)
+        assertEquals("scale", StreamDefaults.MAX_SCALE, stream.scale, 0.0)
     }
 
     @Test
