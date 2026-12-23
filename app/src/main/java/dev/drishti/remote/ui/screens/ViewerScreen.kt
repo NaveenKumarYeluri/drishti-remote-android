@@ -1,5 +1,9 @@
 package dev.drishti.remote.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,14 +24,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.remote.data.ConnectionRoute
@@ -35,6 +47,8 @@ import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.viewer.ViewerStatsSnapshot
+import java.util.Locale
 
 @Composable
 fun ViewerScreen(
@@ -42,94 +56,144 @@ fun ViewerScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    val frame by sessionViewModel.frame.collectAsStateWithLifecycle()
+    val stats by sessionViewModel.stats.collectAsStateWithLifecycle()
+    val latencyMs by sessionViewModel.latencyMs.collectAsStateWithLifecycle()
+
+    ViewerImmersive()
 
     Surface(
         modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+        color = Color.Black,
+        contentColor = Color.White,
     ) {
-        when (val current = state) {
-            is SessionUiState.Connected -> ConnectedViewer(
-                state = current,
-                onDisconnect = sessionViewModel::disconnect,
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            frame?.let { decoded ->
+                Image(
+                    bitmap = decoded.image,
+                    contentDescription = "Remote PC screen",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+            when (val current = state) {
+                is SessionUiState.Connected -> ConnectedOverlay(
+                    state = current,
+                    hasFrame = frame != null,
+                    stats = stats,
+                    latencyMs = latencyMs,
+                    onDisconnect = sessionViewModel::disconnect,
+                )
 
-            is SessionUiState.Closed -> ClosedViewer(
-                state = current,
-                onDismiss = sessionViewModel::dismissClosed,
-            )
+                is SessionUiState.Closed -> ClosedOverlay(
+                    state = current,
+                    onReconnect = sessionViewModel::reconnect,
+                    onDisconnect = sessionViewModel::dismissClosed,
+                )
 
-            else -> Unit
+                else -> Unit
+            }
         }
     }
 }
 
 @Composable
-private fun ConnectedViewer(
+private fun ViewerImmersive() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val window = remember(context) { context.findActivity()?.window }
+
+    DisposableEffect(view, window) {
+        view.keepScreenOn = true
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            view.keepScreenOn = false
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
+@Composable
+private fun ConnectedOverlay(
     state: SessionUiState.Connected,
+    hasFrame: Boolean,
+    stats: ViewerStatsSnapshot,
+    latencyMs: Long?,
     onDisconnect: () -> Unit,
 ) {
     val info = state.info
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(12.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
+            Surface(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color.Black.copy(alpha = 0.6f),
+                contentColor = Color.White,
             ) {
-                Text(
-                    text = info.hostName,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = state.targetLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (info.viewOnly) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "View only",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = info.hostName,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = state.targetLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFCBD5E1),
+                            maxLines = 1,
+                        )
+                    }
+                    if (info.viewOnly) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary,
+                        ) {
+                            Text(
+                                text = "View only",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                 }
             }
-            OutlinedButton(onClick = onDisconnect) {
+            Button(onClick = onDisconnect) {
                 Text("Disconnect")
             }
         }
 
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(Color.Black, RoundedCornerShape(20.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
+        if (!hasFrame) {
             Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(24.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = Color(0xFF93C5FD),
                     modifier = Modifier.size(40.dp),
                 )
                 Text(
@@ -146,41 +210,48 @@ private fun ConnectedViewer(
             }
         }
 
-        SectionCard(title = "Session", icon = Icons.Filled.Lock) {
-            InfoRow(
-                label = "Route",
-                value = when (state.route) {
-                    ConnectionRoute.Relay -> "Relay"
-                    ConnectionRoute.Direct -> "Direct TCP"
-                    ConnectionRoute.Lan -> "Local network"
-                },
-            )
-            InfoRow(
-                label = "Host",
-                value = buildString {
-                    append(info.platform?.takeIf { it.isNotBlank() } ?: "remote host")
-                    info.version?.takeIf { it.isNotBlank() }?.let { append(" \u2022 v$it") }
-                    if (info.protocolVersion != null) append(" \u2022 protocol ${info.protocolVersion}")
-                },
-            )
-            InfoRow(
-                label = "Displays",
-                value = info.displays.joinToString(separator = "\n") { display -> display.label },
-            )
-            if (info.viewOnly) {
-                InfoRow(
-                    label = "Input",
-                    value = "View only \u2014 mouse, keyboard, clipboard and file actions are disabled.",
-                )
-            }
-        }
+        StatsPill(
+            stats = stats,
+            latencyMs = latencyMs,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
     }
 }
 
 @Composable
-private fun ClosedViewer(
+private fun StatsPill(
+    stats: ViewerStatsSnapshot,
+    latencyMs: Long?,
+    modifier: Modifier = Modifier,
+) {
+    val resolution = if (stats.width > 0 && stats.height > 0) {
+        "${stats.width}\u00D7${stats.height}"
+    } else {
+        "\u2014"
+    }
+    val fps = String.format(Locale.US, "%.0f fps", stats.fps)
+    val kbps = String.format(Locale.US, "%.0f kbps", stats.kbps)
+    val ping = latencyMs?.let { "ping $it ms" } ?: "ping \u2014 ms"
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Black.copy(alpha = 0.6f),
+        contentColor = Color.White,
+    ) {
+        Text(
+            text = "$resolution  \u2022  $fps  \u2022  $kbps  \u2022  $ping",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun ClosedOverlay(
     state: SessionUiState.Closed,
-    onDismiss: () -> Unit,
+    onReconnect: () -> Unit,
+    onDisconnect: () -> Unit,
 ) {
     val title: String
     val detail: String
@@ -204,6 +275,7 @@ private fun ClosedViewer(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
             .systemBarsPadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center,
@@ -223,18 +295,32 @@ private fun ClosedViewer(
                 label = "Host",
                 value = "${state.info.hostName} \u2022 ${state.targetLabel}",
             )
+            InfoRow(
+                label = "Route",
+                value = when (state.route) {
+                    ConnectionRoute.Relay -> "Relay"
+                    ConnectionRoute.Direct -> "Direct TCP"
+                    ConnectionRoute.Lan -> "Local network"
+                },
+            )
             Button(
-                onClick = onDismiss,
+                onClick = onReconnect,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Back to Connect")
+                Text("Reconnect")
             }
-            TextButton(
-                onClick = onDismiss,
+            OutlinedButton(
+                onClick = onDisconnect,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Close")
+                Text("Disconnect")
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

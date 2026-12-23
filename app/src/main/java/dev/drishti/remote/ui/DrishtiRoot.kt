@@ -45,12 +45,14 @@ fun DrishtiRoot(
     sessionViewModel: SessionViewModel,
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    // Keep the selected destination above the viewer branch so closing the viewer returns to
+    // Connect (where the session was started) instead of resetting to Home.
+    var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
     if (sessionState is SessionUiState.Connected || sessionState is SessionUiState.Closed) {
         ViewerScreen(sessionViewModel = sessionViewModel)
         return
     }
 
-    var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
     val selected = DrishtiDestination.valueOf(selectedName)
     val select: (DrishtiDestination) -> Unit = { selectedName = it.name }
 

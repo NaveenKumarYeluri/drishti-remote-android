@@ -1,11 +1,16 @@
 package dev.drishti.remote.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.drishti.core.protocol.ControlTypes
+import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.session.ControllerConnectStage
 import dev.drishti.core.session.ControllerConnectionState
@@ -24,15 +29,20 @@ import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SessionOutcomes
 import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.data.SettingsStore
+import dev.drishti.remote.viewer.StreamStats
+import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Phases shown while a session is being established. */
@@ -80,6 +90,15 @@ data class ConnectRequest(
         "ConnectRequest(route=$route, target=$targetText, authMode=$authMode, viewOnly=$viewOnly)"
 }
 
+/** The latest decoded video frame, kept off the main thread and conflated to the newest one. */
+data class DecodedFrame(
+    val image: ImageBitmap,
+    val width: Int,
+    val height: Int,
+    val frameId: Int,
+    val receivedAtMs: Long,
+)
+
 /** App-level session state; [Idle] and [Failed] keep the normal navigation shell visible. */
 sealed interface SessionUiState {
     data object Idle : SessionUiState
@@ -111,13 +130,38 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     private val _activeSession = MutableStateFlow<ControllerSession?>(null)
     val activeSession: StateFlow<ControllerSession?> = _activeSession.asStateFlow()
 
+    private val _frame = MutableStateFlow<DecodedFrame?>(null)
+    val frame: StateFlow<DecodedFrame?> = _frame.asStateFlow()
+
+    private val _stats = MutableStateFlow(ViewerStatsSnapshot())
+    val stats: StateFlow<ViewerStatsSnapshot> = _stats.asStateFlow()
+
+    private val _latencyMs = MutableStateFlow<Long?>(null)
+    val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
+
     private var connectJob: Job? = null
     private var watchJob: Job? = null
     private var active: ActiveConnection? = null
+    private var streamStats = StreamStats()
+    private var lastRequest: ConnectRequest? = null
+
+    @Volatile
     private var framesReceived: Long = 0L
+
+    @Volatile
     private var bytesReceived: Long = 0L
 
     fun connect(request: ConnectRequest) {
+        if (connectJob?.isActive == true || active != null) {
+            return
+        }
+        lastRequest = request
+        connectJob = viewModelScope.launch { runConnect(request) }
+    }
+
+    /** Reconnects to the host that just closed unexpectedly, reusing the in-memory request. */
+    fun reconnect() {
+        val request = lastRequest ?: return
         if (connectJob?.isActive == true || active != null) {
             return
         }
@@ -135,20 +179,34 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     fun disconnect() {
         val session = active?.session ?: _activeSession.value
         if (session == null) {
-            _uiState.value = SessionUiState.Idle
+            if (_uiState.value is SessionUiState.Closed) {
+                dismissClosed()
+            } else {
+                _uiState.value = SessionUiState.Idle
+                clearMedia()
+            }
             return
         }
         viewModelScope.launch { session.disconnect() }
     }
 
     fun dismissClosed() {
-        _uiState.update { current ->
-            if (current is SessionUiState.Closed) SessionUiState.Idle else current
+        if (_uiState.value is SessionUiState.Closed) {
+            _uiState.value = SessionUiState.Idle
+            lastRequest = null
+            clearMedia()
         }
+    }
+
+    private fun clearMedia() {
+        _frame.value = null
+        _stats.value = ViewerStatsSnapshot()
+        _latencyMs.value = null
     }
 
     private suspend fun runConnect(request: ConnectRequest) {
         val label = request.displayLabel
+        clearMedia()
         _uiState.value = SessionUiState.Connecting(ConnectPhase.OpeningTransport, request.route, label)
 
         val controllerName = try {
@@ -222,8 +280,10 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         val info = session.info
         val startedAt = System.currentTimeMillis()
         active = ActiveConnection(session, request, info, startedAt, label)
+        streamStats = StreamStats()
         framesReceived = 0L
         bytesReceived = 0L
+        clearMedia()
         _activeSession.value = session
         _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
         if (request.saveDevice) {
@@ -287,20 +347,86 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     private fun startWatch(session: ControllerSession) {
         watchJob?.cancel()
         watchJob = viewModelScope.launch(Dispatchers.Default) {
-            val frameCounter = launch {
+            val stats = streamStats
+            val pendingFrames = Channel<VideoFramePacket>(Channel.CONFLATED)
+
+            val frameCollector = launch {
                 session.videoFrames.collect { frame ->
-                    framesReceived += 1
+                    framesReceived += 1L
                     bytesReceived += frame.data.size.toLong()
+                    _stats.value = stats.onFrame(
+                        receivedAtMs = nowMs(),
+                        width = frame.width,
+                        height = frame.height,
+                        byteCount = frame.data.size,
+                    )
+                    pendingFrames.trySend(frame)
                 }
             }
-            val closed = try {
-                session.state.first { it is ControllerConnectionState.Closed } as ControllerConnectionState.Closed
-            } finally {
-                frameCounter.cancel()
+            val latencyCollector = launch {
+                session.latencyMs.collect { _latencyMs.value = it }
             }
-            handleClosed(session, closed.reason)
+            val decoder = launch {
+                for (frame in pendingFrames) {
+                    val image = decodeFrame(frame) ?: continue
+                    _frame.value = DecodedFrame(
+                        image = image,
+                        width = frame.width,
+                        height = frame.height,
+                        frameId = frame.frameId,
+                        receivedAtMs = nowMs(),
+                    )
+                }
+            }
+            val statsTicker = launch {
+                while (isActive) {
+                    delay(STATS_TICK_MS)
+                    _stats.value = stats.snapshot(nowMs())
+                }
+            }
+
+            try {
+                val closed = session.state.first {
+                    it is ControllerConnectionState.Closed
+                } as ControllerConnectionState.Closed
+                handleClosed(session, closed.reason)
+            } finally {
+                pendingFrames.close()
+                frameCollector.cancel()
+                latencyCollector.cancel()
+                decoder.cancel()
+                statsTicker.cancel()
+            }
         }
     }
+
+    private fun decodeFrame(frame: VideoFramePacket): ImageBitmap? {
+        if (frame.format != VideoFramePacket.FORMAT_JPEG || frame.data.isEmpty()) {
+            return null
+        }
+        return try {
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                var sample = 1
+                val longest = maxOf(frame.width, frame.height)
+                if (longest > MAX_DECODE_DIMENSION) {
+                    while (longest / sample > MAX_DECODE_DIMENSION) {
+                        sample *= 2
+                    }
+                }
+                inSampleSize = sample
+            }
+            val bitmap = BitmapFactory.decodeByteArray(frame.data, 0, frame.data.size, options)
+                ?: return null
+            bitmap.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
     private suspend fun handleClosed(session: ControllerSession, reason: String) {
         val current = active ?: return
@@ -338,6 +464,8 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         }
         if (reason == ControllerCloseReasons.DISCONNECTED) {
             _uiState.value = SessionUiState.Idle
+            lastRequest = null
+            clearMedia()
         } else {
             _uiState.value = SessionUiState.Closed(
                 info = current.info,
@@ -355,6 +483,8 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         active?.session?.close()
         active = null
         _activeSession.value = null
+        lastRequest = null
+        clearMedia()
         super.onCleared()
     }
 
@@ -367,6 +497,9 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     )
 
     companion object {
+        private const val STATS_TICK_MS = 500L
+        private const val MAX_DECODE_DIMENSION = 2560
+
         fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
             initializer { SessionViewModel(store) }
         }
