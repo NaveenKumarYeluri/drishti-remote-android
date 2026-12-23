@@ -91,7 +91,7 @@ private suspend fun PointerInputScope.runDirectGestures(
                         } else if (!multiTouch) {
                             sendClick(startPoint, send)
                         }
-                        return@awaitPointerEventScope true
+                        break
                     }
                     if (pressed.size >= 2) {
                         if (leftDown) {
@@ -120,6 +120,7 @@ private suspend fun PointerInputScope.runDirectGestures(
                         multi.onEvent(pressed, send)
                     }
                 }
+                true
             }
         }
 
