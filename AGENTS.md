@@ -119,14 +119,36 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
   - `:core` has crypto, protocol codecs, controller handshake, `SecureSession`, TCP/relay
     transports, LAN discovery listener, `ControllerSession` (hello/session_info, packet flows,
     2 s ping/pong latency probe, graceful disconnect) and JVM tests.
-- **Milestone 1 in progress** (see `docs/PLAN.md`):
-  - Step 1 done: `ControllerSession` in core (CI run `50735747236`, commit `2efc07f`).
-  - Step 2 done: `app/data` DataStore `SettingsStore` + models (controller name, theme, dynamic
-    color, stream defaults, saved devices, session history, update prefs), `SettingsViewModel`,
-    persisted theme/name wiring into `DrishtiTheme`/`SettingsScreen`, 12 JVM app unit tests.
-    CI run `51222499107` (commit `395915d`) green.
-  - Next: step 3 Connect screen with relay/direct/LAN routes, then Android LAN discovery with
-    `MulticastLock`, viewer, presets/display picker, sessions history screen.
+- **Milestone 1 (connect and view) implementation complete.**
+  - Green CI on `main`: run `51225911775` (commit `7cb7a31`) - `:core:test`,
+    `:app:assembleDebug`, `:app:testDebugUnitTest` (30 app tests), `:app:lintDebug`, debug APK.
+  - Step 1 done: `ControllerSession` in core (CI run `50735747236`, commit `2efc07f`);
+    `d0bcdc1` added `ControllerConnectStage`/`onStage` progress reporting during handshake.
+  - Step 2 done: `app/data` DataStore `SettingsStore` + models, `SettingsViewModel`, persisted
+    theme/dynamic color/name, 12 app tests (CI run `51222499107`, commit `395915d`).
+  - Step 3 done: `ConnectRules`/`ConnectErrors` (direct/LAN address parser, 9-digit ID, relay URL,
+    secret validation, friendly error mapping), `SessionViewModel` (owns the active
+    `ControllerSession`, connect phases, history recording, disconnect/reconnect, stream preset
+    and display helpers), full ConnectScreen with Relay/Direct/LAN forms, auth selector, view-only
+    switch, saved PCs (favorite/remove/use) and recent sessions. Commit `a975f91`.
+  - Step 4 done: `network/LanDiscovery` wraps core `LanDiscoveryListener` with a
+    lifecycle-controlled `WifiManager.MulticastLock`; LAN route lists discovered PCs. Commit
+    `862d32b`.
+  - Step 5 done: `viewer/StreamStats` rolling FPS/kbps stats + tests; `SessionViewModel` decodes
+    JPEG frames off the main thread with a conflated channel, polls latency, and exposes frame,
+    stats, and selected display flows; `ViewerScreen` does immersive fullscreen, keep-screen-on,
+    aspect-fit video, stats overlay, connection-lost overlay with reconnect/disconnect. Commits
+    `911a250`, `1efba43`, `91d589c`.
+  - Step 6 done: stream presets (`set_stream`, persisted to `SettingsStore.stream`) applied on
+    connect and from the viewer controls panel; display picker sends `select_display`; view-only
+    badge and negotiated capability flags honored. Commit `22a9375`.
+  - Step 7 done: `SessionFormat` duration/bytes helpers + tests; SessionsScreen lists history from
+    `SettingsStore` with outcome, route, duration, frames/bytes, target, and clear-history dialog.
+    Commit `7cb7a31`.
+  - Manual QA on a real phone + Windows host (LAN, direct, relay, view-only) is still pending
+    before tagging a preview release.
+- **Next:** Milestone 2 (control/input) - core input control builders + Windows virtual-key map,
+  touch/trackpad surface, keyboard/IME, clipboard. See `docs/PLAN.md`.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

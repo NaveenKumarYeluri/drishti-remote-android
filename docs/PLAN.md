@@ -41,27 +41,33 @@ tag `v0.1.0-preview.1` run `50728924607` produced a signed, checksum-verified pr
      (JSON-encoded), update preferences. No personal data leaves the device.
    - Verified by CI run `51222499107` (commit `395915d`): 12 app unit tests cover defaults,
      normalization/clamping, device and history operations, corrupt JSON fallback and update prefs.
-3. **Connect screen** (`feat(app): add connect screen with relay, direct and LAN routes`)
+3. **Connect screen** (`feat(app): add connect screen with relay, direct and LAN routes`) - **done**
    - Route selector: Relay (device ID + relay URL), Direct (`host[:port]`), LAN (discovered PCs).
    - Auth selector: one-time code / unattended password; view-only switch; connect button with
      validation, progress ("Connecting...", "Waiting for approval on the PC..."), and clear errors
      mapped from `HandshakeErrors`.
    - Saved devices (add/remove/favorite) and "recent" list.
-4. **LAN discovery on Android** (`feat(app): discover hosts on the local network`)
+   - Verified by CI run `51223695124` (commit `a975f91`).
+4. **LAN discovery on Android** (`feat(app): discover hosts on the local network`) - **done**
    - `LanDiscoveryListener` from core + `WifiManager.MulticastLock`; lifecycle-aware start/stop.
-5. **Viewer screen** (`feat(app): add viewer with live video and connection stats`)
+   - Verified by CI run `51224193923` (commit `862d32b`).
+5. **Viewer screen** (`feat(app): add viewer with live video and connection stats`) - **done**
    - Decode JPEG frames off the main thread, keep-latest-frame conflation, aspect-fit rendering,
      stats overlay (resolution, fps, kbps, ping), immersive fullscreen, connection-lost overlay,
      reconnect/disconnect actions.
-6. **View-only + stream presets + monitor switch** (`feat(app): add view-only badge, stream presets and display picker`)
+   - Verified by CI run `51225911775` (commit `7cb7a31`).
+6. **View-only + stream presets + monitor switch** (`feat(app): add view-only badge, stream presets and display picker`) - **done**
    - Presets: Balanced, High quality, Text & office, Low bandwidth -> `set_stream`.
    - Display picker -> `select_display`; honor negotiated `viewOnly`, `supportsClipboard`,
      `supportsFileTransfer` from `session_info`.
-7. **Sessions screen** (`feat(app): add session history screen`)
+   - Verified by CI run `51225911775` (commit `7cb7a31`).
+7. **Sessions screen** (`feat(app): add session history screen`) - **done**
    - Outcome, duration, route, host name, bytes/frames stats, clear history.
+   - Verified by CI run `51225911775` (commit `7cb7a31`).
 
 Acceptance: phone on the same LAN and over relay can view and disconnect from a Windows host;
-view-only suppresses all input; errors are human-readable.
+view-only suppresses all input; errors are human-readable. Implementation is complete; manual
+device QA on a real phone + Windows host is still pending before tagging a preview release.
 
 ## Milestone 2 - Control and input
 
