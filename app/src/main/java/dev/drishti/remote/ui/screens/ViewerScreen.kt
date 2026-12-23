@@ -3,6 +3,7 @@ package dev.drishti.remote.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -31,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +41,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.awaitPointerEvent
+import androidx.compose.ui.input.pointer.awaitPointerEventScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -50,6 +61,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.input.InputControls
+import dev.drishti.core.input.RemoteKey
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.remote.data.ConnectionRoute
@@ -60,7 +72,9 @@ import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.ui.input.AndroidKeyMap
 import dev.drishti.remote.ui.input.InputMode
+import dev.drishti.remote.ui.input.KeyboardPanel
 import dev.drishti.remote.ui.input.TouchSurface
 import dev.drishti.remote.ui.input.VirtualCursor
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
@@ -81,6 +95,57 @@ fun ViewerScreen(
     var inputModeName by rememberSaveable { mutableStateOf(InputMode.Direct.name) }
     val inputMode = InputMode.valueOf(inputModeName)
     val virtualCursor = remember { VirtualCursor() }
+    var stickyModifiers by remember { mutableStateOf(emptySet<RemoteKey>()) }
+    var keyboardOpen by rememberSaveable { mutableStateOf(false) }
+    var imeFocused by remember { mutableStateOf(false) }
+    val viewerFocus = remember { FocusRequester() }
+    val connected = state as? SessionUiState.Connected
+    val interactive = connected != null && !connected.info.viewOnly
+
+    fun tapKey(key: RemoteKey) {
+        sessionViewModel.sendInput(InputControls.key(key, down = true))
+        sessionViewModel.sendInput(InputControls.key(key, down = false))
+    }
+
+    fun toggleSticky(key: RemoteKey) {
+        if (key in stickyModifiers) {
+            stickyModifiers = stickyModifiers - key
+            sessionViewModel.sendInput(InputControls.key(key, down = false))
+        } else {
+            stickyModifiers = stickyModifiers + key
+            sessionViewModel.sendInput(InputControls.key(key, down = true))
+        }
+    }
+
+    fun releaseStickyModifiers() {
+        stickyModifiers.forEach { key ->
+            sessionViewModel.sendInput(InputControls.key(key, down = false))
+        }
+        stickyModifiers = emptySet()
+    }
+
+    fun toggleKeyboard() {
+        if (keyboardOpen) {
+            releaseStickyModifiers()
+            keyboardOpen = false
+        } else {
+            keyboardOpen = true
+        }
+    }
+
+    LaunchedEffect(interactive) {
+        if (!interactive) {
+            keyboardOpen = false
+            imeFocused = false
+            stickyModifiers = emptySet()
+        }
+    }
+
+    LaunchedEffect(interactive, imeFocused) {
+        if (interactive && !imeFocused) {
+            runCatching { viewerFocus.requestFocus() }
+        }
+    }
 
     ViewerImmersive()
 
@@ -89,7 +154,40 @@ fun ViewerScreen(
         color = Color.Black,
         contentColor = Color.White,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRequester(viewerFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (!interactive) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val native = event.nativeKeyEvent
+                    val action = native.action
+                    if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val remoteKey = AndroidKeyMap.toRemoteKey(native.keyCode)
+                        ?: return@onPreviewKeyEvent false
+                    val shortcutHeld = native.isCtrlPressed || native.isAltPressed ||
+                        native.isMetaPressed ||
+                        stickyModifiers.any { it.isControlKey || it.isAltKey || it.isWindowsKey }
+                    val fieldHandled = imeFocused && !shortcutHeld && (
+                        remoteKey.isTextKey ||
+                            remoteKey == RemoteKey.Backspace ||
+                            remoteKey == RemoteKey.Delete ||
+                            remoteKey == RemoteKey.Enter
+                        )
+                    if (fieldHandled) {
+                        return@onPreviewKeyEvent false
+                    }
+                    sessionViewModel.sendInput(
+                        InputControls.key(remoteKey, down = action == KeyEvent.ACTION_DOWN),
+                    )
+                    true
+                },
+        ) {
             frame?.let { decoded ->
                 Image(
                     bitmap = decoded.image,
@@ -97,10 +195,9 @@ fun ViewerScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
                 )
-                val connected = state as? SessionUiState.Connected
-                if (connected != null) {
+                if (interactive) {
                     TouchSurface(
-                        interactive = !connected.info.viewOnly,
+                        interactive = true,
                         mode = inputMode,
                         frameWidth = decoded.width,
                         frameHeight = decoded.height,
@@ -124,6 +221,15 @@ fun ViewerScreen(
                             inputModeName = selected.name
                         }
                     },
+                    keyboardOpen = keyboardOpen,
+                    stickyModifiers = stickyModifiers,
+                    onToggleKeyboard = { toggleKeyboard() },
+                    onToggleSticky = { key -> toggleSticky(key) },
+                    onKeyTap = { key -> tapKey(key) },
+                    onSendMessages = { messages ->
+                        messages.forEach(sessionViewModel::sendInput)
+                    },
+                    onTextFieldFocusChanged = { imeFocused = it },
                     onSelectDisplay = sessionViewModel::selectDisplay,
                     onApplyPreset = { preset ->
                         sessionViewModel.applyStreamDefaults(preset.defaults)
@@ -181,6 +287,13 @@ private fun ConnectedOverlay(
     selectedDisplay: Int,
     inputMode: InputMode,
     onInputModeChange: (InputMode) -> Unit,
+    keyboardOpen: Boolean,
+    stickyModifiers: Set<RemoteKey>,
+    onToggleKeyboard: () -> Unit,
+    onToggleSticky: (RemoteKey) -> Unit,
+    onKeyTap: (RemoteKey) -> Unit,
+    onSendMessages: (List<dev.drishti.core.protocol.ControlMessage>) -> Unit,
+    onTextFieldFocusChanged: (Boolean) -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     onRightClick: () -> Unit,
@@ -198,7 +311,8 @@ private fun ConnectedOverlay(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter),
+                .align(Alignment.TopCenter)
+                .consumeTouches(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -241,6 +355,16 @@ private fun ConnectedOverlay(
                     }
                 }
             }
+            if (!info.viewOnly) {
+                FilledTonalButton(
+                    onClick = {
+                        controlsOpen = false
+                        onToggleKeyboard()
+                    },
+                ) {
+                    Text(if (keyboardOpen) "Hide keys" else "Keys")
+                }
+            }
             Button(onClick = onDisconnect) {
                 Text("Disconnect")
             }
@@ -277,11 +401,18 @@ private fun ConnectedOverlay(
         StatsPill(
             stats = stats,
             latencyMs = latencyMs,
-            modifier = Modifier.align(Alignment.BottomStart),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .consumeTouches(),
         )
 
         FilledTonalIconButton(
-            onClick = { controlsOpen = !controlsOpen },
+            onClick = {
+                if (keyboardOpen) {
+                    onToggleKeyboard()
+                }
+                controlsOpen = !controlsOpen
+            },
             modifier = Modifier.align(Alignment.BottomEnd),
         ) {
             Icon(
@@ -294,7 +425,19 @@ private fun ConnectedOverlay(
             )
         }
 
-        if (controlsOpen) {
+        if (keyboardOpen) {
+            KeyboardPanel(
+                stickyModifiers = stickyModifiers,
+                onToggleSticky = onToggleSticky,
+                onKeyTap = onKeyTap,
+                onSendMessages = onSendMessages,
+                onTextFieldFocusChanged = onTextFieldFocusChanged,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 56.dp)
+                    .consumeTouches(),
+            )
+        } else if (controlsOpen) {
             StreamControlsPanel(
                 displays = info.displays,
                 viewOnly = info.viewOnly,
@@ -307,7 +450,8 @@ private fun ConnectedOverlay(
                 onApplyPreset = onApplyPreset,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 56.dp),
+                    .padding(bottom = 56.dp)
+                    .consumeTouches(),
             )
         }
     }
@@ -516,6 +660,14 @@ private fun ClosedOverlay(
             ) {
                 Text("Disconnect")
             }
+        }
+    }
+}
+
+private fun Modifier.consumeTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent().changes.forEach { it.consume() }
         }
     }
 }
