@@ -1,0 +1,210 @@
+package dev.drishti.remote.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+
+private class InMemoryPreferencesDataStore(
+    initial: Preferences = emptyPreferences(),
+) : DataStore<Preferences> {
+    private val state = MutableStateFlow(initial)
+    override val data: Flow<Preferences> = state
+
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+        val updated = transform(state.value)
+        state.value = updated
+        return updated
+    }
+}
+
+class SettingsStoreTests {
+    private fun store(initial: Preferences = emptyPreferences()) =
+        SettingsStore(InMemoryPreferencesDataStore(initial))
+
+    @Test
+    fun defaultsMatchDocumentedBehaviour(): Unit = runTest {
+        val settings = store().settings.firstValue()
+        assertEquals(AppSettings.DEFAULT_CONTROLLER_NAME, settings.controllerName)
+        assertEquals(ThemeMode.System, settings.theme)
+        assertTrue(settings.dynamicColor)
+        assertEquals(StreamDefaults(), settings.stream)
+        assertTrue(settings.savedDevices.isEmpty())
+        assertTrue(settings.sessionHistory.isEmpty())
+        assertTrue(settings.updates.autoUpdateEnabled)
+        assertEquals(UpdateFrequency.Weekly, settings.updates.frequency)
+        assertEquals(UpdateFrequency.DEFAULT_CUSTOM_DAYS, settings.updates.customDays)
+        assertFalse(settings.updates.autoDownload)
+        assertFalse(settings.updates.includePrereleases)
+    }
+
+    @Test
+    fun controllerNameIsTrimmedAndBounded(): Unit = runTest {
+        val store = store()
+        store.setControllerName("  Naveen's tablet  ")
+        assertEquals("Naveen's tablet", store.settings.firstValue().controllerName)
+
+        store.setControllerName("   ")
+        assertEquals(AppSettings.DEFAULT_CONTROLLER_NAME, store.settings.firstValue().controllerName)
+
+        store.setControllerName("x".repeat(AppSettings.MAX_CONTROLLER_NAME_LENGTH + 20))
+        assertEquals(
+            AppSettings.MAX_CONTROLLER_NAME_LENGTH,
+            store.settings.firstValue().controllerName.length,
+        )
+    }
+
+    @Test
+    fun themeAndDynamicColorPersist(): Unit = runTest {
+        val store = store()
+        store.setTheme(ThemeMode.Dark)
+        store.setDynamicColor(false)
+        val settings = store.settings.firstValue()
+        assertEquals(ThemeMode.Dark, settings.theme)
+        assertFalse(settings.dynamicColor)
+    }
+
+    @Test
+    fun streamDefaultsAreClampedToHostRanges(): Unit = runTest {
+        val store = store()
+        store.setStreamDefaults(StreamDefaults(quality = 5, maxFps = 90, scale = 4.0))
+        val stream = store.settings.firstValue().stream
+        assertEquals(StreamDefaults.MIN_QUALITY, stream.quality)
+        assertEquals(StreamDefaults.MAX_FPS, stream.maxFps)
+        assertEquals(StreamDefaults.MAX_SCALE, stream.scale)
+    }
+
+    @Test
+    fun savedDevicesSupportSaveFavoriteAndRemove(): Unit = runTest {
+        val store = store()
+        val device = SavedDevice(
+            id = "device-1",
+            name = "Office PC",
+            route = ConnectionRoute.Relay,
+            deviceId = "123456789",
+            relayUrl = "wss://relay.example",
+            favorite = false,
+        )
+        store.saveDevice(device)
+        store.saveDevice(device.copy(name = "Office Workstation"))
+        val saved = store.settings.firstValue().savedDevices
+        assertEquals(1, saved.size)
+        assertEquals("Office Workstation", saved.single().name)
+
+        store.setDeviceFavorite("device-1", true)
+        assertTrue(store.settings.firstValue().savedDevices.single().favorite)
+
+        store.removeDevice("device-1")
+        assertTrue(store.settings.firstValue().savedDevices.isEmpty())
+    }
+
+    @Test
+    fun sessionHistoryIsNewestFirstAndCapped(): Unit = runTest {
+        val store = store()
+        repeat(AppSettings.MAX_HISTORY_ENTRIES + 5) { index ->
+            store.addSessionRecord(
+                SessionRecord(
+                    id = "session-$index",
+                    hostName = "PC $index",
+                    startedAt = 1_000L + index,
+                    endedAt = 2_000L + index,
+                ),
+            )
+        }
+        val history = store.settings.firstValue().sessionHistory
+        assertEquals(AppSettings.MAX_HISTORY_ENTRIES, history.size)
+        assertEquals("session-${AppSettings.MAX_HISTORY_ENTRIES + 4}", history.first().id)
+        assertEquals(1_000L, history.first().durationMs)
+
+        store.clearSessionHistory()
+        assertTrue(store.settings.firstValue().sessionHistory.isEmpty())
+    }
+
+    @Test
+    fun updatePreferencesPersistAndNormalize(): Unit = runTest {
+        val store = store()
+        store.updateUpdatePreferences { prefs ->
+            prefs.copy(
+                autoUpdateEnabled = false,
+                frequency = UpdateFrequency.CustomDays,
+                customDays = 0,
+                autoDownload = true,
+                includePrereleases = true,
+                lastCheckedAt = 12_345L,
+                skippedVersionCode = 10001,
+            )
+        }
+        val updates = store.settings.firstValue().updates
+        assertFalse(updates.autoUpdateEnabled)
+        assertEquals(UpdateFrequency.CustomDays, updates.frequency)
+        assertEquals(UpdateFrequency.MIN_CUSTOM_DAYS, updates.customDays)
+        assertTrue(updates.autoDownload)
+        assertTrue(updates.includePrereleases)
+        assertEquals(12_345L, updates.lastCheckedAt)
+        assertEquals(10001, updates.skippedVersionCode)
+    }
+
+    @Test
+    fun corruptStoredJsonFallsBackToEmptyLists(): Unit = runTest {
+        val initial = mutablePreferencesOf(
+            stringPreferencesKey("saved_devices_json") to "{not json",
+            stringPreferencesKey("session_history_json") to "42",
+        )
+        val settings = store(initial).settings.firstValue()
+        assertTrue(settings.savedDevices.isEmpty())
+        assertTrue(settings.sessionHistory.isEmpty())
+    }
+
+    @Test
+    fun unknownJsonFieldsAreIgnored(): Unit = runTest {
+        val initial = mutablePreferencesOf(
+            stringPreferencesKey("saved_devices_json") to
+                """[{"id":"d1","name":"Lab PC","route":"Direct","address":"192.168.1.20:47821","futureField":true}]""",
+        )
+        val device = store(initial).settings.firstValue().savedDevices.single()
+        assertEquals("Lab PC", device.name)
+        assertEquals(ConnectionRoute.Direct, device.route)
+        assertEquals("192.168.1.20:47821", device.targetLabel)
+        assertFalse(device.favorite)
+    }
+
+    @Test
+    fun sessionOutcomeMapsCloseReasons(): Unit = runTest {
+        assertEquals(SessionOutcome.Completed, SessionOutcomes.fromCloseReason(null))
+        assertEquals(SessionOutcome.Disconnected, SessionOutcomes.fromCloseReason("disconnected"))
+        assertEquals(SessionOutcome.ConnectionLost, SessionOutcomes.fromCloseReason("connection_lost"))
+        assertEquals(SessionOutcome.SecurityError, SessionOutcomes.fromCloseReason("security_error"))
+        assertEquals(SessionOutcome.HostClosed, SessionOutcomes.fromCloseReason("host_shutdown"))
+    }
+
+    @Test
+    fun updateFrequencyIntervals(): Unit = runTest {
+        assertEquals(1, UpdateFrequency.Daily.intervalDays(0))
+        assertEquals(7, UpdateFrequency.Weekly.intervalDays(0))
+        assertEquals(30, UpdateFrequency.Monthly.intervalDays(0))
+        assertEquals(10, UpdateFrequency.CustomDays.intervalDays(10))
+        assertEquals(
+            UpdateFrequency.MAX_CUSTOM_DAYS,
+            UpdateFrequency.CustomDays.intervalDays(10_000),
+        )
+    }
+
+    @Test
+    fun presetsStayInsideHostRanges(): Unit = runTest {
+        StreamPreset.entries.forEach { preset ->
+            val normalized = preset.defaults.normalized()
+            assertEquals(preset.defaults, normalized, "preset ${preset.name} must already be valid")
+        }
+    }
+}
+
+private suspend fun Flow<AppSettings>.firstValue(): AppSettings = first()

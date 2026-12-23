@@ -1,0 +1,203 @@
+package dev.drishti.remote.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+
+private val Context.drishtiSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "drishti_settings",
+)
+
+/**
+ * Local settings, saved devices, session history and update preferences backed by Preferences
+ * DataStore. All reads go through [settings]; writes are serialized by DataStore's `edit`.
+ */
+class SettingsStore(private val dataStore: DataStore<Preferences>) {
+    val settings: Flow<AppSettings> = dataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { preferences -> preferences.toAppSettings() }
+
+    suspend fun update(transform: (AppSettings) -> AppSettings) {
+        dataStore.edit { preferences ->
+            preferences.writeSettings(transform(preferences.toAppSettings()))
+        }
+    }
+
+    suspend fun setControllerName(name: String) {
+        update { it.copy(controllerName = normalizeControllerName(name)) }
+    }
+
+    suspend fun setTheme(mode: ThemeMode) {
+        update { it.copy(theme = mode) }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        update { it.copy(dynamicColor = enabled) }
+    }
+
+    suspend fun setStreamDefaults(stream: StreamDefaults) {
+        update { it.copy(stream = stream.normalized()) }
+    }
+
+    suspend fun saveDevice(device: SavedDevice) {
+        update { current ->
+            val others = current.savedDevices.filterNot { it.id == device.id }
+            current.copy(savedDevices = (others + device).take(AppSettings.MAX_SAVED_DEVICES))
+        }
+    }
+
+    suspend fun removeDevice(id: String) {
+        update { current ->
+            current.copy(savedDevices = current.savedDevices.filterNot { it.id == id })
+        }
+    }
+
+    suspend fun setDeviceFavorite(id: String, favorite: Boolean) {
+        update { current ->
+            current.copy(
+                savedDevices = current.savedDevices.map { device ->
+                    if (device.id == id) device.copy(favorite = favorite) else device
+                },
+            )
+        }
+    }
+
+    suspend fun addSessionRecord(record: SessionRecord) {
+        update { current ->
+            current.copy(
+                sessionHistory = (listOf(record) + current.sessionHistory)
+                    .take(AppSettings.MAX_HISTORY_ENTRIES),
+            )
+        }
+    }
+
+    suspend fun clearSessionHistory() {
+        update { it.copy(sessionHistory = emptyList()) }
+    }
+
+    suspend fun updateUpdatePreferences(transform: (UpdatePreferences) -> UpdatePreferences) {
+        update { current -> current.copy(updates = transform(current.updates).normalized()) }
+    }
+
+    companion object {
+        fun from(context: Context): SettingsStore =
+            SettingsStore(context.applicationContext.drishtiSettingsDataStore)
+    }
+}
+
+private object Keys {
+    val CONTROLLER_NAME = stringPreferencesKey("controller_name")
+    val THEME_MODE = stringPreferencesKey("theme_mode")
+    val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+
+    val STREAM_QUALITY = intPreferencesKey("stream_quality")
+    val STREAM_MAX_FPS = intPreferencesKey("stream_max_fps")
+    val STREAM_SCALE = doublePreferencesKey("stream_scale")
+
+    val SAVED_DEVICES = stringPreferencesKey("saved_devices_json")
+    val SESSION_HISTORY = stringPreferencesKey("session_history_json")
+
+    val UPDATE_AUTO_CHECK = booleanPreferencesKey("update.autoUpdateEnabled")
+    val UPDATE_FREQUENCY = stringPreferencesKey("update.frequency")
+    val UPDATE_CUSTOM_DAYS = intPreferencesKey("update.customDays")
+    val UPDATE_AUTO_DOWNLOAD = booleanPreferencesKey("update.autoDownload")
+    val UPDATE_INCLUDE_PRERELEASES = booleanPreferencesKey("update.includePrereleases")
+    val UPDATE_ALLOW_METERED = booleanPreferencesKey("update.allowMeteredDownloads")
+    val UPDATE_LAST_CHECKED_AT = longPreferencesKey("update.lastCheckedAt")
+    val UPDATE_LAST_NOTIFIED_CODE = intPreferencesKey("update.lastNotifiedVersionCode")
+    val UPDATE_SKIPPED_CODE = intPreferencesKey("update.skippedVersionCode")
+}
+
+private fun Preferences.toAppSettings(): AppSettings {
+    val stream = StreamDefaults(
+        quality = this[Keys.STREAM_QUALITY] ?: StreamDefaults.DEFAULT_QUALITY,
+        maxFps = this[Keys.STREAM_MAX_FPS] ?: StreamDefaults.DEFAULT_MAX_FPS,
+        scale = this[Keys.STREAM_SCALE] ?: StreamDefaults.DEFAULT_SCALE,
+    ).normalized()
+    val updates = UpdatePreferences(
+        autoUpdateEnabled = this[Keys.UPDATE_AUTO_CHECK] ?: true,
+        frequency = UpdateFrequency.fromName(this[Keys.UPDATE_FREQUENCY]),
+        customDays = this[Keys.UPDATE_CUSTOM_DAYS] ?: UpdateFrequency.DEFAULT_CUSTOM_DAYS,
+        autoDownload = this[Keys.UPDATE_AUTO_DOWNLOAD] ?: false,
+        includePrereleases = this[Keys.UPDATE_INCLUDE_PRERELEASES] ?: false,
+        allowMeteredDownloads = this[Keys.UPDATE_ALLOW_METERED] ?: false,
+        lastCheckedAt = this[Keys.UPDATE_LAST_CHECKED_AT] ?: 0L,
+        lastNotifiedVersionCode = this[Keys.UPDATE_LAST_NOTIFIED_CODE] ?: 0,
+        skippedVersionCode = this[Keys.UPDATE_SKIPPED_CODE] ?: 0,
+    ).normalized()
+    return AppSettings(
+        controllerName = normalizeControllerName(this[Keys.CONTROLLER_NAME]),
+        theme = ThemeMode.fromName(this[Keys.THEME_MODE]),
+        dynamicColor = this[Keys.DYNAMIC_COLOR] ?: true,
+        stream = stream,
+        savedDevices = decodeList(this[Keys.SAVED_DEVICES]),
+        sessionHistory = decodeList<SessionRecord>(this[Keys.SESSION_HISTORY])
+            .take(AppSettings.MAX_HISTORY_ENTRIES),
+        updates = updates,
+    )
+}
+
+private fun MutablePreferences.writeSettings(settings: AppSettings) {
+    this[Keys.CONTROLLER_NAME] = normalizeControllerName(settings.controllerName)
+    this[Keys.THEME_MODE] = settings.theme.name
+    this[Keys.DYNAMIC_COLOR] = settings.dynamicColor
+
+    val stream = settings.stream.normalized()
+    this[Keys.STREAM_QUALITY] = stream.quality
+    this[Keys.STREAM_MAX_FPS] = stream.maxFps
+    this[Keys.STREAM_SCALE] = stream.scale
+
+    this[Keys.SAVED_DEVICES] = DrishtiJson.encodeToString(
+        settings.savedDevices.take(AppSettings.MAX_SAVED_DEVICES),
+    )
+    this[Keys.SESSION_HISTORY] = DrishtiJson.encodeToString(
+        settings.sessionHistory.take(AppSettings.MAX_HISTORY_ENTRIES),
+    )
+
+    val updates = settings.updates.normalized()
+    this[Keys.UPDATE_AUTO_CHECK] = updates.autoUpdateEnabled
+    this[Keys.UPDATE_FREQUENCY] = updates.frequency.name
+    this[Keys.UPDATE_CUSTOM_DAYS] = updates.customDays
+    this[Keys.UPDATE_AUTO_DOWNLOAD] = updates.autoDownload
+    this[Keys.UPDATE_INCLUDE_PRERELEASES] = updates.includePrereleases
+    this[Keys.UPDATE_ALLOW_METERED] = updates.allowMeteredDownloads
+    this[Keys.UPDATE_LAST_CHECKED_AT] = updates.lastCheckedAt
+    this[Keys.UPDATE_LAST_NOTIFIED_CODE] = updates.lastNotifiedVersionCode
+    this[Keys.UPDATE_SKIPPED_CODE] = updates.skippedVersionCode
+}
+
+internal fun normalizeControllerName(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) {
+        return AppSettings.DEFAULT_CONTROLLER_NAME
+    }
+    return trimmed.take(AppSettings.MAX_CONTROLLER_NAME_LENGTH)
+}
+
+private inline fun <reified T> decodeList(text: String?): List<T> {
+    if (text.isNullOrBlank()) {
+        return emptyList()
+    }
+    return try {
+        DrishtiJson.decodeFromString<List<T>>(text)
+    } catch (_: Exception) {
+        emptyList()
+    }
+}

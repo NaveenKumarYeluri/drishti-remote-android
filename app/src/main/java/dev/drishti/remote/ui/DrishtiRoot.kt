@@ -38,7 +38,7 @@ enum class DrishtiDestination(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun DrishtiRoot() {
+fun DrishtiRoot(settingsViewModel: SettingsViewModel) {
     var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
     val selected = DrishtiDestination.valueOf(selectedName)
     val select: (DrishtiDestination) -> Unit = { selectedName = it.name }
@@ -65,6 +65,7 @@ fun DrishtiRoot() {
                     destination = selected,
                     modifier = Modifier.padding(innerPadding),
                     onOpenConnect = { select(DrishtiDestination.Connect) },
+                    settingsViewModel = settingsViewModel,
                 )
             }
         } else {
@@ -83,6 +84,7 @@ fun DrishtiRoot() {
                     destination = selected,
                     modifier = Modifier.weight(1f),
                     onOpenConnect = { select(DrishtiDestination.Connect) },
+                    settingsViewModel = settingsViewModel,
                 )
             }
         }
@@ -94,11 +96,12 @@ private fun DestinationContent(
     destination: DrishtiDestination,
     modifier: Modifier = Modifier,
     onOpenConnect: () -> Unit,
+    settingsViewModel: SettingsViewModel,
 ) {
     when (destination) {
         DrishtiDestination.Home -> HomeScreen(modifier = modifier, onOpenConnect = onOpenConnect)
         DrishtiDestination.Connect -> ConnectScreen(modifier = modifier)
         DrishtiDestination.Sessions -> SessionsScreen(modifier = modifier)
-        DrishtiDestination.Settings -> SettingsScreen(modifier = modifier)
+        DrishtiDestination.Settings -> SettingsScreen(modifier = modifier, viewModel = settingsViewModel)
     }
 }

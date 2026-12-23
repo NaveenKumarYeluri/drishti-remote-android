@@ -48,14 +48,15 @@ coverage/
 *.trx
 *.log
 
-# App runtime data (settings, history, device IDs are private to each device)
-data/
-AppData/
-settings.json
+# App runtime data (settings, history, device IDs are private to each device).
+# Anchored to the repository root so source packages named `data` stay tracked.
+/data/
+/AppData/
+/settings.json
 *.settings.json
 device.json
 history.json
-updates/
+/updates/
 
 # OS and editor temp files
 Thumbs.db

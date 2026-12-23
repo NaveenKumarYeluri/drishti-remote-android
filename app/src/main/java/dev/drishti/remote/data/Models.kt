@@ -1,0 +1,190 @@
+package dev.drishti.remote.data
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** Theme selection stored in settings. */
+enum class ThemeMode(val label: String) {
+    System("System"),
+    Light("Light"),
+    Dark("Dark");
+
+    companion object {
+        fun fromName(value: String?): ThemeMode =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: System
+    }
+}
+
+/** How a connection reaches the host. */
+@Serializable
+enum class ConnectionRoute(val label: String) {
+    Relay("Relay"),
+    Direct("Direct TCP"),
+    Lan("LAN"),
+}
+
+/** Final outcome of a recorded session. */
+@Serializable
+enum class SessionOutcome(val label: String) {
+    Completed("Completed"),
+    Disconnected("Disconnected"),
+    HostClosed("Host closed"),
+    ConnectionLost("Connection lost"),
+    SecurityError("Security error"),
+    Failed("Failed"),
+}
+
+object SessionOutcomes {
+    /**
+     * Maps a [dev.drishti.core.session.ControllerCloseReasons] value (or a host-supplied
+     * disconnect reason) to a history outcome. A null reason means the session ended normally.
+     */
+    fun fromCloseReason(reason: String?): SessionOutcome = when (reason) {
+        null -> SessionOutcome.Completed
+        "disconnected" -> SessionOutcome.Disconnected
+        "connection_lost" -> SessionOutcome.ConnectionLost
+        "security_error" -> SessionOutcome.SecurityError
+        else -> SessionOutcome.HostClosed
+    }
+}
+
+/** Stream settings sent with `set_stream`; ranges match the host's clamps. */
+data class StreamDefaults(
+    val quality: Int = DEFAULT_QUALITY,
+    val maxFps: Int = DEFAULT_MAX_FPS,
+    val scale: Double = DEFAULT_SCALE,
+) {
+    fun normalized(): StreamDefaults = StreamDefaults(
+        quality = quality.coerceIn(MIN_QUALITY, MAX_QUALITY),
+        maxFps = maxFps.coerceIn(MIN_FPS, MAX_FPS),
+        scale = if (scale.isFinite()) scale.coerceIn(MIN_SCALE, MAX_SCALE) else DEFAULT_SCALE,
+    )
+
+    companion object {
+        const val DEFAULT_QUALITY = 75
+        const val DEFAULT_MAX_FPS = 30
+        const val DEFAULT_SCALE = 1.0
+        const val MIN_QUALITY = 20
+        const val MAX_QUALITY = 95
+        const val MIN_FPS = 1
+        const val MAX_FPS = 30
+        const val MIN_SCALE = 0.25
+        const val MAX_SCALE = 1.0
+    }
+}
+
+/** One-tap stream presets exposed in the viewer. */
+enum class StreamPreset(val label: String, val defaults: StreamDefaults) {
+    Balanced("Balanced", StreamDefaults(quality = 75, maxFps = 30, scale = 1.0)),
+    HighQuality("High quality", StreamDefaults(quality = 90, maxFps = 30, scale = 1.0)),
+    TextOffice("Text & office", StreamDefaults(quality = 90, maxFps = 15, scale = 1.0)),
+    LowBandwidth("Low bandwidth", StreamDefaults(quality = 45, maxFps = 15, scale = 0.75)),
+}
+
+/**
+ * A host saved on this device. Secrets (one-time codes, passwords) are never stored here; the
+ * user re-enters them for each connection.
+ */
+@Serializable
+data class SavedDevice(
+    val id: String,
+    val name: String,
+    val route: ConnectionRoute = ConnectionRoute.Direct,
+    val address: String = "",
+    val deviceId: String = "",
+    val relayUrl: String = "",
+    val lastConnectedAt: Long = 0L,
+    val favorite: Boolean = false,
+) {
+    val targetLabel: String
+        get() = when (route) {
+            ConnectionRoute.Relay -> deviceId
+            ConnectionRoute.Direct, ConnectionRoute.Lan -> address
+        }
+}
+
+/** A finished remote session stored in local history. */
+@Serializable
+data class SessionRecord(
+    val id: String,
+    val hostName: String,
+    val route: ConnectionRoute = ConnectionRoute.Direct,
+    val startedAt: Long,
+    val endedAt: Long = 0L,
+    val outcome: SessionOutcome = SessionOutcome.Completed,
+    val errorCode: String? = null,
+    val framesReceived: Long = 0L,
+    val bytesReceived: Long = 0L,
+    val viewOnly: Boolean = false,
+) {
+    val durationMs: Long
+        get() = if (endedAt > startedAt) endedAt - startedAt else 0L
+}
+
+/** Update check schedule choices. */
+enum class UpdateFrequency(val label: String) {
+    Daily("Daily"),
+    Weekly("Weekly"),
+    Monthly("Monthly"),
+    CustomDays("Custom");
+
+    fun intervalDays(customDays: Int): Int = when (this) {
+        Daily -> 1
+        Weekly -> 7
+        Monthly -> 30
+        CustomDays -> customDays.coerceIn(MIN_CUSTOM_DAYS, MAX_CUSTOM_DAYS)
+    }
+
+    companion object {
+        const val MIN_CUSTOM_DAYS = 1
+        const val MAX_CUSTOM_DAYS = 365
+        const val DEFAULT_CUSTOM_DAYS = 14
+
+        fun fromName(value: String?): UpdateFrequency =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: Weekly
+    }
+}
+
+/** Update preferences documented in `docs/UPDATES.md`. */
+data class UpdatePreferences(
+    val autoUpdateEnabled: Boolean = true,
+    val frequency: UpdateFrequency = UpdateFrequency.Weekly,
+    val customDays: Int = UpdateFrequency.DEFAULT_CUSTOM_DAYS,
+    val autoDownload: Boolean = false,
+    val includePrereleases: Boolean = false,
+    val allowMeteredDownloads: Boolean = false,
+    val lastCheckedAt: Long = 0L,
+    val lastNotifiedVersionCode: Int = 0,
+    val skippedVersionCode: Int = 0,
+) {
+    fun normalized(): UpdatePreferences = copy(
+        customDays = customDays.coerceIn(UpdateFrequency.MIN_CUSTOM_DAYS, UpdateFrequency.MAX_CUSTOM_DAYS),
+        lastCheckedAt = lastCheckedAt.coerceAtLeast(0L),
+        lastNotifiedVersionCode = lastNotifiedVersionCode.coerceAtLeast(0),
+        skippedVersionCode = skippedVersionCode.coerceAtLeast(0),
+    )
+}
+
+/** Everything persisted locally by the app. Nothing here leaves the device. */
+data class AppSettings(
+    val controllerName: String = DEFAULT_CONTROLLER_NAME,
+    val theme: ThemeMode = ThemeMode.System,
+    val dynamicColor: Boolean = true,
+    val stream: StreamDefaults = StreamDefaults(),
+    val savedDevices: List<SavedDevice> = emptyList(),
+    val sessionHistory: List<SessionRecord> = emptyList(),
+    val updates: UpdatePreferences = UpdatePreferences(),
+) {
+    companion object {
+        const val DEFAULT_CONTROLLER_NAME = "Android"
+        const val MAX_CONTROLLER_NAME_LENGTH = 64
+        const val MAX_HISTORY_ENTRIES = 100
+        const val MAX_SAVED_DEVICES = 50
+    }
+}
+
+internal val DrishtiJson: Json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    encodeDefaults = false
+}

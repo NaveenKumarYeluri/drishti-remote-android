@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import dev.drishti.remote.data.ThemeMode
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF4F46E5),
@@ -54,15 +55,20 @@ private val DarkColors = darkColorScheme(
 )
 
 /**
- * Drishti Material 3 theme. Follows the system dark/light setting and uses Android 12+ dynamic
- * color when available; falls back to the indigo/violet brand palette.
+ * Drishti Material 3 theme. Follows the selected [themeMode] (System by default) and uses
+ * Android 12+ dynamic color when enabled; falls back to the indigo/violet brand palette.
  */
 @Composable
 fun DrishtiTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.System,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val darkTheme = when (themeMode) {
+        ThemeMode.System -> isSystemInDarkTheme()
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
