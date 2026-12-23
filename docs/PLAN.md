@@ -97,18 +97,36 @@ Windows host is still pending before tagging a preview release.
 
 ## Milestone 3 - File transfer
 
-1. **Transfer engine in core** (`feat(core): add file transfer send/receive engine`)
+1. **Transfer engine in core** (`feat(core): add file transfer send/receive engine`) - **done**
    - Sequential 64 KiB chunks, 2 GiB limit, one active transfer per direction, offset validation,
      partial-file cleanup, progress flows, cancel.
-2. **Send files from Android** (`feat(app): send files to the host with progress`)
+   - `ControllerSession.fileEvents` delivers file controls and chunks in arrival order;
+     `FileTransferEngine` handles local sends, host offers (accept/decline/60 s expiry), receive
+     validation, host cancel, response timeouts, `file_cancel`, and view-only/host-capability
+     rejection. `LocalFileReceiveTargets` uses `name (1).ext` collision naming.
+   - Verified by CI run `51251185923` (commit `a6a1ff2`; engine in `e03cd04`, compile/style fixes
+     in `075f576`, `948783d`): JVM engine tests cover round-trip reassembly, chunk order, busy and
+     oversize rejection, timeouts, cancel paths, partial-file cleanup, collision naming, offer
+     decline/expiry and view-only rejection.
+2. **Send files from Android** (`feat(app): send files to the host with progress`) - **done**
    - Storage Access Framework picker (multiple files, sequential queue), progress notification and
      in-viewer progress, cancel.
-3. **Receive files from host** (`feat(app): accept and save files offered by the host`)
+   - `ContentUriFileSource` streams picked documents; `SessionViewModel` owns the per-session engine,
+     ordered send queue and transfer messages; viewer Files section queues sends, shows active
+     transfers with Cancel, and an ongoing notification offers Cancel. Sends are hidden/disabled in
+     view-only or non-capable sessions.
+3. **Receive files from host** (`feat(app): accept and save files offered by the host`) - **done**
    - Offer prompt with file name/size, accept/decline, save to `Downloads/DrishtiRemote` (MediaStore
      on API 29+, direct file on API 26-28) with sanitized collision-free names.
+   - `AndroidReceiveTargets` uses MediaStore pending entries and clears `IS_PENDING` on commit or
+     deletes on abort; Android 8-9 requests `WRITE_EXTERNAL_STORAGE` at accept time. Partial files
+     are deleted on cancel, errors, host cancel and session close. Steps 2 and 3 landed in commit
+     `364503e`, verified by CI run `51251602150` (including `TransferFileNamesTests`).
 
 Acceptance: round-trip transfers of small and large files, cancel leaves no partial files, view-only
-blocks transfers.
+blocks transfers. Implementation is complete; manual device QA on a real phone + Windows host for
+small/large round-trips, cancel cleanup and view-only blocking is still pending before tagging a
+preview release.
 
 ## Milestone 4 - Auto-update from GitHub Releases
 

@@ -67,10 +67,18 @@ Bumping a version: change only the catalog (and `docs` if needed), let CI prove 
 
 ```
 app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and navigation shell
+  data/       DataStore settings/history models and rules
+  transfer/   ContentUriFileSource, AndroidReceiveTargets, TransferFileNames, notifications
+  ui/         Session/Settings view models, screens, input helpers, theme
+  viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
   crypto/     Srp.kt (SRP-6a client+host), SecureChannel.kt (AES-256-GCM), OneTimeCode.kt
-  protocol/   ControlMessage.kt, SessionPackets.kt, FileTransferRules.kt, Signaling.kt, UuidWire.kt
-  session/    Handshake.kt (ControllerHandshake, HandshakeErrors), SecureSession.kt
+  input/      VirtualKeys.kt, InputControls.kt
+  protocol/   ControlMessage.kt, SessionPackets.kt, FileSessionEvent.kt, FileTransferRules.kt,
+              Signaling.kt, UuidWire.kt
+  session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
+              SecureSession.kt
+  transfer/   FileTransfer.kt (models, sources, LocalFileReceiveTargets), FileTransferEngine.kt
   transport/  Transport.kt, TcpTransport.kt, RelaySession.kt, LanDiscovery.kt
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
 docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
@@ -170,8 +178,27 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
     Commit `78f25bf`.
   - Manual QA on a real phone + Windows host for touch/trackpad, shortcuts, IME scripts and
     clipboard is still pending before tagging a preview release.
-- **Next:** Milestone 3 (file transfer) - core transfer engine, send files from Android,
-  receive files from host. See `docs/PLAN.md`.
+- **Milestone 3 (file transfer) implementation complete.**
+  - Green CI on `main`: run `51251602150` (commit `364503e`) - `:core:test`,
+    `:app:assembleDebug`, `:app:testDebugUnitTest`, `:app:lintDebug`, debug APK.
+  - Step 1 done: `FileSessionEvent` + ordered `ControllerSession.fileEvents`/`sendFileChunk`;
+    `core/transfer/FileTransfer.kt` models/sources/targets and `LocalFileReceiveTargets`;
+    `FileTransferEngine` sequential 64 KiB send/receive, 2 GiB limit, one transfer per direction,
+    offset/size validation, host offer accept/decline/expiry, response timeouts, cancel and partial
+    cleanup, progress flows/events; JVM tests in `FileTransferEngineTests.kt`. Commit `e03cd04`;
+    fixes `075f576`, `948783d`, `a6a1ff2`; green run `51251185923`.
+  - Steps 2 and 3 done: app `transfer/` (`ContentUriFileSource`, `AndroidReceiveTargets` using
+    MediaStore pending entries on API 29+ and direct `Downloads/DrishtiRemote` with
+    `WRITE_EXTERNAL_STORAGE` maxSdk 28 + runtime request on API 26-28, `TransferFileNames` + tests,
+    `TransferNotifications` + cancel receiver); `SessionViewModel` owns the per-session engine, SAF
+    send queue, pending offer, active transfer state, messages and cleanup; viewer has a Files
+    section (send multiple files), incoming offer Accept/Decline dialog, active-transfer progress
+    card with Cancel, notification permission request; view-only and non-capable sessions block
+    transfers. Commit `364503e`.
+  - Manual QA on a real phone + Windows host for small/large round-trips, cancel leaving no
+    partial files, and view-only blocking is still pending before tagging a preview release.
+- **Next:** Milestone 4 (auto-update from GitHub Releases) - update checker, preferences and
+  scheduler, download/verify, installer, settings UI. See `docs/PLAN.md` and `docs/UPDATES.md`.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
