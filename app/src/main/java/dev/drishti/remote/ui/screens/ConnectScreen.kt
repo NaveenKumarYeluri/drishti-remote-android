@@ -1,6 +1,7 @@
 package dev.drishti.remote.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,12 +47,14 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.remote.data.ConnectRules
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SessionRecord
+import dev.drishti.remote.network.LanDiscovery
 import dev.drishti.remote.ui.ConnectRequest
 import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
@@ -83,6 +87,22 @@ fun ConnectScreen(
     var saveDevice by rememberSaveable { mutableStateOf(true) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+
+    val context = LocalContext.current
+    val discovery = remember(context) { LanDiscovery(context) }
+    DisposableEffect(discovery) {
+        onDispose { discovery.close() }
+    }
+    val discoveryEnabled = route == ConnectionRoute.Lan && connecting == null
+    LifecycleStartEffect(discoveryEnabled) {
+        if (discoveryEnabled) {
+            discovery.start()
+        }
+        onStopOrDispose { discovery.stop() }
+    }
+    val discoveredPcs by discovery.devices.collectAsStateWithLifecycle()
+    val discoveryRunning by discovery.running.collectAsStateWithLifecycle()
+    val discoveryError by discovery.error.collectAsStateWithLifecycle()
 
     fun useSaved(device: SavedDevice) {
         routeName = device.route.name
@@ -276,15 +296,121 @@ fun ConnectScreen(
                     }
 
                     ConnectionRoute.Lan -> {
+                        InfoRow(
+                            label = "Nearby PCs",
+                            value = "Devices on this Wi-Fi network running Drishti Remote.",
+                        )
+                        when {
+                            discoveryError != null -> {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Warning,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = discoveryError.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = discovery::restart,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Try again")
+                                }
+                            }
+
+                            discoveredPcs.isEmpty() -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (discoveryRunning) {
+                                        CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                                    }
+                                    Text(
+                                        text = if (discoveryRunning) {
+                                            "Looking for nearby PCs\u2026"
+                                        } else {
+                                            "Starting discovery\u2026"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = "Make sure Drishti Remote is open on the PC and both devices are on the same Wi-Fi network.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OutlinedButton(
+                                    onClick = discovery::restart,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Refresh")
+                                }
+                            }
+
+                            else -> {
+                                discoveredPcs.forEach { device ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = device.name,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = "${device.endpointText} \u2022 ${device.platform}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                directAddress = device.endpointText
+                                                validationError = null
+                                            },
+                                        ) {
+                                            Text("Use")
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = discovery::restart,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Refresh")
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = directAddress,
                             onValueChange = { directAddress = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Discovered PC address") },
+                            label = { Text("PC address") },
                             placeholder = { Text("192.168.1.20:47821") },
-                            supportingText = {
-                                Text("Automatic nearby PC discovery is coming next; you can enter the host address now.")
-                            },
+                            supportingText = { Text("Pick a nearby PC above or enter its address.") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         )
