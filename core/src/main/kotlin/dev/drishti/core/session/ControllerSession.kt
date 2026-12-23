@@ -5,7 +5,9 @@ import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.FileChunkPacket
+import dev.drishti.core.protocol.FileSessionEvent
 import dev.drishti.core.protocol.SessionPacket
+import dev.drishti.core.protocol.isFileTransferControlType
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.TransportKind
@@ -128,8 +130,15 @@ class ControllerSession private constructor(
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
-    private val _fileChunks = MutableSharedFlow<FileChunkPacket>(extraBufferCapacity = 16)
+    private val _fileChunks = MutableSharedFlow<FileChunkPacket>(extraBufferCapacity = 64)
     val fileChunks: SharedFlow<FileChunkPacket> = _fileChunks.asSharedFlow()
+
+    /**
+     * File-transfer controls and chunks in exact arrival order. Suspends the receive loop while
+     * the buffer is full so a slow receiver applies backpressure instead of losing chunks.
+     */
+    private val _fileEvents = MutableSharedFlow<FileSessionEvent>(extraBufferCapacity = 64)
+    val fileEvents: SharedFlow<FileSessionEvent> = _fileEvents.asSharedFlow()
 
     val transportKind: TransportKind
         get() = secureSession.transportKind
@@ -146,6 +155,11 @@ class ControllerSession private constructor(
     /** Sends an arbitrary encrypted control message to the host. */
     suspend fun sendControl(message: ControlMessage) {
         secureSession.sendControl(message)
+    }
+
+    /** Sends one encrypted file-chunk packet to the host. */
+    suspend fun sendFileChunk(chunk: FileChunkPacket) {
+        secureSession.sendFileChunk(chunk)
     }
 
     /** Applies a stream preset on the host. Null fields are left unchanged by the host. */
@@ -221,7 +235,10 @@ class ControllerSession private constructor(
                 when (packet) {
                     is SessionPacket.Video -> _videoFrames.tryEmit(packet.frame)
                     is SessionPacket.ClipboardText -> _clipboard.tryEmit(packet.text)
-                    is SessionPacket.FileChunk -> _fileChunks.tryEmit(packet.chunk)
+                    is SessionPacket.FileChunk -> {
+                        _fileChunks.tryEmit(packet.chunk)
+                        _fileEvents.emit(FileSessionEvent.Chunk(packet.chunk))
+                    }
                     is SessionPacket.Control -> {
                         val message = packet.message
                         when (message.type) {
@@ -236,7 +253,12 @@ class ControllerSession private constructor(
                                 }
                                 _controlMessages.tryEmit(message)
                             }
-                            else -> _controlMessages.tryEmit(message)
+                            else -> {
+                                if (isFileTransferControlType(message.type)) {
+                                    _fileEvents.emit(FileSessionEvent.Control(message))
+                                }
+                                _controlMessages.tryEmit(message)
+                            }
                         }
                     }
                 }

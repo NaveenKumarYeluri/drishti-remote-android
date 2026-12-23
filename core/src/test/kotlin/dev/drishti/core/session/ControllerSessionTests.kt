@@ -4,6 +4,7 @@ import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.FileChunkPacket
+import dev.drishti.core.protocol.FileSessionEvent
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.transport.TransportKind
 import java.util.UUID
@@ -196,6 +197,53 @@ class ControllerSessionTests {
         val frame = session.videoFrames.first()
         assertEquals(2, frame.width)
         assertEquals(3, frame.data.size)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun fileEventsDeliverControlsAndChunksInArrivalOrder() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(controllerTransport, "ABCD2345", ControlTypes.AUTH_CODE, scope = backgroundScope)
+        val session = assertNotNull(result.session)
+        val events = mutableListOf<FileSessionEvent>()
+        backgroundScope.launch { session.fileEvents.collect { events += it } }
+        runCurrent()
+
+        val transferId = UUID.randomUUID()
+        host.sendControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_START,
+                transferId = transferId.toString(),
+                fileName = "a.txt",
+                fileSize = 3L,
+            ),
+        )
+        host.sendFileChunk(FileChunkPacket(transferId, 0, byteArrayOf(1, 2)))
+        host.sendFileChunk(FileChunkPacket(transferId, 2, byteArrayOf(3)))
+        host.sendControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = transferId.toString(),
+                fileSize = 3L,
+            ),
+        )
+        runCurrent()
+
+        assertEquals(4, events.size)
+        val first = events[0] as FileSessionEvent.Control
+        assertEquals(ControlTypes.HOST_FILE_START, first.message.type)
+        val chunk1 = events[1] as FileSessionEvent.Chunk
+        assertEquals(0L, chunk1.chunk.offset)
+        assertEquals(2, chunk1.chunk.data.size)
+        val chunk2 = events[2] as FileSessionEvent.Chunk
+        assertEquals(2L, chunk2.chunk.offset)
+        assertEquals(1, chunk2.chunk.data.size)
+        val last = events[3] as FileSessionEvent.Control
+        assertEquals(ControlTypes.HOST_FILE_COMPLETE, last.message.type)
 
         session.disconnect()
     }
