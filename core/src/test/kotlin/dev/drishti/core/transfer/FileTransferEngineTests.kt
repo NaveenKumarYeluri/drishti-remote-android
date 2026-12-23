@@ -54,6 +54,7 @@ class FileTransferEngineTests {
     ) {
         val events = Channel<FileSessionEvent>(Channel.UNLIMITED)
         val outgoing = Channel<Outgoing>(Channel.UNLIMITED)
+        val outgoingFlow = outgoing.receiveAsFlow()
         val targets = LocalFileReceiveTargets(directory)
         val engine = FileTransferEngine(
             eventsFlow = events.receiveAsFlow(),
@@ -178,7 +179,7 @@ class FileTransferEngineTests {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         runCurrent()
 
         val huge = object : FileTransferSource {
@@ -265,7 +266,7 @@ class FileTransferEngineTests {
         val file = File(dir, "timeout.bin").apply { writeBytes(byteArrayOf(9)) }
         val harness = Harness(dir, backgroundScope, responseTimeoutMs = 500L)
         val forwarded = mutableListOf<Outgoing>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         runCurrent()
 
         val pending = async { harness.engine.send(LocalFileSource(file)) }
@@ -289,7 +290,7 @@ class FileTransferEngineTests {
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
         val events = mutableListOf<FileTransferEvent>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         backgroundScope.launch { harness.engine.events.collect { events += it } }
         runCurrent()
 
@@ -318,7 +319,7 @@ class FileTransferEngineTests {
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
         val events = mutableListOf<FileTransferEvent>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         backgroundScope.launch { harness.engine.events.collect { events += it } }
         runCurrent()
 
@@ -373,7 +374,7 @@ class FileTransferEngineTests {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         runCurrent()
 
         repeat(2) { index ->
@@ -409,7 +410,7 @@ class FileTransferEngineTests {
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
         val events = mutableListOf<FileTransferEvent>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         backgroundScope.launch { harness.engine.events.collect { events += it } }
         runCurrent()
 
@@ -444,7 +445,7 @@ class FileTransferEngineTests {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         runCurrent()
 
         val id = UUID.randomUUID()
@@ -469,7 +470,7 @@ class FileTransferEngineTests {
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
         val events = mutableListOf<FileTransferEvent>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         backgroundScope.launch { harness.engine.events.collect { events += it } }
         runCurrent()
 
@@ -500,7 +501,7 @@ class FileTransferEngineTests {
         val harness = Harness(dir, backgroundScope)
         val forwarded = mutableListOf<Outgoing>()
         val events = mutableListOf<FileTransferEvent>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         backgroundScope.launch { harness.engine.events.collect { events += it } }
         runCurrent()
 
@@ -535,7 +536,7 @@ class FileTransferEngineTests {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope, offerTimeoutMs = 1_000L)
         val forwarded = mutableListOf<Outgoing>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         runCurrent()
 
         val firstId = UUID.randomUUID()
@@ -577,7 +578,7 @@ class FileTransferEngineTests {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope, enabled = false)
         val forwarded = mutableListOf<Outgoing>()
-        backgroundScope.launch { harness.outgoing.collect { forwarded += it } }
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
         runCurrent()
 
         val file = File(dir, "blocked.bin").apply { writeBytes(byteArrayOf(1)) }
@@ -600,7 +601,7 @@ class FileTransferEngineTests {
     fun closeDeletesPartialIncomingFile() = runTest {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope)
-        backgroundScope.launch { harness.outgoing.collect { } }
+        backgroundScope.launch { harness.outgoingFlow.collect { } }
         runCurrent()
 
         val id = UUID.randomUUID()
