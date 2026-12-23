@@ -101,6 +101,13 @@ data class SavedDevice(
             ConnectionRoute.Relay -> deviceId
             ConnectionRoute.Direct, ConnectionRoute.Lan -> address
         }
+
+    val summary: String
+        get() = when (route) {
+            ConnectionRoute.Relay -> "Relay \u2022 $deviceId"
+            ConnectionRoute.Direct -> "Direct \u2022 $address"
+            ConnectionRoute.Lan -> "LAN \u2022 $address"
+        }
 }
 
 /** A finished remote session stored in local history. */
@@ -116,6 +123,10 @@ data class SessionRecord(
     val framesReceived: Long = 0L,
     val bytesReceived: Long = 0L,
     val viewOnly: Boolean = false,
+    /** Host address or 9-digit device ID used for this session, for prefilling a reconnect. */
+    val target: String = "",
+    /** Relay base URL for relay sessions; empty for direct/LAN sessions. */
+    val relayUrl: String = "",
 ) {
     val durationMs: Long
         get() = if (endedAt > startedAt) endedAt - startedAt else 0L

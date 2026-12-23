@@ -25,10 +25,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.remote.ui.screens.ConnectScreen
 import dev.drishti.remote.ui.screens.HomeScreen
 import dev.drishti.remote.ui.screens.SessionsScreen
 import dev.drishti.remote.ui.screens.SettingsScreen
+import dev.drishti.remote.ui.screens.ViewerScreen
 
 enum class DrishtiDestination(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
@@ -38,7 +40,16 @@ enum class DrishtiDestination(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun DrishtiRoot(settingsViewModel: SettingsViewModel) {
+fun DrishtiRoot(
+    settingsViewModel: SettingsViewModel,
+    sessionViewModel: SessionViewModel,
+) {
+    val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    if (sessionState is SessionUiState.Connected || sessionState is SessionUiState.Closed) {
+        ViewerScreen(sessionViewModel = sessionViewModel)
+        return
+    }
+
     var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
     val selected = DrishtiDestination.valueOf(selectedName)
     val select: (DrishtiDestination) -> Unit = { selectedName = it.name }
@@ -66,6 +77,7 @@ fun DrishtiRoot(settingsViewModel: SettingsViewModel) {
                     modifier = Modifier.padding(innerPadding),
                     onOpenConnect = { select(DrishtiDestination.Connect) },
                     settingsViewModel = settingsViewModel,
+                    sessionViewModel = sessionViewModel,
                 )
             }
         } else {
@@ -85,6 +97,7 @@ fun DrishtiRoot(settingsViewModel: SettingsViewModel) {
                     modifier = Modifier.weight(1f),
                     onOpenConnect = { select(DrishtiDestination.Connect) },
                     settingsViewModel = settingsViewModel,
+                    sessionViewModel = sessionViewModel,
                 )
             }
         }
@@ -97,10 +110,16 @@ private fun DestinationContent(
     modifier: Modifier = Modifier,
     onOpenConnect: () -> Unit,
     settingsViewModel: SettingsViewModel,
+    sessionViewModel: SessionViewModel,
 ) {
     when (destination) {
         DrishtiDestination.Home -> HomeScreen(modifier = modifier, onOpenConnect = onOpenConnect)
-        DrishtiDestination.Connect -> ConnectScreen(modifier = modifier)
+        DrishtiDestination.Connect -> ConnectScreen(
+            sessionViewModel = sessionViewModel,
+            settingsViewModel = settingsViewModel,
+            modifier = modifier,
+        )
+
         DrishtiDestination.Sessions -> SessionsScreen(modifier = modifier)
         DrishtiDestination.Settings -> SettingsScreen(modifier = modifier, viewModel = settingsViewModel)
     }

@@ -33,6 +33,14 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
         viewModelScope.launch { store.setControllerName(name) }
     }
 
+    fun setDeviceFavorite(id: String, favorite: Boolean) {
+        viewModelScope.launch { store.setDeviceFavorite(id, favorite) }
+    }
+
+    fun removeDevice(id: String) {
+        viewModelScope.launch { store.removeDevice(id) }
+    }
+
     companion object {
         fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
             initializer { SettingsViewModel(store) }

@@ -1,0 +1,374 @@
+package dev.drishti.remote.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.drishti.core.protocol.ControlTypes
+import dev.drishti.core.session.ControllerCloseReasons
+import dev.drishti.core.session.ControllerConnectStage
+import dev.drishti.core.session.ControllerConnectionState
+import dev.drishti.core.session.ControllerSession
+import dev.drishti.core.session.ControllerSessionInfo
+import dev.drishti.core.transport.RelaySession
+import dev.drishti.core.transport.TcpTransport
+import dev.drishti.core.transport.Transport
+import dev.drishti.remote.BuildConfig
+import dev.drishti.remote.data.AppSettings
+import dev.drishti.remote.data.ConnectErrors
+import dev.drishti.remote.data.ConnectRules
+import dev.drishti.remote.data.ConnectionRoute
+import dev.drishti.remote.data.DirectAddress
+import dev.drishti.remote.data.SavedDevice
+import dev.drishti.remote.data.SessionOutcomes
+import dev.drishti.remote.data.SessionRecord
+import dev.drishti.remote.data.SettingsStore
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Phases shown while a session is being established. */
+enum class ConnectPhase {
+    OpeningTransport,
+    Authenticating,
+    WaitingForApproval,
+    NegotiatingSession;
+
+    val label: String
+        get() = when (this) {
+            OpeningTransport -> "Opening connection\u2026"
+            Authenticating -> "Connecting securely\u2026"
+            WaitingForApproval -> "Waiting for approval on the PC\u2026"
+            NegotiatingSession -> "Starting session\u2026"
+        }
+}
+
+/** Non-persisted connection request. Secrets stay in memory only and never reach logs or storage. */
+data class ConnectRequest(
+    val route: ConnectionRoute,
+    val directAddress: DirectAddress? = null,
+    val deviceId: String = "",
+    val relayUrl: String = "",
+    val authMode: String = ControlTypes.AUTH_CODE,
+    val secret: String = "",
+    val viewOnly: Boolean = false,
+    val saveDevice: Boolean = true,
+    val fallbackHostName: String = "Remote PC",
+) {
+    val targetText: String
+        get() = when (route) {
+            ConnectionRoute.Relay -> deviceId.trim()
+            ConnectionRoute.Direct, ConnectionRoute.Lan -> directAddress?.label.orEmpty()
+        }
+
+    val displayLabel: String
+        get() = when (route) {
+            ConnectionRoute.Relay -> "Relay \u2022 ${deviceId.trim()}"
+            ConnectionRoute.Direct -> "Direct \u2022 ${directAddress?.label.orEmpty()}"
+            ConnectionRoute.Lan -> "LAN \u2022 ${directAddress?.label.orEmpty()}"
+        }
+
+    override fun toString(): String =
+        "ConnectRequest(route=$route, target=$targetText, authMode=$authMode, viewOnly=$viewOnly)"
+}
+
+/** App-level session state; [Idle] and [Failed] keep the normal navigation shell visible. */
+sealed interface SessionUiState {
+    data object Idle : SessionUiState
+    data class Connecting(
+        val phase: ConnectPhase,
+        val route: ConnectionRoute,
+        val targetLabel: String,
+    ) : SessionUiState
+    data class Connected(
+        val info: ControllerSessionInfo,
+        val route: ConnectionRoute,
+        val targetLabel: String,
+        val startedAt: Long,
+    ) : SessionUiState
+    data class Closed(
+        val info: ControllerSessionInfo,
+        val route: ConnectionRoute,
+        val targetLabel: String,
+        val reason: String,
+    ) : SessionUiState
+    data class Failed(val code: String?, val message: String) : SessionUiState
+}
+
+/** Owns the active [ControllerSession], connection progress and session history recording. */
+class SessionViewModel(private val store: SettingsStore) : ViewModel() {
+    private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Idle)
+    val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
+
+    private val _activeSession = MutableStateFlow<ControllerSession?>(null)
+    val activeSession: StateFlow<ControllerSession?> = _activeSession.asStateFlow()
+
+    private var connectJob: Job? = null
+    private var watchJob: Job? = null
+    private var active: ActiveConnection? = null
+    private var framesReceived: Long = 0L
+    private var bytesReceived: Long = 0L
+
+    fun connect(request: ConnectRequest) {
+        if (connectJob?.isActive == true || active != null) {
+            return
+        }
+        connectJob = viewModelScope.launch { runConnect(request) }
+    }
+
+    fun cancelConnect() {
+        connectJob?.cancel()
+        connectJob = null
+        _uiState.update { current ->
+            if (current is SessionUiState.Connecting) SessionUiState.Idle else current
+        }
+    }
+
+    fun disconnect() {
+        val session = active?.session ?: _activeSession.value
+        if (session == null) {
+            _uiState.value = SessionUiState.Idle
+            return
+        }
+        viewModelScope.launch { session.disconnect() }
+    }
+
+    fun dismissClosed() {
+        _uiState.update { current ->
+            if (current is SessionUiState.Closed) SessionUiState.Idle else current
+        }
+    }
+
+    private suspend fun runConnect(request: ConnectRequest) {
+        val label = request.displayLabel
+        _uiState.value = SessionUiState.Connecting(ConnectPhase.OpeningTransport, request.route, label)
+
+        val controllerName = try {
+            store.settings.first().controllerName
+        } catch (_: Exception) {
+            AppSettings.DEFAULT_CONTROLLER_NAME
+        }
+
+        val transport: Transport = try {
+            openTransport(request, controllerName)
+        } catch (e: CancellationException) {
+            _uiState.update { if (it is SessionUiState.Connecting) SessionUiState.Idle else it }
+            throw e
+        } catch (e: Exception) {
+            val failure = ConnectErrors.fromThrowable(e, request.targetText)
+            _uiState.value = SessionUiState.Failed(failure.code, failure.message)
+            return
+        }
+
+        _uiState.value = SessionUiState.Connecting(ConnectPhase.Authenticating, request.route, label)
+        val result = try {
+            ControllerSession.connect(
+                transport = transport,
+                secret = request.secret,
+                authMode = request.authMode,
+                controllerName = controllerName,
+                viewOnly = request.viewOnly,
+                platform = "android",
+                appVersion = BuildConfig.VERSION_NAME,
+                fallbackHostName = request.fallbackHostName,
+                scope = null,
+                onStage = { stage ->
+                    val phase = when (stage) {
+                        ControllerConnectStage.Authenticating -> ConnectPhase.Authenticating
+                        ControllerConnectStage.WaitingForApproval -> ConnectPhase.WaitingForApproval
+                        ControllerConnectStage.NegotiatingSession -> ConnectPhase.NegotiatingSession
+                    }
+                    _uiState.update { current ->
+                        if (current is SessionUiState.Connecting) current.copy(phase = phase) else current
+                    }
+                },
+            )
+        } catch (e: CancellationException) {
+            try {
+                transport.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            _uiState.update { if (it is SessionUiState.Connecting) SessionUiState.Idle else it }
+            throw e
+        } catch (e: Exception) {
+            try {
+                transport.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            val failure = ConnectErrors.fromThrowable(e, request.targetText)
+            _uiState.value = SessionUiState.Failed(failure.code, failure.message)
+            return
+        }
+
+        val session = result.session
+        if (!result.success || session == null) {
+            val code = result.errorCode
+            val message = result.errorMessage?.takeIf { it.isNotBlank() }
+                ?: ConnectErrors.toUserMessage(code)
+            _uiState.value = SessionUiState.Failed(code, message)
+            return
+        }
+
+        val info = session.info
+        val startedAt = System.currentTimeMillis()
+        active = ActiveConnection(session, request, info, startedAt, label)
+        framesReceived = 0L
+        bytesReceived = 0L
+        _activeSession.value = session
+        _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
+        if (request.saveDevice) {
+            saveConnectedDevice(request, info, startedAt)
+        }
+        startWatch(session)
+    }
+
+    private suspend fun openTransport(request: ConnectRequest, controllerName: String): Transport =
+        when (request.route) {
+            ConnectionRoute.Relay -> RelaySession.open(
+                relayUrl = request.relayUrl,
+                targetId = request.deviceId.trim(),
+                controllerName = controllerName,
+            )
+
+            ConnectionRoute.Direct, ConnectionRoute.Lan -> {
+                val address = request.directAddress
+                    ?: throw IllegalArgumentException("Enter a valid host address.")
+                TcpTransport.connect(address.host, address.port)
+            }
+        }
+
+    private suspend fun saveConnectedDevice(
+        request: ConnectRequest,
+        info: ControllerSessionInfo,
+        connectedAt: Long,
+    ) {
+        val relay = request.route == ConnectionRoute.Relay
+        val deviceId = if (relay) request.deviceId.trim() else ""
+        val relayUrl = if (relay) request.relayUrl.trim() else ""
+        val id = ConnectRules.savedDeviceId(
+            route = request.route,
+            address = request.directAddress,
+            deviceId = deviceId,
+            relayUrl = relayUrl,
+        )
+        try {
+            store.update { current ->
+                val existing = current.savedDevices.firstOrNull { it.id == id }
+                val device = SavedDevice(
+                    id = id,
+                    name = info.hostName,
+                    route = request.route,
+                    address = if (relay) "" else request.directAddress?.label.orEmpty(),
+                    deviceId = deviceId,
+                    relayUrl = relayUrl,
+                    lastConnectedAt = connectedAt,
+                    favorite = existing?.favorite ?: false,
+                )
+                current.copy(
+                    savedDevices = (listOf(device) + current.savedDevices.filterNot { it.id == id })
+                        .take(AppSettings.MAX_SAVED_DEVICES),
+                )
+            }
+        } catch (_: Exception) {
+            // Saving a device is a convenience; never fail the session over storage.
+        }
+    }
+
+    private fun startWatch(session: ControllerSession) {
+        watchJob?.cancel()
+        watchJob = viewModelScope.launch(Dispatchers.Default) {
+            val frameCounter = launch {
+                session.videoFrames.collect { frame ->
+                    framesReceived += 1
+                    bytesReceived += frame.data.size.toLong()
+                }
+            }
+            val closed = try {
+                session.state.first { it is ControllerConnectionState.Closed } as ControllerConnectionState.Closed
+            } finally {
+                frameCounter.cancel()
+            }
+            handleClosed(session, closed.reason)
+        }
+    }
+
+    private suspend fun handleClosed(session: ControllerSession, reason: String) {
+        val current = active ?: return
+        if (current.session !== session) {
+            return
+        }
+        active = null
+        _activeSession.value = null
+        val endedAt = System.currentTimeMillis()
+        val outcome = SessionOutcomes.fromCloseReason(reason)
+        val record = SessionRecord(
+            id = UUID.randomUUID().toString(),
+            hostName = current.info.hostName,
+            route = current.request.route,
+            startedAt = current.startedAt,
+            endedAt = endedAt,
+            outcome = outcome,
+            errorCode = reason.takeIf {
+                it.isNotBlank() && it != ControllerCloseReasons.DISCONNECTED
+            },
+            framesReceived = framesReceived,
+            bytesReceived = bytesReceived,
+            viewOnly = current.info.viewOnly,
+            target = current.request.targetText,
+            relayUrl = if (current.request.route == ConnectionRoute.Relay) {
+                current.request.relayUrl.trim()
+            } else {
+                ""
+            },
+        )
+        try {
+            store.addSessionRecord(record)
+        } catch (_: Exception) {
+            // History is best effort.
+        }
+        if (reason == ControllerCloseReasons.DISCONNECTED) {
+            _uiState.value = SessionUiState.Idle
+        } else {
+            _uiState.value = SessionUiState.Closed(
+                info = current.info,
+                route = current.request.route,
+                targetLabel = current.targetLabel,
+                reason = reason,
+            )
+        }
+        session.close()
+    }
+
+    override fun onCleared() {
+        connectJob?.cancel()
+        watchJob?.cancel()
+        active?.session?.close()
+        active = null
+        _activeSession.value = null
+        super.onCleared()
+    }
+
+    private data class ActiveConnection(
+        val session: ControllerSession,
+        val request: ConnectRequest,
+        val info: ControllerSessionInfo,
+        val startedAt: Long,
+        val targetLabel: String,
+    )
+
+    companion object {
+        fun factory(store: SettingsStore): ViewModelProvider.Factory = viewModelFactory {
+            initializer { SessionViewModel(store) }
+        }
+    }
+}

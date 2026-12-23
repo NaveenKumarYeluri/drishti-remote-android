@@ -10,6 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.ui.DrishtiRoot
+import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.theme.DrishtiTheme
 
@@ -22,12 +23,18 @@ class MainActivity : ComponentActivity() {
             val settingsViewModel: SettingsViewModel = viewModel(
                 factory = SettingsViewModel.factory(store),
             )
+            val sessionViewModel: SessionViewModel = viewModel(
+                factory = SessionViewModel.factory(store),
+            )
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
             DrishtiTheme(
                 themeMode = settings.theme,
                 dynamicColor = settings.dynamicColor,
             ) {
-                DrishtiRoot(settingsViewModel = settingsViewModel)
+                DrishtiRoot(
+                    settingsViewModel = settingsViewModel,
+                    sessionViewModel = sessionViewModel,
+                )
             }
         }
     }
