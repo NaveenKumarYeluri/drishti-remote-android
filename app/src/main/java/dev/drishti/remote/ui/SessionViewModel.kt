@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.session.ControllerCloseReasons
@@ -145,6 +146,8 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
 
     private var connectJob: Job? = null
     private var watchJob: Job? = null
+    private var inputJob: Job? = null
+    private var inputChannel: Channel<ControlMessage>? = null
     private var active: ActiveConnection? = null
     private var streamStats = StreamStats()
     private var lastRequest: ConnectRequest? = null
@@ -200,6 +203,18 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
             lastRequest = null
             clearMedia()
         }
+    }
+
+    /**
+     * Queues a mouse/keyboard/text control message for ordered delivery. Input is dropped when
+     * there is no active session or when the host negotiated view-only mode.
+     */
+    fun sendInput(message: ControlMessage) {
+        val current = active ?: return
+        if (current.info.viewOnly) {
+            return
+        }
+        inputChannel?.trySend(message)
     }
 
     /** Sends a stream preset to the host and remembers it as the default for future sessions. */
@@ -343,10 +358,33 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         clearMedia()
         _activeSession.value = session
         _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
+        startInputSender(session)
         if (request.saveDevice) {
             saveConnectedDevice(request, info, startedAt)
         }
         startWatch(session)
+    }
+
+    private fun startInputSender(session: ControllerSession) {
+        stopInputSender()
+        val channel = Channel<ControlMessage>(Channel.UNLIMITED)
+        inputChannel = channel
+        inputJob = viewModelScope.launch(Dispatchers.Default) {
+            for (message in channel) {
+                try {
+                    session.sendControl(message)
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun stopInputSender() {
+        inputChannel?.close()
+        inputChannel = null
+        inputJob?.cancel()
+        inputJob = null
     }
 
     private suspend fun openTransport(request: ConnectRequest, controllerName: String): Transport =
@@ -492,6 +530,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         }
         active = null
         _activeSession.value = null
+        stopInputSender()
         val endedAt = System.currentTimeMillis()
         val outcome = SessionOutcomes.fromCloseReason(reason)
         val record = SessionRecord(
@@ -537,6 +576,7 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     override fun onCleared() {
         connectJob?.cancel()
         watchJob?.cancel()
+        stopInputSender()
         active?.session?.close()
         active = null
         _activeSession.value = null

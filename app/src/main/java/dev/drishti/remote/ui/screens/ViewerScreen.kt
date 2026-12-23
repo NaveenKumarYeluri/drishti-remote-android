@@ -49,6 +49,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.input.InputControls
+import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.StreamDefaults
@@ -58,6 +60,9 @@ import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.ui.input.InputMode
+import dev.drishti.remote.ui.input.TouchSurface
+import dev.drishti.remote.ui.input.VirtualCursor
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.Locale
 
@@ -73,6 +78,9 @@ fun ViewerScreen(
     val latencyMs by sessionViewModel.latencyMs.collectAsStateWithLifecycle()
     val selectedDisplay by sessionViewModel.selectedDisplay.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    var inputModeName by rememberSaveable { mutableStateOf(InputMode.Direct.name) }
+    val inputMode = InputMode.valueOf(inputModeName)
+    val virtualCursor = remember { VirtualCursor() }
 
     ViewerImmersive()
 
@@ -89,6 +97,17 @@ fun ViewerScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
                 )
+                val connected = state as? SessionUiState.Connected
+                if (connected != null) {
+                    TouchSurface(
+                        interactive = !connected.info.viewOnly,
+                        mode = inputMode,
+                        frameWidth = decoded.width,
+                        frameHeight = decoded.height,
+                        cursor = virtualCursor,
+                        onInput = sessionViewModel::sendInput,
+                    )
+                }
             }
             when (val current = state) {
                 is SessionUiState.Connected -> ConnectedOverlay(
@@ -98,9 +117,25 @@ fun ViewerScreen(
                     latencyMs = latencyMs,
                     streamDefaults = settings.stream,
                     selectedDisplay = selectedDisplay,
+                    inputMode = inputMode,
+                    onInputModeChange = { selected ->
+                        if (selected != inputMode) {
+                            virtualCursor.reset()
+                            inputModeName = selected.name
+                        }
+                    },
                     onSelectDisplay = sessionViewModel::selectDisplay,
                     onApplyPreset = { preset ->
                         sessionViewModel.applyStreamDefaults(preset.defaults)
+                    },
+                    onRightClick = {
+                        val point = virtualCursor.point
+                        sessionViewModel.sendInput(
+                            InputControls.mouseButton(MouseButtons.RIGHT, down = true, point.x, point.y),
+                        )
+                        sessionViewModel.sendInput(
+                            InputControls.mouseButton(MouseButtons.RIGHT, down = false, point.x, point.y),
+                        )
                     },
                     onDisconnect = sessionViewModel::disconnect,
                 )
@@ -144,8 +179,11 @@ private fun ConnectedOverlay(
     latencyMs: Long?,
     streamDefaults: StreamDefaults,
     selectedDisplay: Int,
+    inputMode: InputMode,
+    onInputModeChange: (InputMode) -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
+    onRightClick: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
     val info = state.info
@@ -262,6 +300,9 @@ private fun ConnectedOverlay(
                 viewOnly = info.viewOnly,
                 selectedStream = normalizedStream,
                 selectedDisplay = selectedDisplay,
+                inputMode = inputMode,
+                onInputModeChange = onInputModeChange,
+                onRightClick = onRightClick,
                 onSelectDisplay = onSelectDisplay,
                 onApplyPreset = onApplyPreset,
                 modifier = Modifier
@@ -278,6 +319,9 @@ private fun StreamControlsPanel(
     viewOnly: Boolean,
     selectedStream: StreamDefaults,
     selectedDisplay: Int,
+    inputMode: InputMode,
+    onInputModeChange: (InputMode) -> Unit,
+    onRightClick: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     modifier: Modifier = Modifier,
@@ -327,6 +371,36 @@ private fun StreamControlsPanel(
                             onClick = { onSelectDisplay(display.index) },
                             label = { Text(display.label) },
                         )
+                    }
+                }
+            }
+
+            if (!viewOnly) {
+                Text(
+                    text = "Input mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    InputMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = inputMode == mode,
+                            onClick = { onInputModeChange(mode) },
+                            label = { Text(mode.label) },
+                        )
+                    }
+                }
+                Text(
+                    text = inputMode.hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (inputMode == InputMode.Trackpad) {
+                    OutlinedButton(onClick = onRightClick) {
+                        Text("Right click")
                     }
                 }
             }
