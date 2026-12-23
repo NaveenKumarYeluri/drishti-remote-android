@@ -29,6 +29,7 @@ import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SessionOutcomes
 import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.data.SettingsStore
+import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.viewer.StreamStats
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.UUID
@@ -139,6 +140,9 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
     private val _latencyMs = MutableStateFlow<Long?>(null)
     val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
 
+    private val _selectedDisplay = MutableStateFlow(0)
+    val selectedDisplay: StateFlow<Int> = _selectedDisplay.asStateFlow()
+
     private var connectJob: Job? = null
     private var watchJob: Job? = null
     private var active: ActiveConnection? = null
@@ -198,10 +202,51 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         }
     }
 
+    /** Sends a stream preset to the host and remembers it as the default for future sessions. */
+    fun applyStreamDefaults(defaults: StreamDefaults) {
+        val normalized = defaults.normalized()
+        val session = active?.session
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                store.setStreamDefaults(normalized)
+            } catch (_: Exception) {
+                // Keep the live session usable even if persistence fails.
+            }
+            if (session != null) {
+                try {
+                    session.setStream(
+                        quality = normalized.quality,
+                        maxFps = normalized.maxFps,
+                        scale = normalized.scale,
+                    )
+                } catch (_: Exception) {
+                    // The state watcher reports a closed connection if sending failed.
+                }
+            }
+        }
+    }
+
+    /** Switches the host to another display from the negotiated session info. */
+    fun selectDisplay(index: Int) {
+        val session = active?.session ?: return
+        if (session.info.displays.none { it.index == index }) {
+            return
+        }
+        _selectedDisplay.value = index
+        viewModelScope.launch {
+            try {
+                session.selectDisplay(index)
+            } catch (_: Exception) {
+                // Ignore transient send failures; the connection state is the source of truth.
+            }
+        }
+    }
+
     private fun clearMedia() {
         _frame.value = null
         _stats.value = ViewerStatsSnapshot()
         _latencyMs.value = null
+        _selectedDisplay.value = 0
     }
 
     private suspend fun runConnect(request: ConnectRequest) {
@@ -209,11 +254,13 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
         clearMedia()
         _uiState.value = SessionUiState.Connecting(ConnectPhase.OpeningTransport, request.route, label)
 
-        val controllerName = try {
-            store.settings.first().controllerName
+        val initialSettings = try {
+            store.settings.first()
         } catch (_: Exception) {
-            AppSettings.DEFAULT_CONTROLLER_NAME
+            null
         }
+        val controllerName = initialSettings?.controllerName ?: AppSettings.DEFAULT_CONTROLLER_NAME
+        val initialStream = (initialSettings?.stream ?: StreamDefaults()).normalized()
 
         val transport: Transport = try {
             openTransport(request, controllerName)
@@ -275,6 +322,16 @@ class SessionViewModel(private val store: SettingsStore) : ViewModel() {
                 ?: ConnectErrors.toUserMessage(code)
             _uiState.value = SessionUiState.Failed(code, message)
             return
+        }
+
+        try {
+            session.setStream(
+                quality = initialStream.quality,
+                maxFps = initialStream.maxFps,
+                scale = initialStream.scale,
+            )
+        } catch (_: Exception) {
+            // If the transport dropped, the state watcher will report the closed session.
         }
 
         val info = session.info

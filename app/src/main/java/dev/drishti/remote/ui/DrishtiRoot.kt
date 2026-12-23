@@ -49,7 +49,10 @@ fun DrishtiRoot(
     // Connect (where the session was started) instead of resetting to Home.
     var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
     if (sessionState is SessionUiState.Connected || sessionState is SessionUiState.Closed) {
-        ViewerScreen(sessionViewModel = sessionViewModel)
+        ViewerScreen(
+            sessionViewModel = sessionViewModel,
+            settingsViewModel = settingsViewModel,
+        )
         return
     }
 

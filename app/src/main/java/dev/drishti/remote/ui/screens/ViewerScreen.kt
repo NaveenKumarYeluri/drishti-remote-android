@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,7 +32,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,8 +51,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.remote.data.ConnectionRoute
+import dev.drishti.remote.data.StreamDefaults
+import dev.drishti.remote.data.StreamPreset
 import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
+import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
@@ -53,12 +64,15 @@ import java.util.Locale
 @Composable
 fun ViewerScreen(
     sessionViewModel: SessionViewModel,
+    settingsViewModel: SettingsViewModel,
     modifier: Modifier = Modifier,
 ) {
     val state by sessionViewModel.uiState.collectAsStateWithLifecycle()
     val frame by sessionViewModel.frame.collectAsStateWithLifecycle()
     val stats by sessionViewModel.stats.collectAsStateWithLifecycle()
     val latencyMs by sessionViewModel.latencyMs.collectAsStateWithLifecycle()
+    val selectedDisplay by sessionViewModel.selectedDisplay.collectAsStateWithLifecycle()
+    val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
 
     ViewerImmersive()
 
@@ -82,6 +96,12 @@ fun ViewerScreen(
                     hasFrame = frame != null,
                     stats = stats,
                     latencyMs = latencyMs,
+                    streamDefaults = settings.stream,
+                    selectedDisplay = selectedDisplay,
+                    onSelectDisplay = sessionViewModel::selectDisplay,
+                    onApplyPreset = { preset ->
+                        sessionViewModel.applyStreamDefaults(preset.defaults)
+                    },
                     onDisconnect = sessionViewModel::disconnect,
                 )
 
@@ -122,9 +142,15 @@ private fun ConnectedOverlay(
     hasFrame: Boolean,
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
+    streamDefaults: StreamDefaults,
+    selectedDisplay: Int,
+    onSelectDisplay: (Int) -> Unit,
+    onApplyPreset: (StreamPreset) -> Unit,
     onDisconnect: () -> Unit,
 ) {
     val info = state.info
+    val normalizedStream = streamDefaults.normalized()
+    var controlsOpen by rememberSaveable { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -215,8 +241,109 @@ private fun ConnectedOverlay(
             latencyMs = latencyMs,
             modifier = Modifier.align(Alignment.BottomStart),
         )
+
+        FilledTonalIconButton(
+            onClick = { controlsOpen = !controlsOpen },
+            modifier = Modifier.align(Alignment.BottomEnd),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = if (controlsOpen) {
+                    "Hide stream controls"
+                } else {
+                    "Show stream controls"
+                },
+            )
+        }
+
+        if (controlsOpen) {
+            StreamControlsPanel(
+                displays = info.displays,
+                viewOnly = info.viewOnly,
+                selectedStream = normalizedStream,
+                selectedDisplay = selectedDisplay,
+                onSelectDisplay = onSelectDisplay,
+                onApplyPreset = onApplyPreset,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 56.dp),
+            )
+        }
     }
 }
+
+@Composable
+private fun StreamControlsPanel(
+    displays: List<dev.drishti.core.protocol.DisplayInfo>,
+    viewOnly: Boolean,
+    selectedStream: StreamDefaults,
+    selectedDisplay: Int,
+    onSelectDisplay: (Int) -> Unit,
+    onApplyPreset: (StreamPreset) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Stream preset",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StreamPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = normalizedEquals(selectedStream, preset.defaults),
+                        onClick = { onApplyPreset(preset) },
+                        label = { Text(preset.label) },
+                    )
+                }
+            }
+
+            if (displays.size > 1) {
+                Text(
+                    text = "Display",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    displays.forEach { display ->
+                        FilterChip(
+                            selected = display.index == selectedDisplay,
+                            onClick = { onSelectDisplay(display.index) },
+                            label = { Text(display.label) },
+                        )
+                    }
+                }
+            }
+
+            if (viewOnly) {
+                Text(
+                    text = "View only is active. Input, clipboard and file controls stay disabled on both sides.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun normalizedEquals(a: StreamDefaults, b: StreamDefaults): Boolean =
+    a.normalized() == b.normalized()
 
 @Composable
 private fun StatsPill(
