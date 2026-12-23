@@ -65,6 +65,7 @@ class TouchInputMathTests {
         assertEquals(0, scroll.add(20f))
         assertEquals(1, scroll.add(20f))
         assertEquals(0, scroll.add(28f))
+        scroll.reset()
         assertEquals(-1, scroll.add(-48f))
         assertEquals(0, scroll.add(Float.NaN))
     }
@@ -74,7 +75,9 @@ class TouchInputMathTests {
         val zoom = ZoomAccumulator(stepPixels = 40f)
         assertEquals(0, zoom.add(25f))
         assertEquals(1, zoom.add(25f))
-        assertEquals(-1, zoom.add(-40f))
+        // 10px of remainder carries over, so -40px is not a whole notch yet.
+        assertEquals(0, zoom.add(-40f))
+        assertEquals(-1, zoom.add(-10f))
         assertEquals(0, zoom.add(Float.POSITIVE_INFINITY))
         zoom.reset()
         assertEquals(0, zoom.add(39f))
