@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.drishti.core.protocol.ChatMessage
+import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.VideoFramePacket
@@ -47,6 +49,7 @@ import dev.drishti.remote.transfer.TransferNotifications
 import dev.drishti.remote.viewer.StreamStats
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -182,6 +185,17 @@ class SessionViewModel(
 
     private val _transferMessages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val transferMessages: SharedFlow<String> = _transferMessages.asSharedFlow()
+
+    private val _chat = MutableStateFlow(ChatTranscriptState())
+    val chat: StateFlow<ChatTranscriptState> = _chat.asStateFlow()
+
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError: StateFlow<String?> = _chatError.asStateFlow()
+
+    private val chatLineIds = AtomicLong(0L)
+
+    @Volatile
+    private var chatOpen: Boolean = false
 
     private var connectJob: Job? = null
     private var watchJob: Job? = null
@@ -375,6 +389,73 @@ class SessionViewModel(
         transferEngine?.declineOffer(transferId)
     }
 
+    /**
+     * Sends an encrypted chat message. Chat stays available in view-only sessions because it
+     * does not control the remote PC; invalid/blank messages set [chatError] instead.
+     */
+    fun sendChat(raw: String) {
+        val current = active
+        if (current == null) {
+            _chatError.value = "The session is not connected."
+            return
+        }
+        val normalized = ChatRules.normalize(raw)
+        if (!normalized.isValid) {
+            _chatError.value = normalized.error ?: "Enter a message to send."
+            return
+        }
+        _chatError.value = null
+        val session = current.session
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = session.sendChat(normalized.message)
+            if (result.success) {
+                val id = chatLineIds.incrementAndGet()
+                _chat.update { state ->
+                    ChatTranscriptRules.appendOutgoing(
+                        state = state,
+                        text = normalized.message,
+                        timestampMs = System.currentTimeMillis(),
+                        newId = id,
+                    )
+                }
+            } else {
+                _chatError.value = result.errorMessage ?: "Message not sent."
+            }
+        }
+    }
+
+    /** Marks the chat panel visible; incoming messages are read immediately while it is open. */
+    fun setChatOpen(open: Boolean) {
+        chatOpen = open
+        if (open) {
+            _chat.update { ChatTranscriptRules.markRead(it) }
+        }
+    }
+
+    fun clearChatError() {
+        if (_chatError.value != null) {
+            _chatError.value = null
+        }
+    }
+
+    private fun handleIncomingChat(message: ChatMessage) {
+        val id = chatLineIds.incrementAndGet()
+        val markRead = chatOpen
+        _chat.update { state ->
+            ChatTranscriptRules.appendIncoming(
+                state = state,
+                text = message.text,
+                timestampMs = message.receivedAtMs,
+                newId = id,
+                markRead = markRead,
+            )
+        }
+        if (!markRead) {
+            val hostName = active?.info?.hostName ?: "the PC"
+            _transferMessages.tryEmit("New chat message from $hostName")
+        }
+    }
+
     private fun startTransferEngine(session: ControllerSession) {
         stopTransferEngine()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -483,6 +564,9 @@ class SessionViewModel(
         _latencyMs.value = null
         _selectedDisplay.value = 0
         _remoteClipboard.value = null
+        chatOpen = false
+        _chat.value = ChatTranscriptState()
+        _chatError.value = null
     }
 
     private suspend fun runConnect(request: ConnectRequest) {
@@ -690,6 +774,9 @@ class SessionViewModel(
                     _clipboardEvents.tryEmit(text)
                 }
             }
+            val chatCollector = launch {
+                session.chatMessages.collect { message -> handleIncomingChat(message) }
+            }
             val decoder = launch {
                 for (frame in pendingFrames) {
                     val image = decodeFrame(frame) ?: continue
@@ -719,6 +806,7 @@ class SessionViewModel(
                 frameCollector.cancel()
                 latencyCollector.cancel()
                 clipboardCollector.cancel()
+                chatCollector.cancel()
                 decoder.cancel()
                 statsTicker.cancel()
             }

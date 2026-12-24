@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -59,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,6 +70,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +82,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.input.InputControls
 import dev.drishti.core.input.RemoteKey
+import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.transfer.FileTransferDirection
@@ -85,6 +92,7 @@ import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.StreamPreset
+import dev.drishti.remote.ui.ChatTranscriptState
 import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
@@ -98,6 +106,8 @@ import dev.drishti.remote.ui.input.KeyboardPanel
 import dev.drishti.remote.ui.input.TouchSurface
 import dev.drishti.remote.ui.input.VirtualCursor
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -128,6 +138,9 @@ fun ViewerScreen(
     val clipboardSync = remember { ClipboardSyncState() }
     val activeTransfers by sessionViewModel.activeTransfers.collectAsStateWithLifecycle()
     val pendingOffer by sessionViewModel.pendingOffer.collectAsStateWithLifecycle()
+    val chat by sessionViewModel.chat.collectAsStateWithLifecycle()
+    val chatError by sessionViewModel.chatError.collectAsStateWithLifecycle()
+    var chatInputFocused by remember { mutableStateOf(false) }
     var pendingNotificationPick by remember { mutableStateOf(false) }
     var pendingNotificationAcceptId by remember { mutableStateOf<UUID?>(null) }
     var pendingStorageAcceptId by remember { mutableStateOf<UUID?>(null) }
@@ -312,6 +325,9 @@ fun ViewerScreen(
                     if (!interactive) {
                         return@onPreviewKeyEvent false
                     }
+                    if (chatInputFocused) {
+                        return@onPreviewKeyEvent false
+                    }
                     val native = event.nativeKeyEvent
                     val action = native.action
                     if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) {
@@ -422,6 +438,12 @@ fun ViewerScreen(
                     onSendFiles = { launchFilePicker() },
                     onCancelSend = sessionViewModel::cancelSendTransfer,
                     onCancelReceive = sessionViewModel::cancelReceiveTransfer,
+                    chat = chat,
+                    chatError = chatError,
+                    onSendChat = sessionViewModel::sendChat,
+                    onChatOpenChanged = sessionViewModel::setChatOpen,
+                    onClearChatError = sessionViewModel::clearChatError,
+                    onChatInputFocusChanged = { focused -> chatInputFocused = focused },
                     onDisconnect = sessionViewModel::disconnect,
                 )
 
@@ -490,11 +512,39 @@ private fun ConnectedOverlay(
     onSendFiles: () -> Unit,
     onCancelSend: () -> Unit,
     onCancelReceive: () -> Unit,
+    chat: ChatTranscriptState,
+    chatError: String?,
+    onSendChat: (String) -> Unit,
+    onChatOpenChanged: (Boolean) -> Unit,
+    onClearChatError: () -> Unit,
+    onChatInputFocusChanged: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
 ) {
     val info = state.info
     val normalizedStream = streamDefaults.normalized()
     var controlsOpen by rememberSaveable { mutableStateOf(false) }
+    var chatOpen by rememberSaveable { mutableStateOf(false) }
+    val latestChatOpenChanged by rememberUpdatedState(onChatOpenChanged)
+    val latestChatFocusChanged by rememberUpdatedState(onChatInputFocusChanged)
+
+    LaunchedEffect(chatOpen) {
+        latestChatOpenChanged(chatOpen)
+        if (chatOpen) {
+            controlsOpen = false
+            if (keyboardOpen) {
+                onToggleKeyboard()
+            }
+        } else {
+            latestChatFocusChanged(false)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            latestChatOpenChanged(false)
+            latestChatFocusChanged(false)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -552,11 +602,19 @@ private fun ConnectedOverlay(
                 FilledTonalButton(
                     onClick = {
                         controlsOpen = false
+                        chatOpen = false
                         onToggleKeyboard()
                     },
                 ) {
                     Text(if (keyboardOpen) "Hide keys" else "Keys")
                 }
+            }
+            FilledTonalButton(
+                onClick = {
+                    chatOpen = !chatOpen
+                },
+            ) {
+                Text(if (!chatOpen && chat.unread > 0) "Chat (${chat.unread})" else "Chat")
             }
             Button(onClick = onDisconnect) {
                 Text("Disconnect")
@@ -616,6 +674,7 @@ private fun ConnectedOverlay(
                 if (keyboardOpen) {
                     onToggleKeyboard()
                 }
+                chatOpen = false
                 controlsOpen = !controlsOpen
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -630,7 +689,20 @@ private fun ConnectedOverlay(
             )
         }
 
-        if (keyboardOpen) {
+        if (chatOpen) {
+            ChatPanel(
+                hostName = info.hostName,
+                chat = chat,
+                chatError = chatError,
+                onSend = onSendChat,
+                onDraftChanged = onClearChatError,
+                onFocusChanged = onChatInputFocusChanged,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 56.dp)
+                    .consumeTouches(),
+            )
+        } else if (keyboardOpen) {
             KeyboardPanel(
                 stickyModifiers = stickyModifiers,
                 onToggleSticky = onToggleSticky,
@@ -775,6 +847,139 @@ private fun IncomingFileDialog(
             }
         },
     )
+}
+
+@Composable
+private fun ChatPanel(
+    hostName: String,
+    chat: ChatTranscriptState,
+    chatError: String?,
+    onSend: (String) -> Unit,
+    onDraftChanged: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    val scrollState = rememberScrollState()
+    val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+
+    LaunchedEffect(chat.lines.size) {
+        if (chat.lines.isNotEmpty()) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
+
+    fun send() {
+        val normalized = ChatRules.normalize(draft)
+        if (normalized.isValid) {
+            draft = ""
+        }
+        onSend(if (normalized.isValid) normalized.message else draft)
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Chat with $hostName",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (chat.lines.isEmpty()) {
+                Text(
+                    text = "No messages yet. Chat is end-to-end encrypted and never saved.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 80.dp, max = 220.dp)
+                        .verticalScroll(scrollState),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    chat.lines.forEach { line ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "${if (line.fromHost) hostName else "You"}  \u2022  " +
+                                    timeFormat.format(Date(line.timestampMs)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (line.fromHost) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                contentColor = if (line.fromHost) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                            ) {
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (!chatError.isNullOrEmpty()) {
+                Text(
+                    text = chatError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { value ->
+                        draft = value.take(ChatRules.MAX_MESSAGE_CHARS)
+                        onDraftChanged()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { state -> onFocusChanged(state.isFocused) },
+                    placeholder = { Text("Message") },
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Send,
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                )
+                Button(
+                    onClick = { send() },
+                    enabled = draft.isNotBlank(),
+                ) {
+                    Text("Send")
+                }
+            }
+        }
+    }
 }
 
 @Composable
