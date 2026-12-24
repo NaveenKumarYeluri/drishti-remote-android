@@ -463,7 +463,12 @@ class SessionViewModel(
         transferScope = scope
         val engine = FileTransferEngine.forSession(
             session = session,
-            createReceiveTarget = { name -> AndroidReceiveTargets.create(appContext, name) },
+            createReceiveTarget = { name, resumeKey, expectedSize ->
+                AndroidReceiveTargets.create(appContext, name, resumeKey, expectedSize)
+            },
+            inspectResumeOffset = { resumeKey, expectedSize ->
+                AndroidReceiveTargets.inspectResumeOffset(appContext, resumeKey, expectedSize)
+            },
             scope = scope,
         )
         transferEngine = engine
@@ -530,11 +535,12 @@ class SessionViewModel(
         when (event) {
             is FileTransferEvent.Completed -> {
                 val size = SessionFormat.bytes(event.fileSize)
+                val resumed = if (event.resumed) " (resumed)" else ""
                 if (event.direction == FileTransferDirection.Send) {
-                    _transferMessages.tryEmit("Sent ${event.fileName} ($size)")
+                    _transferMessages.tryEmit("Sent ${event.fileName} ($size)$resumed")
                 } else {
                     _transferMessages.tryEmit(
-                        "Received ${event.fileName} ($size) to Downloads/${AndroidReceiveTargets.FOLDER_NAME}",
+                        "Received ${event.fileName} ($size)$resumed to Downloads/${AndroidReceiveTargets.FOLDER_NAME}",
                     )
                 }
             }

@@ -5,6 +5,8 @@ import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.FileChunkPacket
 import dev.drishti.core.protocol.FileSessionEvent
 import dev.drishti.core.protocol.FileTransferRules
+import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -44,8 +46,9 @@ class FileTransferEngine(
     eventsFlow: Flow<FileSessionEvent>,
     private val sendControl: suspend (ControlMessage) -> Unit,
     private val sendFileChunk: suspend (FileChunkPacket) -> Unit,
-    private val createReceiveTarget: (String) -> FileTransferTarget?,
+    private val createReceiveTarget: (String, String?, Long) -> FileTransferTarget?,
     scope: CoroutineScope,
+    private val inspectResumeOffset: (String, Long) -> Long = { _, _ -> 0L },
     private val enabled: Boolean = true,
     private val disabledMessage: String = "File transfer is disabled in view-only sessions.",
     private val offerTimeoutMs: Long = DEFAULT_OFFER_TIMEOUT_MS,
@@ -191,7 +194,7 @@ class FileTransferEngine(
         if (state != null) {
             val message = "The connection was lost."
             state.errorMessage = message
-            state.accepted.complete(SendAccepted(null, message))
+            state.accepted.complete(SendAccepted(null, message, 0L))
             state.finished.complete(SendFinished(null, message))
         }
         val job = synchronized(lock) { activeSendJob }
@@ -241,12 +244,20 @@ class FileTransferEngine(
                 return failSend(state, "The session is not connected.", sendCancel = false)
             }
             currentCoroutineContext().ensureActive()
+            val resumeKey = try {
+                source.computeResumeKey()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return failSend(state, "Could not read the file.", sendCancel = false)
+            }
             sendControl(
                 ControlMessage(
                     type = ControlTypes.FILE_START,
                     transferId = state.id.toString(),
                     fileName = state.fileName,
                     fileSize = state.size,
+                    resumeKey = resumeKey,
                 ),
             )
             started = true
@@ -258,13 +269,19 @@ class FileTransferEngine(
             }
             val displayName = accept.fileName?.takeIf { it.isNotBlank() } ?: state.fileName
             state.acceptedName = displayName
+            val resumeOffset = accept.resumeOffset ?: 0L
+            if (resumeOffset < 0L || resumeOffset > state.size) {
+                return failSend(state, "The remote PC sent an invalid resume position.", sendCancel = true)
+            }
+            state.resumed = resumeOffset > 0L
 
             val startProgress = FileTransferProgress(
                 transferId = state.id,
                 direction = FileTransferDirection.Send,
                 fileName = displayName,
-                bytesTransferred = 0L,
+                bytesTransferred = resumeOffset,
                 totalBytes = state.size,
+                resumed = state.resumed,
             )
             setProgress(startProgress)
             onProgress?.invoke(startProgress)
@@ -276,9 +293,16 @@ class FileTransferEngine(
                 return failSend(state, "Could not read the file.", sendCancel = true)
             }
 
-            var offset = 0L
+            var offset = resumeOffset
             var lastReportNanos = System.nanoTime()
             input.use { stream ->
+                if (resumeOffset > 0L) {
+                    try {
+                        skipFully(stream, resumeOffset)
+                    } catch (_: Exception) {
+                        return failSend(state, "Could not read the file.", sendCancel = true)
+                    }
+                }
                 val buffer = ByteArray(FileTransferRules.CHUNK_SIZE)
                 while (offset < state.size) {
                     currentCoroutineContext().ensureActive()
@@ -344,9 +368,10 @@ class FileTransferEngine(
                     direction = FileTransferDirection.Send,
                     fileName = savedName,
                     fileSize = state.size,
+                    resumed = state.resumed,
                 ),
             )
-            return FileTransferOutcome.ok(savedName)
+            return FileTransferOutcome.ok(savedName, resumed = state.resumed)
         } catch (_: CancellationException) {
             if (started && !closed) {
                 withContext(NonCancellable) {
@@ -386,6 +411,7 @@ class FileTransferEngine(
             fileName = fileName,
             bytesTransferred = bytes,
             totalBytes = state.size,
+            resumed = state.resumed,
         )
         setProgress(progress)
         onProgress?.invoke(progress)
@@ -441,13 +467,15 @@ class FileTransferEngine(
             return
         }
         when (message.type) {
-            ControlTypes.FILE_ACCEPT -> state.accepted.complete(SendAccepted(message.fileName, null))
+            ControlTypes.FILE_ACCEPT -> state.accepted.complete(
+                SendAccepted(message.fileName, null, message.resumeOffset ?: 0L),
+            )
             ControlTypes.FILE_DONE -> state.finished.complete(SendFinished(message.fileName, null))
             ControlTypes.FILE_ERROR -> {
                 val error = message.message?.takeIf { it.isNotBlank() }
                     ?: "The host could not receive the file."
                 state.errorMessage = error
-                state.accepted.complete(SendAccepted(null, error))
+                state.accepted.complete(SendAccepted(null, error, 0L))
                 state.finished.complete(SendFinished(null, error))
             }
         }
@@ -472,16 +500,35 @@ class FileTransferEngine(
             rejectHostFile(transferId, "The file name is not valid.")
             return
         }
+        var resumeKey: String? = null
+        if (!message.resumeKey.isNullOrEmpty()) {
+            resumeKey = FileTransferRules.tryValidateResumeKey(message.resumeKey)
+            if (resumeKey == null) {
+                rejectHostFile(transferId, "The resume key is not valid.")
+                return
+            }
+        }
         if (activeOffer != null || receiveState != null) {
             rejectHostFile(transferId, "Another file transfer is already in progress.")
             return
         }
 
+        val resumeOffset = if (resumeKey != null) {
+            try {
+                inspectResumeOffset(resumeKey, size).coerceIn(0L, size)
+            } catch (_: Exception) {
+                0L
+            }
+        } else {
+            0L
+        }
         val offer = FileTransferOffer(
             transferId = transferId,
             fileName = safeName,
             fileSize = size,
             expiresAtMs = System.currentTimeMillis() + offerTimeoutMs,
+            resumeKey = resumeKey,
+            resumeOffset = resumeOffset,
         )
         val pending = PendingOffer(offer)
         pending.expiryJob = engineScope.launch {
@@ -504,10 +551,11 @@ class FileTransferEngine(
 
         val size = pending.offer.fileSize
         val state = ReceiveState(transferId, pending.offer.fileName, size)
+        state.resumeKey = pending.offer.resumeKey
         receiveState = state
 
         val target = try {
-            createReceiveTarget(state.fileName)
+            createReceiveTarget(state.fileName, state.resumeKey, size)
         } catch (_: Exception) {
             null
         }
@@ -516,11 +564,22 @@ class FileTransferEngine(
             failAcceptedOffer(transferId, state.fileName)
             return
         }
+        val targetOffset = target.resumeOffset
+        if (targetOffset < 0L || targetOffset > size) {
+            try {
+                target.abort(false)
+            } catch (_: Exception) {
+                // Best effort cleanup.
+            }
+            receiveState = null
+            failAcceptedOffer(transferId, state.fileName)
+            return
+        }
         val output = try {
             target.open()
         } catch (_: Exception) {
             try {
-                target.abort()
+                target.abort(false)
             } catch (_: Exception) {
                 // Best effort cleanup.
             }
@@ -531,6 +590,9 @@ class FileTransferEngine(
         state.target = target
         state.stream = output
         state.savedName = target.fileName.takeIf { it.isNotBlank() } ?: state.fileName
+        state.resumeOffset = targetOffset
+        state.received = targetOffset
+        state.wasResumed = targetOffset > 0L
 
         val accepted = try {
             sendControl(
@@ -538,6 +600,7 @@ class FileTransferEngine(
                     type = ControlTypes.HOST_FILE_ACCEPT,
                     transferId = transferId.toString(),
                     fileName = state.savedName,
+                    resumeOffset = state.received,
                 ),
             )
             true
@@ -548,7 +611,7 @@ class FileTransferEngine(
             if (receiveState === state) {
                 receiveState = null
             }
-            abortReceiveTarget(state)
+            abortReceiveTarget(state, preservePartial = false)
             clearProgress(FileTransferDirection.Receive, transferId)
             emitEvent(
                 FileTransferEvent.Failed(
@@ -565,8 +628,9 @@ class FileTransferEngine(
             transferId = transferId,
             direction = FileTransferDirection.Receive,
             fileName = state.savedName,
-            bytesTransferred = 0L,
+            bytesTransferred = state.received,
             totalBytes = size,
+            resumed = state.wasResumed,
         )
         state.lastReportNanos = System.nanoTime()
         setProgress(progress)
@@ -631,6 +695,7 @@ class FileTransferEngine(
             fileName = state.savedName,
             bytesTransferred = bytes,
             totalBytes = state.size,
+            resumed = state.wasResumed,
         )
         setProgress(progress)
         emitEvent(FileTransferEvent.Progress(progress))
@@ -647,26 +712,26 @@ class FileTransferEngine(
             return
         }
         val target = state.target
-        val committed = try {
-            target?.commit()
-            target != null
+        val committedName = try {
+            target?.commit()?.takeIf { it.isNotBlank() } ?: state.savedName
         } catch (_: Exception) {
-            false
+            null
         }
-        if (!committed) {
+        if (committedName == null) {
             failIncoming(state, "This device could not finish writing the file.")
             return
         }
         receiveState = null
         state.target = null
         state.stream = null
+        state.savedName = committedName
         reportReceiveProgress(state, state.size)
         try {
             sendControl(
                 ControlMessage(
                     type = ControlTypes.HOST_FILE_DONE,
                     transferId = transferId.toString(),
-                    fileName = state.savedName,
+                    fileName = committedName,
                     fileSize = state.size,
                 ),
             )
@@ -678,8 +743,9 @@ class FileTransferEngine(
             FileTransferEvent.Completed(
                 transferId = transferId,
                 direction = FileTransferDirection.Receive,
-                fileName = state.savedName,
+                fileName = committedName,
                 fileSize = state.size,
+                resumed = state.wasResumed,
             ),
         )
     }
@@ -691,7 +757,7 @@ class FileTransferEngine(
             return
         }
         receiveState = null
-        abortReceiveTarget(state)
+        abortReceiveTarget(state, preservePartial = state.resumeKey != null)
         clearProgress(FileTransferDirection.Receive, transferId)
         emitEvent(
             FileTransferEvent.Canceled(
@@ -729,7 +795,7 @@ class FileTransferEngine(
             return
         }
         receiveState = null
-        abortReceiveTarget(state)
+        abortReceiveTarget(state, preservePartial = state.resumeKey != null)
         clearProgress(FileTransferDirection.Receive, state.id)
         try {
             sendControl(
@@ -756,7 +822,7 @@ class FileTransferEngine(
             return
         }
         receiveState = null
-        abortReceiveTarget(state)
+        abortReceiveTarget(state, preservePartial = false)
         clearProgress(FileTransferDirection.Receive, state.id)
         try {
             sendControl(
@@ -779,12 +845,12 @@ class FileTransferEngine(
         )
     }
 
-    private fun abortReceiveTarget(state: ReceiveState) {
+    private fun abortReceiveTarget(state: ReceiveState, preservePartial: Boolean) {
         val target = state.target
         state.target = null
         state.stream = null
         try {
-            target?.abort()
+            target?.abort(preservePartial)
         } catch (_: Exception) {
             // Best effort partial-file cleanup.
         }
@@ -813,7 +879,7 @@ class FileTransferEngine(
         val state = receiveState
         receiveState = null
         if (state != null) {
-            abortReceiveTarget(state)
+            abortReceiveTarget(state, preservePartial = state.resumeKey != null)
             emitEvent(
                 FileTransferEvent.Failed(
                     transferId = state.id,
@@ -848,6 +914,28 @@ class FileTransferEngine(
     private fun clearAllProgress() {
         synchronized(lock) { progressByDirection.clear() }
         _activeTransfers.value = emptyList()
+    }
+
+    private suspend fun skipFully(stream: InputStream, bytes: Long) {
+        var remaining = bytes
+        val buffer = ByteArray(FileTransferRules.CHUNK_SIZE)
+        while (remaining > 0L) {
+            currentCoroutineContext().ensureActive()
+            val skipped = try {
+                stream.skip(remaining)
+            } catch (_: Exception) {
+                0L
+            }
+            if (skipped > 0L) {
+                remaining -= skipped
+                continue
+            }
+            val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read <= 0) {
+                throw IOException("The file ended before the resume position.")
+            }
+            remaining -= read
+        }
     }
 
     private fun emitEvent(event: FileTransferEvent) {
@@ -889,9 +977,16 @@ class FileTransferEngine(
 
         @Volatile
         var acceptedName: String? = null
+
+        @Volatile
+        var resumed: Boolean = false
     }
 
-    private data class SendAccepted(val fileName: String?, val error: String?)
+    private data class SendAccepted(
+        val fileName: String?,
+        val error: String?,
+        val resumeOffset: Long,
+    )
 
     private data class SendFinished(val fileName: String?, val error: String?)
 
@@ -909,6 +1004,9 @@ class FileTransferEngine(
         var stream: java.io.OutputStream? = null
         var received: Long = 0L
         var lastReportNanos: Long = 0L
+        var resumeKey: String? = null
+        var resumeOffset: Long = 0L
+        var wasResumed: Boolean = false
     }
 
     companion object {
@@ -923,7 +1021,8 @@ class FileTransferEngine(
          */
         fun forSession(
             session: dev.drishti.core.session.ControllerSession,
-            createReceiveTarget: (String) -> FileTransferTarget?,
+            createReceiveTarget: (String, String?, Long) -> FileTransferTarget?,
+            inspectResumeOffset: (String, Long) -> Long = { _, _ -> 0L },
             scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             offerTimeoutMs: Long = DEFAULT_OFFER_TIMEOUT_MS,
             responseTimeoutMs: Long = DEFAULT_RESPONSE_TIMEOUT_MS,
@@ -933,6 +1032,7 @@ class FileTransferEngine(
             sendFileChunk = { session.sendFileChunk(it) },
             createReceiveTarget = createReceiveTarget,
             scope = scope,
+            inspectResumeOffset = inspectResumeOffset,
             enabled = session.info.supportsFileTransfer,
             disabledMessage = if (session.info.viewOnly) {
                 "File transfer is disabled in view-only sessions."

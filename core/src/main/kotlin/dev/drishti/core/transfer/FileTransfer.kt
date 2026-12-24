@@ -4,8 +4,11 @@ import dev.drishti.core.protocol.FileTransferRules
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.util.UUID
 
 enum class FileTransferDirection { Send, Receive }
@@ -17,6 +20,8 @@ data class FileTransferProgress(
     val fileName: String,
     val bytesTransferred: Long,
     val totalBytes: Long,
+    /** True when the transfer continued from previously staged bytes instead of starting at 0. */
+    val resumed: Boolean = false,
 ) {
     val percent: Int
         get() = if (totalBytes <= 0L) {
@@ -32,7 +37,15 @@ data class FileTransferOffer(
     val fileName: String,
     val fileSize: Long,
     val expiresAtMs: Long,
-)
+    val resumeKey: String? = null,
+    val resumeOffset: Long = 0L,
+) {
+    val resumed: Boolean
+        get() = resumeOffset > 0L
+
+    val resumePercent: Int
+        get() = if (fileSize <= 0L) 0 else ((resumeOffset * 100L) / fileSize).coerceIn(0L, 100L).toInt()
+}
 
 /** One-shot notifications emitted while transfers run. */
 sealed interface FileTransferEvent {
@@ -47,6 +60,7 @@ sealed interface FileTransferEvent {
         val direction: FileTransferDirection,
         val fileName: String,
         val fileSize: Long,
+        val resumed: Boolean = false,
     ) : FileTransferEvent
 
     data class Failed(
@@ -69,10 +83,11 @@ data class FileTransferOutcome(
     val savedFileName: String? = null,
     val errorMessage: String? = null,
     val canceled: Boolean = false,
+    val resumed: Boolean = false,
 ) {
     companion object {
-        fun ok(savedFileName: String? = null): FileTransferOutcome =
-            FileTransferOutcome(success = true, savedFileName = savedFileName)
+        fun ok(savedFileName: String? = null, resumed: Boolean = false): FileTransferOutcome =
+            FileTransferOutcome(success = true, savedFileName = savedFileName, resumed = resumed)
 
         fun fail(message: String): FileTransferOutcome =
             FileTransferOutcome(success = false, errorMessage = message)
@@ -89,21 +104,36 @@ interface FileTransferSource {
 
     /** Opens the bytes to send. Called off the main thread. */
     fun open(): InputStream
+
+    /**
+     * Computes the SHA-256 content hash used by the host to resume a staged partial. The default
+     * reads the source once; sources with cheaper metadata can override it.
+     */
+    fun computeResumeKey(): String = open().use { FileTransferRules.computeResumeKey(it) }
 }
 
 /**
  * Destination for a received file. The engine writes chunks through the stream returned by
- * [open], calls [commit] once the announced size arrived, or [abort] to delete partial data.
+ * [open], calls [commit] once the announced size arrived, or [abort] to clean up partial data.
  */
 interface FileTransferTarget {
-    /** Actual saved file name; may differ from the offered name after collision handling. */
+    /** Actual candidate saved file name; the final name may differ after collision handling. */
     val fileName: String
+
+    /** Bytes already staged when this target was opened (0 for legacy non-resumable transfers). */
+    val resumeOffset: Long
+        get() = 0L
 
     fun open(): OutputStream
 
-    fun commit()
+    /** Finalizes the file and returns the actual saved file name. */
+    fun commit(): String
 
-    fun abort()
+    /**
+     * Cleans up unfinished data. Resumable non-empty partials are kept when [preservePartial] is
+     * true (cancel/session teardown) so a later attempt can resume; otherwise they are deleted.
+     */
+    fun abort(preservePartial: Boolean = false)
 }
 
 /** Sends a regular local file. */
@@ -118,11 +148,42 @@ class LocalFileSource(private val file: File) : FileTransferSource {
 }
 
 /**
- * Creates collision-free receive targets under [directory] using the same `name (1).ext`
- * convention as the Windows host. Useful for tests and for Android 8-9 direct file saves.
+ * Creates receive targets under [directory] using the same `name (1).ext` convention as the
+ * Windows host. Resumable offers stage bytes in `.drishti-partials/<resumeKey>.part` and allocate
+ * the final unique name at completion; legacy offers without a resume key write directly to the
+ * final unique file. Useful for tests and Android 8-9 direct file saves.
  */
-class LocalFileReceiveTargets(private val directory: File) {
-    fun create(offeredFileName: String): FileTransferTarget? {
+class LocalFileReceiveTargets(
+    private val directory: File,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+) {
+    private val partialDirectory: File
+        get() = File(directory, FileTransferRules.PARTIAL_DIRECTORY_NAME)
+
+    /** Returns how many bytes of an existing staged partial are reusable, or 0. */
+    fun inspectResumeOffset(resumeKey: String, expectedSize: Long): Long {
+        val key = FileTransferRules.tryValidateResumeKey(resumeKey) ?: return 0L
+        val partial = File(partialDirectory, "$key.part")
+        return try {
+            if (!partial.isFile) {
+                return 0L
+            }
+            val length = partial.length()
+            if (length <= 0L || length > expectedSize) 0L else length
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /**
+     * Creates a target for [offeredFileName]. When [resumeKey] is valid, the staged partial is
+     * opened for appending at [resumeOffset]; otherwise a new collision-free final file is created.
+     */
+    fun create(
+        offeredFileName: String,
+        resumeKey: String? = null,
+        expectedSize: Long = 0L,
+    ): FileTransferTarget? {
         val safeName = FileTransferRules.sanitizeFileName(offeredFileName)
         if (safeName.isEmpty()) {
             return null
@@ -134,22 +195,44 @@ class LocalFileReceiveTargets(private val directory: File) {
             return null
         }
 
-        val dot = safeName.lastIndexOf('.')
-        val stem = if (dot > 0) safeName.substring(0, dot) else safeName
-        val extension = if (dot > 0) safeName.substring(dot) else ""
-
-        for (attempt in 0 until MAX_NAME_ATTEMPTS) {
-            val candidateName = if (attempt == 0) safeName else "$stem ($attempt)$extension"
-            val candidate = File(directory, candidateName)
-            try {
-                if (candidate.createNewFile()) {
-                    return LocalFileTarget(candidate, candidateName)
-                }
-            } catch (_: Exception) {
+        if (resumeKey != null) {
+            val key = FileTransferRules.tryValidateResumeKey(resumeKey) ?: return null
+            if (!partialDirectory.exists() && !partialDirectory.mkdirs() && !partialDirectory.isDirectory) {
                 return null
             }
+            pruneStalePartials()
+            val partial = File(partialDirectory, "$key.part")
+            var offset = if (partial.isFile) partial.length() else 0L
+            if (offset > expectedSize || offset < 0L) {
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // Best effort cleanup of an oversized partial.
+                }
+                offset = 0L
+            }
+            return ResumableLocalTarget(partial, directory, safeName, offset)
         }
-        return null
+
+        val candidate = allocateUniqueFile(directory, safeName) ?: return null
+        return LocalFileTarget(candidate.first, candidate.second)
+    }
+
+    private fun pruneStalePartials() {
+        val cutoff = nowMs() - FileTransferRules.PARTIAL_RETENTION_MS
+        try {
+            partialDirectory.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".part") && it.lastModified() < cutoff }
+                ?.forEach { stale ->
+                    try {
+                        stale.delete()
+                    } catch (_: Exception) {
+                        // Best effort stale partial cleanup.
+                    }
+                }
+        } catch (_: Exception) {
+            // Best effort stale partial cleanup.
+        }
     }
 
     private class LocalFileTarget(
@@ -157,7 +240,7 @@ class LocalFileReceiveTargets(private val directory: File) {
         override val fileName: String,
     ) : FileTransferTarget {
         private var stream: FileOutputStream? = null
-        private var aborted = false
+        private var finished = false
 
         override fun open(): OutputStream {
             val output = FileOutputStream(file, false)
@@ -165,21 +248,23 @@ class LocalFileReceiveTargets(private val directory: File) {
             return output
         }
 
-        override fun commit() {
-            val output = stream ?: return
+        override fun commit(): String {
+            val output = stream ?: return fileName
             stream = null
+            finished = true
             try {
                 output.flush()
             } finally {
                 output.close()
             }
+            return fileName
         }
 
-        override fun abort() {
-            if (aborted) {
+        override fun abort(preservePartial: Boolean) {
+            if (finished) {
                 return
             }
-            aborted = true
+            finished = true
             try {
                 stream?.close()
             } catch (_: Exception) {
@@ -194,7 +279,99 @@ class LocalFileReceiveTargets(private val directory: File) {
         }
     }
 
+    private class ResumableLocalTarget(
+        private val partial: File,
+        private val directory: File,
+        private val offeredName: String,
+        override val resumeOffset: Long,
+    ) : FileTransferTarget {
+        override val fileName: String = offeredName
+        private var stream: FileOutputStream? = null
+        private var finished = false
+
+        override fun open(): OutputStream {
+            val output = FileOutputStream(partial, resumeOffset > 0L)
+            stream = output
+            return output
+        }
+
+        override fun commit(): String {
+            val output = stream
+            stream = null
+            if (output != null) {
+                try {
+                    output.flush()
+                } finally {
+                    output.close()
+                }
+            }
+            finished = true
+            if (!partial.isFile) {
+                throw IOException("The partial transfer file is missing.")
+            }
+            val (stem, extension) = LocalFileReceiveTargets.splitName(offeredName)
+            for (attempt in 0 until LocalFileReceiveTargets.MAX_NAME_ATTEMPTS) {
+                val candidateName = if (attempt == 0) offeredName else "$stem ($attempt)$extension"
+                val candidate = File(directory, candidateName)
+                if (candidate.exists()) {
+                    continue
+                }
+                try {
+                    Files.move(partial.toPath(), candidate.toPath())
+                    return candidateName
+                } catch (_: FileAlreadyExistsException) {
+                    // Another file claimed the name; try the next suffix.
+                }
+            }
+            throw IOException("Could not allocate a unique file name.")
+        }
+
+        override fun abort(preservePartial: Boolean) {
+            if (finished) {
+                return
+            }
+            finished = true
+            try {
+                stream?.close()
+            } catch (_: Exception) {
+                // Best effort cleanup.
+            }
+            stream = null
+            val keep = preservePartial && partial.isFile && partial.length() > 0L
+            if (!keep) {
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // Best effort cleanup.
+                }
+            }
+        }
+    }
+
     companion object {
-        private const val MAX_NAME_ATTEMPTS = 1000
+        const val MAX_NAME_ATTEMPTS = 1000
+
+        fun splitName(safeName: String): Pair<String, String> {
+            val dot = safeName.lastIndexOf('.')
+            val stem = if (dot > 0) safeName.substring(0, dot) else safeName
+            val extension = if (dot > 0) safeName.substring(dot) else ""
+            return stem to extension
+        }
+
+        private fun allocateUniqueFile(directory: File, safeName: String): Pair<File, String>? {
+            val (stem, extension) = splitName(safeName)
+            for (attempt in 0 until MAX_NAME_ATTEMPTS) {
+                val candidateName = if (attempt == 0) safeName else "$stem ($attempt)$extension"
+                val candidate = File(directory, candidateName)
+                try {
+                    if (candidate.createNewFile()) {
+                        return candidate to candidateName
+                    }
+                } catch (_: Exception) {
+                    return null
+                }
+            }
+            return null
+        }
     }
 }

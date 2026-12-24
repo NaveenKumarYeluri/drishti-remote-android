@@ -1,5 +1,9 @@
 package dev.drishti.core.protocol
 
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.Locale
+
 /** Limits and naming rules shared by file senders and receivers. */
 object FileTransferRules {
     /** Payload bytes per chunk packet. Keeps each encrypted frame well below transport limits. */
@@ -10,7 +14,56 @@ object FileTransferRules {
 
     const val MAX_FILE_NAME_LENGTH = 120
 
+    /** Subfolder used for interrupted resumable transfers (Windows host compatibility). */
+    const val PARTIAL_DIRECTORY_NAME = ".drishti-partials"
+
+    /** Unfinished partial files older than this are pruned when a new resume file is opened. */
+    const val PARTIAL_RETENTION_MS = 14L * 24 * 60 * 60 * 1000
+
     private val invalidFileNameChars = charArrayOf('<', '>', ':', '"', '/', '\\', '|', '?', '*')
+
+    /** Computes the SHA-256 content hash used to recognize the same file when resuming. */
+    fun computeResumeKey(input: InputStream): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(CHUNK_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) {
+                break
+            }
+            digest.update(buffer, 0, read)
+        }
+        return hexLower(digest.digest())
+    }
+
+    /** Validates a peer-supplied resume key (64 hex characters) and returns it lowercase. */
+    fun tryValidateResumeKey(value: String?): String? {
+        if (value == null) {
+            return null
+        }
+        val trimmed = value.trim()
+        if (trimmed.length != 64) {
+            return null
+        }
+        for (ch in trimmed) {
+            val isHex = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
+            if (!isHex) {
+                return null
+            }
+        }
+        return trimmed.lowercase(Locale.ROOT)
+    }
+
+    private fun hexLower(bytes: ByteArray): String {
+        val builder = StringBuilder(bytes.size * 2)
+        for (byte in bytes) {
+            builder.append(HEX[(byte.toInt() shr 4) and 0xF])
+            builder.append(HEX[byte.toInt() and 0xF])
+        }
+        return builder.toString()
+    }
+
+    private const val HEX = "0123456789abcdef"
 
     /**
      * Strips directories, invalid characters, trailing dots/spaces, and reserved device names

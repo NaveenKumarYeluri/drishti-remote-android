@@ -292,6 +292,23 @@ class UuidWireTests {
 
 class FileTransferRulesTests {
     @Test
+    fun resumeKeyIsLowercaseSha256AndValidated() {
+        val hello = "hello".toByteArray()
+        val key = FileTransferRules.computeResumeKey(java.io.ByteArrayInputStream(hello))
+        assertEquals(
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            key,
+        )
+        assertEquals(key, FileTransferRules.tryValidateResumeKey("  ${key.uppercase()}  "))
+        assertNull(FileTransferRules.tryValidateResumeKey(null))
+        assertNull(FileTransferRules.tryValidateResumeKey(""))
+        assertNull(FileTransferRules.tryValidateResumeKey("abc"))
+        assertNull(FileTransferRules.tryValidateResumeKey("g".repeat(64)))
+        assertNull(FileTransferRules.tryValidateResumeKey("a".repeat(63)))
+        assertNull(FileTransferRules.tryValidateResumeKey("a".repeat(65)))
+    }
+
+    @Test
     fun keepsPlainNames() {
         assertEquals("report.pdf", FileTransferRules.sanitizeFileName("report.pdf"))
         assertEquals("hello", FileTransferRules.sanitizeFileName("  hello  "))

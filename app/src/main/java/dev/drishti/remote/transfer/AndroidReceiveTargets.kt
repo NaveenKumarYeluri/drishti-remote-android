@@ -16,6 +16,8 @@ import dev.drishti.core.protocol.FileTransferRules
 import dev.drishti.core.transfer.FileTransferTarget
 import dev.drishti.core.transfer.LocalFileReceiveTargets
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.Locale
@@ -24,19 +26,84 @@ import java.util.Locale
  * Opens receive targets under `Downloads/DrishtiRemote`. Android 10+ uses MediaStore with a
  * pending flag so partially received files never appear as finished downloads; Android 8-9
  * writes directly to the public Downloads folder once storage permission is granted.
+ *
+ * Resumable offers (with a `resumeKey`) stage bytes in app-private storage under
+ * `filesDir/transfer-partials/<resumeKey>.part`, matching the Windows host's resumable partials
+ * and 14-day pruning. On completion the partial is copied into the final Downloads destination and
+ * removed; cancel/session teardown keeps non-empty partials for a retry.
  */
 object AndroidReceiveTargets {
     const val FOLDER_NAME = "DrishtiRemote"
+    private const val PARTIAL_DIR = "transfer-partials"
 
-    fun create(context: Context, offeredFileName: String): FileTransferTarget? {
+    /** Returns how many bytes of an existing staged partial are reusable, or 0. */
+    fun inspectResumeOffset(context: Context, resumeKey: String, expectedSize: Long): Long {
+        val key = FileTransferRules.tryValidateResumeKey(resumeKey) ?: return 0L
+        return try {
+            val partial = File(partialDirectory(context), "$key.part")
+            if (!partial.isFile) {
+                return 0L
+            }
+            val length = partial.length()
+            if (length <= 0L || length > expectedSize) 0L else length
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    fun create(
+        context: Context,
+        offeredFileName: String,
+        resumeKey: String? = null,
+        expectedSize: Long = 0L,
+    ): FileTransferTarget? {
+        val appContext = context.applicationContext
         val safeName = FileTransferRules.sanitizeFileName(offeredFileName)
         if (safeName.isEmpty()) {
             return null
         }
+        if (resumeKey != null) {
+            val key = FileTransferRules.tryValidateResumeKey(resumeKey) ?: return null
+            val partialDir = partialDirectory(appContext)
+            if (!partialDir.exists() && !partialDir.mkdirs() && !partialDir.isDirectory) {
+                return null
+            }
+            pruneStalePartials(appContext)
+            val partial = File(partialDir, "$key.part")
+            var offset = if (partial.isFile) partial.length() else 0L
+            if (offset > expectedSize || offset < 0L) {
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // Best effort cleanup of an oversized partial.
+                }
+                offset = 0L
+            }
+            return ResumableAndroidTarget(appContext, partial, safeName, offset)
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            createMediaStoreTarget(context.applicationContext, safeName)
+            createMediaStoreTarget(appContext, safeName)
         } else {
-            createLegacyTarget(context.applicationContext, safeName)
+            createLegacyTarget(appContext, safeName)
+        }
+    }
+
+    private fun partialDirectory(context: Context): File = File(context.filesDir, PARTIAL_DIR)
+
+    private fun pruneStalePartials(context: Context) {
+        val cutoff = System.currentTimeMillis() - FileTransferRules.PARTIAL_RETENTION_MS
+        try {
+            partialDirectory(context).listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".part") && it.lastModified() < cutoff }
+                ?.forEach { stale ->
+                    try {
+                        stale.delete()
+                    } catch (_: Exception) {
+                        // Best effort stale partial cleanup.
+                    }
+                }
+        } catch (_: Exception) {
+            // Best effort stale partial cleanup.
         }
     }
 
@@ -116,11 +183,18 @@ object AndroidReceiveTargets {
         return try {
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             val directory = File(downloads, FOLDER_NAME)
-            LocalFileReceiveTargets(directory).create(safeName)
+            LocalFileReceiveTargets(directory).create(safeName, resumeKey = null, expectedSize = 0L)
         } catch (_: Exception) {
             null
         }
     }
+
+    private fun createFinalTarget(context: Context, safeName: String): FileTransferTarget? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            createMediaStoreTarget(context, safeName)
+        } else {
+            createLegacyTarget(context, safeName)
+        }
 
     private fun mimeTypeFor(fileName: String): String {
         val dot = fileName.lastIndexOf('.')
@@ -130,6 +204,83 @@ object AndroidReceiveTargets {
         val extension = fileName.substring(dot + 1).lowercase(Locale.ROOT)
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
             ?: "application/octet-stream"
+    }
+
+    private class ResumableAndroidTarget(
+        private val context: Context,
+        private val partial: File,
+        private val offeredName: String,
+        override val resumeOffset: Long,
+    ) : FileTransferTarget {
+        override val fileName: String = offeredName
+        private var stream: FileOutputStream? = null
+        private var finished = false
+
+        override fun open(): OutputStream {
+            val output = FileOutputStream(partial, resumeOffset > 0L)
+            stream = output
+            return output
+        }
+
+        override fun commit(): String {
+            val output = stream
+            stream = null
+            if (output != null) {
+                try {
+                    output.flush()
+                } finally {
+                    output.close()
+                }
+            }
+            if (!partial.isFile) {
+                throw IOException("The partial transfer file is missing.")
+            }
+            val finalTarget = createFinalTarget(context, offeredName)
+                ?: throw IOException("Could not create the download.")
+            try {
+                finalTarget.open().use { destination ->
+                    FileInputStream(partial).use { source ->
+                        source.copyTo(destination, FileTransferRules.CHUNK_SIZE)
+                    }
+                }
+                val savedName = finalTarget.commit()
+                finished = true
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // The final file is already saved; partial cleanup is best effort.
+                }
+                return savedName
+            } catch (e: Exception) {
+                try {
+                    finalTarget.abort(false)
+                } catch (_: Exception) {
+                    // Best effort cleanup of the unfinished download.
+                }
+                throw IOException("Could not finish saving the file.", e)
+            }
+        }
+
+        override fun abort(preservePartial: Boolean) {
+            if (finished) {
+                return
+            }
+            finished = true
+            try {
+                stream?.close()
+            } catch (_: Exception) {
+                // Best effort cleanup.
+            }
+            stream = null
+            val keep = preservePartial && partial.isFile && partial.length() > 0L
+            if (!keep) {
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // Best effort cleanup.
+                }
+            }
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -148,8 +299,8 @@ object AndroidReceiveTargets {
             return output
         }
 
-        override fun commit() {
-            val output = stream ?: return
+        override fun commit(): String {
+            val output = stream ?: return fileName
             stream = null
             try {
                 output.flush()
@@ -161,9 +312,10 @@ object AndroidReceiveTargets {
             }
             resolver.update(uri, values, null, null)
             finished = true
+            return fileName
         }
 
-        override fun abort() {
+        override fun abort(preservePartial: Boolean) {
             if (finished) {
                 return
             }

@@ -771,6 +771,11 @@ private fun TransferProgressCard(
         ) {
             transfers.forEach { transfer ->
                 val sending = transfer.direction == FileTransferDirection.Send
+                val verb = when {
+                    transfer.resumed -> "Resuming"
+                    sending -> "Sending"
+                    else -> "Receiving"
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -785,7 +790,7 @@ private fun TransferProgressCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${if (sending) "Sending" else "Receiving"} ${transfer.percent}%  \u2022  " +
+                                text = "$verb ${transfer.percent}%  \u2022  " +
                                     "${SessionFormat.bytes(transfer.bytesTransferred)} / " +
                                     SessionFormat.bytes(transfer.totalBytes),
                                 style = MaterialTheme.typography.labelSmall,
@@ -829,6 +834,14 @@ private fun IncomingFileDialog(
                     text = SessionFormat.bytes(offer.fileSize),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (offer.resumed) {
+                    Text(
+                        text = "Resuming at ${offer.resumePercent}% " +
+                            "(${SessionFormat.bytes(offer.resumeOffset)} already received)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
                     text = "Save to Downloads/DrishtiRemote?",
                     style = MaterialTheme.typography.bodySmall,
