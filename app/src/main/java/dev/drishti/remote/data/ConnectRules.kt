@@ -164,6 +164,7 @@ object ConnectErrors {
     const val RATE_LIMITED = "rate_limited"
     const val SERVER_BUSY = "server_busy"
     const val MESSAGE_TOO_LARGE = "message_too_large"
+    const val RELAY_PAUSED = "relay_paused"
     const val CONNECTION_CLOSED = "connection_closed"
     const val CONNECT_FAILED_MESSAGE =
         "Could not reach that device. Make sure Drishti Remote is open on the host and the address or port is correct."
@@ -183,6 +184,7 @@ object ConnectErrors {
             RATE_LIMITED -> "Too many connection attempts. Wait a moment, then try again."
             SERVER_BUSY -> "The relay server is busy. Try again in a moment."
             MESSAGE_TOO_LARGE -> "The connection request was too large for the relay server."
+            RELAY_PAUSED -> "The relay server is paused. Try again later or ask the host to resume it."
             else -> extra ?: HandshakeErrors.toUserMessage(code)
         }
     }

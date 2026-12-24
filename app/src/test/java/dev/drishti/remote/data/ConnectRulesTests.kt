@@ -105,6 +105,7 @@ class ConnectRulesTests {
         assertTrue(ConnectErrors.toUserMessage(ConnectErrors.HOST_BUSY).contains("maximum number"))
         assertTrue(ConnectErrors.toUserMessage(ConnectErrors.RATE_LIMITED).contains("Too many"))
         assertTrue(ConnectErrors.toUserMessage(ConnectErrors.SERVER_BUSY).contains("busy"))
+        assertTrue(ConnectErrors.toUserMessage(ConnectErrors.RELAY_PAUSED).contains("paused"))
         assertEquals(
             "The security code or password is incorrect.",
             ConnectErrors.toUserMessage(HandshakeErrors.AUTH_FAILED),

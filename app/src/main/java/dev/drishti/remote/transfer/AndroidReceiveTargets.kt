@@ -301,12 +301,12 @@ object AndroidReceiveTargets {
 
         override fun commit(): String {
             val output = stream ?: return fileName
-            stream = null
             try {
                 output.flush()
             } finally {
                 output.close()
             }
+            stream = null
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }

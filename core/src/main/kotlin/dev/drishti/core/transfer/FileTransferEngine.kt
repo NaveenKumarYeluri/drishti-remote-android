@@ -579,7 +579,8 @@ class FileTransferEngine(
             target.open()
         } catch (_: Exception) {
             try {
-                target.abort(false)
+                // Keep a pre-existing resumable partial if opening the stream failed.
+                target.abort(preservePartial = state.resumeKey != null)
             } catch (_: Exception) {
                 // Best effort cleanup.
             }

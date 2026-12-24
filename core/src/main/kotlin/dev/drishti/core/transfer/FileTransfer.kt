@@ -250,13 +250,13 @@ class LocalFileReceiveTargets(
 
         override fun commit(): String {
             val output = stream ?: return fileName
-            stream = null
-            finished = true
             try {
                 output.flush()
             } finally {
                 output.close()
             }
+            stream = null
+            finished = true
             return fileName
         }
 
@@ -305,12 +305,13 @@ class LocalFileReceiveTargets(
                     output.close()
                 }
             }
-            finished = true
+            stream = null
             if (!partial.isFile) {
                 throw IOException("The partial transfer file is missing.")
             }
             val (stem, extension) = LocalFileReceiveTargets.splitName(offeredName)
-            for (attempt in 0 until LocalFileReceiveTargets.MAX_NAME_ATTEMPTS) {
+            val maxAttempts = LocalFileReceiveTargets.MAX_NAME_ATTEMPTS
+            for (attempt in 0 until maxAttempts) {
                 val candidateName = if (attempt == 0) offeredName else "$stem ($attempt)$extension"
                 val candidate = File(directory, candidateName)
                 if (candidate.exists()) {
@@ -318,6 +319,7 @@ class LocalFileReceiveTargets(
                 }
                 try {
                     Files.move(partial.toPath(), candidate.toPath())
+                    finished = true
                     return candidateName
                 } catch (_: FileAlreadyExistsException) {
                     // Another file claimed the name; try the next suffix.
