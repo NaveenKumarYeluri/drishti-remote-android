@@ -179,6 +179,25 @@ class SessionPacketTests {
     }
 
     @Test
+    fun clipboardImagePacketsValidatePngAndSize() {
+        val png = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3,
+        )
+        val encoded = SessionPacketCodec.encodeClipboardImage(png)
+        assertEquals(PacketKind.ClipboardImage.code.toByte(), encoded[0])
+        val decoded = SessionPacketCodec.decode(encoded)
+        assertIs<SessionPacket.ClipboardImage>(decoded)
+        assertContentEquals(png, decoded.png)
+
+        // Invalid payloads decode to null so the session skips them like unknown packets.
+        val wrappedInvalid = byteArrayOf(PacketKind.ClipboardImage.code.toByte(), 1, 2, 3, 4, 5, 6, 7, 8, 9)
+        assertNull(SessionPacketCodec.decode(wrappedInvalid))
+        assertFailsWith<IllegalArgumentException> {
+            SessionPacketCodec.encodeClipboardImage(byteArrayOf(1, 2, 3))
+        }
+    }
+
+    @Test
     fun unknownOrInvalidPacketsAreRejected() {
         assertNull(SessionPacketCodec.decode(ByteArray(0)))
         assertNull(SessionPacketCodec.decode(byteArrayOf(99, 1, 2, 3)))

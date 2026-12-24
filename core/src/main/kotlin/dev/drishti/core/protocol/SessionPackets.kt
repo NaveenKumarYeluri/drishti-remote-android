@@ -9,6 +9,7 @@ enum class PacketKind(val code: Int) {
     Control(2),
     Clipboard(3),
     FileChunk(4),
+    ClipboardImage(5),
 }
 
 data class VideoFramePacket(
@@ -120,6 +121,7 @@ sealed interface SessionPacket {
     data class Video(val frame: VideoFramePacket) : SessionPacket
     data class Control(val message: ControlMessage) : SessionPacket
     data class ClipboardText(val text: String) : SessionPacket
+    data class ClipboardImage(val png: ByteArray) : SessionPacket
     data class FileChunk(val chunk: FileChunkPacket) : SessionPacket
 }
 
@@ -137,6 +139,11 @@ object SessionPacketCodec {
         return wrap(PacketKind.Clipboard, bytes)
     }
 
+    fun encodeClipboardImage(png: ByteArray): ByteArray {
+        require(ClipboardRules.isValidImage(png)) { "Clipboard image is not a valid PNG or is too large." }
+        return wrap(PacketKind.ClipboardImage, png)
+    }
+
     fun encode(frame: VideoFramePacket): ByteArray = wrap(PacketKind.VideoFrame, frame.encode())
 
     fun encode(chunk: FileChunkPacket): ByteArray = wrap(PacketKind.FileChunk, chunk.encode())
@@ -150,6 +157,8 @@ object SessionPacketCodec {
         return when (kind) {
             PacketKind.Control.code -> ControlMessageCodec.deserialize(payload)?.let { SessionPacket.Control(it) }
             PacketKind.Clipboard.code -> SessionPacket.ClipboardText(String(payload, Charsets.UTF_8))
+            PacketKind.ClipboardImage.code ->
+                if (ClipboardRules.isValidImage(payload)) SessionPacket.ClipboardImage(payload) else null
             PacketKind.VideoFrame.code -> VideoFramePacket.tryDecode(payload)?.let { SessionPacket.Video(it) }
             PacketKind.FileChunk.code -> FileChunkPacket.tryDecode(payload)?.let { SessionPacket.FileChunk(it) }
             else -> null

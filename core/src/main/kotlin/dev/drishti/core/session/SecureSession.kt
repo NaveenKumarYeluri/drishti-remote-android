@@ -48,6 +48,10 @@ class SecureSession internal constructor(
         sendPlaintext(SessionPacketCodec.encodeClipboard(text))
     }
 
+    suspend fun sendClipboardImage(png: ByteArray) {
+        sendPlaintext(SessionPacketCodec.encodeClipboardImage(png))
+    }
+
     suspend fun sendFileChunk(chunk: FileChunkPacket) {
         sendPlaintext(SessionPacketCodec.encode(chunk))
     }

@@ -1,6 +1,10 @@
 package dev.drishti.core.session
 
 import dev.drishti.core.crypto.SecureChannelException
+import dev.drishti.core.protocol.ChatMessage
+import dev.drishti.core.protocol.ChatRules
+import dev.drishti.core.protocol.ChatSendResult
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
@@ -130,6 +134,15 @@ class ControllerSession private constructor(
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
+    private val _clipboardImages = MutableSharedFlow<ByteArray>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val clipboardImages: SharedFlow<ByteArray> = _clipboardImages.asSharedFlow()
+
+    private val _chatMessages = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
+    val chatMessages: SharedFlow<ChatMessage> = _chatMessages.asSharedFlow()
+
     private val _fileChunks = MutableSharedFlow<FileChunkPacket>(extraBufferCapacity = 64)
     val fileChunks: SharedFlow<FileChunkPacket> = _fileChunks.asSharedFlow()
 
@@ -195,6 +208,33 @@ class ControllerSession private constructor(
         secureSession.sendControl(ControlMessage(type = ControlTypes.CLIPBOARD_SET, text = text))
     }
 
+    /** Replaces the host clipboard with a PNG image (max [ClipboardRules.MAX_IMAGE_BYTES]). */
+    suspend fun sendClipboardImage(png: ByteArray) {
+        require(ClipboardRules.isValidImage(png)) {
+            "Clipboard image is not a valid PNG or is too large."
+        }
+        secureSession.sendClipboardImage(png)
+    }
+
+    /**
+     * Validates and sends an encrypted in-session chat message. Chat works in view-only sessions
+     * because it does not control the remote PC.
+     */
+    suspend fun sendChat(raw: String): ChatSendResult {
+        val normalized = ChatRules.normalize(raw)
+        if (!normalized.isValid) {
+            return ChatSendResult.fail(normalized.error ?: "Enter a message to send.")
+        }
+        return try {
+            secureSession.sendControl(
+                ControlMessage(type = ControlTypes.CHAT, chatText = normalized.message),
+            )
+            ChatSendResult.ok()
+        } catch (_: Exception) {
+            ChatSendResult.fail("Message not sent.")
+        }
+    }
+
     /** Sends a single latency probe. The periodic probe already runs every 2 seconds. */
     suspend fun ping() {
         val id = nextPingId.incrementAndGet()
@@ -235,6 +275,7 @@ class ControllerSession private constructor(
                 when (packet) {
                     is SessionPacket.Video -> _videoFrames.tryEmit(packet.frame)
                     is SessionPacket.ClipboardText -> _clipboard.tryEmit(packet.text)
+                    is SessionPacket.ClipboardImage -> _clipboardImages.tryEmit(packet.png)
                     is SessionPacket.FileChunk -> {
                         _fileChunks.tryEmit(packet.chunk)
                         _fileEvents.emit(FileSessionEvent.Chunk(packet.chunk))
@@ -252,6 +293,14 @@ class ControllerSession private constructor(
                                     _latencyMs.value = (System.currentTimeMillis() - sentAt).coerceAtLeast(0L)
                                 }
                                 _controlMessages.tryEmit(message)
+                            }
+                            ControlTypes.CHAT -> {
+                                val normalized = ChatRules.normalize(message.chatText)
+                                if (normalized.isValid) {
+                                    _chatMessages.tryEmit(
+                                        ChatMessage(normalized.message, System.currentTimeMillis()),
+                                    )
+                                }
                             }
                             else -> {
                                 if (isFileTransferControlType(message.type)) {

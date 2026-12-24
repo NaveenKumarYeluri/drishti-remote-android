@@ -23,6 +23,9 @@ object ControlTypes {
     const val FILE_COMPLETE = "file_complete"
     const val FILE_CANCEL = "file_cancel"
 
+    // Controller <-> Host: encrypted in-session chat
+    const val CHAT = "chat"
+
     // Host -> Controller
     const val ACCEPTED = "accepted"
     const val REJECTED = "rejected"
@@ -123,6 +126,15 @@ data class ControlMessage(
     val transferId: String? = null,
     val fileName: String? = null,
     val fileSize: Long? = null,
+    val resumeKey: String? = null,
+    val resumeOffset: Long? = null,
+
+    // clipboard file sync (file_start / host_file_start): files of one copy batch share a group
+    val clipboardGroup: String? = null,
+    val clipboardLast: Boolean? = null,
+
+    // in-session chat (chat)
+    val chatText: String? = null,
 )
 
 object ControlMessageCodec {
@@ -139,7 +151,8 @@ object ControlMessageCodec {
         "nx", "ny", "button", "down", "vk", "extended", "text", "delta",
         "id", "timestampMs", "hostTimeMs",
         "reason", "message", "level",
-        "transferId", "fileName", "fileSize",
+        "transferId", "fileName", "fileSize", "resumeKey", "resumeOffset",
+        "clipboardGroup", "clipboardLast", "chatText",
     ).associateBy { it.lowercase() }
 
     fun serialize(message: ControlMessage): String =

@@ -1,5 +1,7 @@
 package dev.drishti.core.session
 
+import dev.drishti.core.protocol.ChatRules
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
@@ -9,6 +11,7 @@ import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.transport.TransportKind
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -245,6 +248,81 @@ class ControllerSessionTests {
         val last = events[3] as FileSessionEvent.Control
         assertEquals(ControlTypes.HOST_FILE_COMPLETE, last.message.type)
 
+        session.disconnect()
+    }
+
+    @Test
+    fun chatMessagesAreValidatedAndRoundTripIncludingViewOnly() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345", negotiateViewOnly = true)
+        host.startSessionHost(backgroundScope, sessionInfo(viewOnly = true, supportsClipboard = false, supportsFileTransfer = false))
+
+        val result = ControllerSession.connect(
+            transport = controllerTransport,
+            secret = "ABCD2345",
+            authMode = ControlTypes.AUTH_CODE,
+            viewOnly = true,
+            scope = backgroundScope,
+        )
+        val session = assertNotNull(result.session)
+        assertTrue(session.info.viewOnly)
+        val chat = mutableListOf<String>()
+        backgroundScope.launch { session.chatMessages.collect { chat += it.text } }
+        runCurrent()
+
+        assertFalse(session.sendChat("   \r\n\t ").success)
+        val sent = session.sendChat("  Hello\r\nworld\rnext\u0007\tline  ")
+        assertTrue(sent.success)
+        runCurrent()
+        val received = host.receivedControls.receive()
+        assertEquals(ControlTypes.CHAT, received.type)
+        assertEquals("Hello\nworld\nnext\tline", received.chatText)
+
+        host.sendControl(
+            ControlMessage(type = ControlTypes.CHAT, chatText = "  From PC \u0001 "),
+        )
+        host.sendControl(ControlMessage(type = ControlTypes.CHAT, chatText = "   "))
+        host.sendControl(
+            ControlMessage(type = ControlTypes.CHAT, chatText = "a".repeat(ChatRules.MAX_MESSAGE_CHARS + 1)),
+        )
+        runCurrent()
+        assertEquals(listOf("From PC"), chat)
+        session.disconnect()
+    }
+
+    @Test
+    fun clipboardImagesAreDeliveredAndValidated() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo())
+
+        val result = ControllerSession.connect(
+            transport = controllerTransport,
+            secret = "ABCD2345",
+            authMode = ControlTypes.AUTH_CODE,
+            scope = backgroundScope,
+        )
+        val session = assertNotNull(result.session)
+        val images = mutableListOf<ByteArray>()
+        backgroundScope.launch { session.clipboardImages.collect { images += it } }
+        runCurrent()
+
+        val png = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3,
+        )
+        assertTrue(ClipboardRules.isValidImage(png))
+        host.sendClipboardImage(png)
+        runCurrent()
+        assertEquals(1, images.size)
+        assertContentEquals(png, images[0])
+
+        var rejected = false
+        try {
+            session.sendClipboardImage(byteArrayOf(1, 2, 3))
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
         session.disconnect()
     }
 

@@ -163,6 +163,10 @@ internal class FakeHost(
         sendPacket(SessionPacketCodec.encodeClipboard(text))
     }
 
+    suspend fun sendClipboardImage(png: ByteArray) {
+        sendPacket(SessionPacketCodec.encodeClipboardImage(png))
+    }
+
     suspend fun sendFileChunk(chunk: FileChunkPacket) {
         sendPacket(SessionPacketCodec.encode(chunk))
     }
