@@ -115,6 +115,16 @@ object ConnectRules {
         }
 
     /** Client-side credential check; the host still verifies the secret itself. */
+    fun normalizeRelayBaseUrl(input: String?): String? {
+        val control = normalizeRelayUrl(input) ?: return null
+        val marker = control.indexOf("/ws/control", ignoreCase = true)
+        return if (marker >= 0) {
+            control.substring(0, marker).trimEnd('/')
+        } else {
+            control.trimEnd('/')
+        }
+    }
+
     fun validateSecret(authMode: String, secret: String): String? {
         if (authMode == dev.drishti.core.protocol.ControlTypes.AUTH_CODE) {
             return if (OneTimeCode.normalize(secret).length == OneTimeCode.LENGTH) {

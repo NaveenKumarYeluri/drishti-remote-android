@@ -2,6 +2,7 @@ package dev.drishti.remote.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -36,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.protocol.ControlTypes
+import dev.drishti.remote.data.AddressBookRules
 import dev.drishti.remote.data.ConnectRules
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SavedDevice
@@ -86,6 +91,14 @@ fun ConnectScreen(
     var viewOnly by rememberSaveable { mutableStateOf(false) }
     var saveDevice by rememberSaveable { mutableStateOf(true) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var savedSearch by rememberSaveable { mutableStateOf("") }
+    var groupFilter by rememberSaveable { mutableStateOf(AddressBookRules.ALL) }
+    var editingDevice by remember { mutableStateOf<SavedDevice?>(null) }
+    var editName by remember { mutableStateOf("") }
+    var editGroup by remember { mutableStateOf("") }
+    var editRelayUrl by remember { mutableStateOf("") }
+    var editFavorite by remember { mutableStateOf(false) }
+    var editError by remember { mutableStateOf<String?>(null) }
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
 
     val context = LocalContext.current
@@ -109,12 +122,23 @@ fun ConnectScreen(
         when (device.route) {
             ConnectionRoute.Relay -> {
                 deviceId = device.deviceId.filter { it.isDigit() }.take(ConnectRules.DEVICE_ID_LENGTH)
-                relayUrl = device.relayUrl
+                if (device.relayUrl.isNotBlank()) {
+                    relayUrl = device.relayUrl
+                }
             }
 
             ConnectionRoute.Direct, ConnectionRoute.Lan -> directAddress = device.address
         }
         validationError = null
+    }
+
+    fun beginEdit(device: SavedDevice) {
+        editingDevice = device
+        editName = device.name
+        editGroup = device.groupLabel
+        editRelayUrl = device.relayUrl
+        editFavorite = device.favorite
+        editError = null
     }
 
     fun useRecent(record: SessionRecord) {
@@ -526,61 +550,119 @@ fun ConnectScreen(
             }
         }
 
-        val savedDevices = settings.savedDevices.sortedWith(
-            compareByDescending<SavedDevice> { it.favorite }.thenByDescending { it.lastConnectedAt },
-        )
+        val savedDevices = settings.savedDevices
         if (savedDevices.isNotEmpty()) {
+            val groupFilters = AddressBookRules.groupFilters(savedDevices)
+            val effectiveFilter = AddressBookRules.selectedGroupFilter(groupFilters, groupFilter)
+            val visibleDevices = AddressBookRules.visible(savedDevices, savedSearch, effectiveFilter)
             item {
+                LaunchedEffect(groupFilters, groupFilter) {
+                    if (groupFilter != effectiveFilter) {
+                        groupFilter = effectiveFilter
+                    }
+                }
                 SectionCard(title = "Saved PCs", icon = Icons.Filled.Star) {
-                    savedDevices.forEach { device ->
-                        Row(
+                    OutlinedTextField(
+                        value = savedSearch,
+                        onValueChange = { savedSearch = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Search saved PCs") },
+                        placeholder = { Text("Name, ID, address, group or relay") },
+                        singleLine = true,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        groupFilters.forEach { filter ->
+                            FilterChip(
+                                selected = filter.equals(effectiveFilter, ignoreCase = true),
+                                onClick = { groupFilter = filter },
+                                label = { Text(filter) },
+                            )
+                        }
+                    }
+                    if (visibleDevices.isEmpty()) {
+                        Text(
+                            text = "No saved devices match your search or filter.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    visibleDevices.forEach { device ->
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    text = device.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = device.summary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = device.displayName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = device.summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val meta = buildList {
+                                        if (device.groupLabel.isNotEmpty()) add("Group: ${device.groupLabel}")
+                                        if (device.route == ConnectionRoute.Relay && device.relayUrl.isNotBlank()) {
+                                            add("Relay: ${device.relayUrl}")
+                                        }
+                                    }
+                                    if (meta.isNotEmpty()) {
+                                        Text(
+                                            text = meta.joinToString(" \u2022 "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        settingsViewModel.setDeviceFavorite(device.id, !device.favorite)
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Star,
+                                        contentDescription = if (device.favorite) {
+                                            "Remove favorite"
+                                        } else {
+                                            "Favorite"
+                                        },
+                                        tint = if (device.favorite) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
                             }
-                            IconButton(
-                                onClick = {
-                                    settingsViewModel.setDeviceFavorite(device.id, !device.favorite)
-                                },
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = if (device.favorite) {
-                                        "Remove favorite"
-                                    } else {
-                                        "Favorite"
-                                    },
-                                    tint = if (device.favorite) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                            TextButton(onClick = { useSaved(device) }) { Text("Use") }
-                            IconButton(onClick = { settingsViewModel.removeDevice(device.id) }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription = "Remove saved PC",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                TextButton(onClick = { beginEdit(device) }) { Text("Edit") }
+                                TextButton(onClick = { useSaved(device) }) { Text("Use") }
+                                IconButton(onClick = { settingsViewModel.removeDevice(device.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "Remove saved PC",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -643,6 +725,103 @@ fun ConnectScreen(
             )
         }
         item { Spacer(modifier = Modifier.height(8.dp)) }
+    }
+
+    val editing = editingDevice
+    if (editing != null) {
+        AlertDialog(
+            onDismissRequest = { editingDevice = null },
+            title = { Text("Edit saved PC") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = {
+                            editName = it
+                            editError = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Name") },
+                        placeholder = { Text(editing.targetLabel) },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = editGroup,
+                        onValueChange = {
+                            editGroup = it
+                            editError = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Group") },
+                        supportingText = { Text("Optional, for example Office or Home.") },
+                        singleLine = true,
+                    )
+                    ToggleRow(
+                        title = "Favorite",
+                        description = "Show this PC first in the address book.",
+                        checked = editFavorite,
+                        onCheckedChange = { editFavorite = it },
+                    )
+                    if (editing.route == ConnectionRoute.Relay) {
+                        OutlinedTextField(
+                            value = editRelayUrl,
+                            onValueChange = {
+                                editRelayUrl = it
+                                editError = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Relay server") },
+                            supportingText = {
+                                Text("Optional per-device relay. Leave empty to use the relay entered above.")
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        )
+                    }
+                    if (editError != null) {
+                        Text(
+                            text = editError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val result = AddressBookRules.validateEdit(
+                            route = editing.route,
+                            rawName = editName,
+                            rawGroup = editGroup,
+                            rawRelayUrl = editRelayUrl,
+                            favorite = editFavorite,
+                        )
+                        val edit = result.edit
+                        if (edit != null && result.error == null) {
+                            settingsViewModel.updateDevice(
+                                editing.copy(
+                                    name = edit.name,
+                                    group = edit.group,
+                                    relayUrl = edit.relayUrl,
+                                    favorite = edit.favorite,
+                                ),
+                            )
+                            editingDevice = null
+                        } else {
+                            editError = result.error ?: "Check the saved PC details."
+                        }
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { editingDevice = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

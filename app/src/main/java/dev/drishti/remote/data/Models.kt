@@ -95,6 +95,8 @@ data class SavedDevice(
     val relayUrl: String = "",
     val lastConnectedAt: Long = 0L,
     val favorite: Boolean = false,
+    /** Optional address-book group name; empty means ungrouped. */
+    val group: String = "",
 ) {
     val targetLabel: String
         get() = when (route) {
@@ -102,12 +104,61 @@ data class SavedDevice(
             ConnectionRoute.Direct, ConnectionRoute.Lan -> address
         }
 
+    /** User-visible name; falls back to the target when no custom name is set. */
+    val displayName: String
+        get() = name.trim().ifEmpty { targetLabel }
+
+    val groupLabel: String
+        get() = group.trim()
+
     val summary: String
         get() = when (route) {
             ConnectionRoute.Relay -> "Relay \u2022 $deviceId"
             ConnectionRoute.Direct -> "Direct \u2022 $address"
             ConnectionRoute.Lan -> "LAN \u2022 $address"
         }
+
+    /** Trims fields, enforces Windows address-book limits, and clears relay URLs for direct rows. */
+    fun normalized(): SavedDevice {
+        val safeRelay = if (route == ConnectionRoute.Relay) {
+            relayUrl.trim().take(MAX_RELAY_URL_LENGTH)
+        } else {
+            ""
+        }
+        return copy(
+            name = name.trim().take(MAX_NAME_LENGTH),
+            group = group.trim().take(MAX_GROUP_LENGTH),
+            relayUrl = safeRelay,
+            address = address.trim(),
+            deviceId = deviceId.trim(),
+        )
+    }
+
+    companion object {
+        const val MAX_NAME_LENGTH = 64
+        const val MAX_GROUP_LENGTH = 32
+        const val MAX_RELAY_URL_LENGTH = 512
+    }
+}
+
+/**
+ * Sanitizes saved devices loaded from or written to storage: trims fields, enforces limits,
+ * drops entries without a target, removes duplicate ids, and caps the list.
+ */
+fun normalizeSavedDevices(devices: List<SavedDevice>): List<SavedDevice> {
+    val seen = HashSet<String>()
+    val result = ArrayList<SavedDevice>(minOf(devices.size, AppSettings.MAX_SAVED_DEVICES))
+    for (raw in devices) {
+        if (result.size >= AppSettings.MAX_SAVED_DEVICES) {
+            break
+        }
+        val device = raw.normalized()
+        if (device.targetLabel.isBlank() || !seen.add(device.id)) {
+            continue
+        }
+        result += device
+    }
+    return result
 }
 
 /** A finished remote session stored in local history. */

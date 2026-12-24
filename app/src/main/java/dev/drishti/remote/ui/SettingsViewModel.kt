@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.drishti.remote.data.AppSettings
+import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.ThemeMode
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +40,10 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
 
     fun removeDevice(id: String) {
         viewModelScope.launch { store.removeDevice(id) }
+    }
+
+    fun updateDevice(device: SavedDevice) {
+        viewModelScope.launch { store.updateDevice(device) }
     }
 
     fun clearSessionHistory() {

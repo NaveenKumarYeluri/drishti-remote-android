@@ -61,9 +61,22 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
     }
 
     suspend fun saveDevice(device: SavedDevice) {
+        val normalized = device.normalized()
         update { current ->
-            val others = current.savedDevices.filterNot { it.id == device.id }
-            current.copy(savedDevices = (others + device).take(AppSettings.MAX_SAVED_DEVICES))
+            val others = current.savedDevices.filterNot { it.id == normalized.id }
+            current.copy(savedDevices = (others + normalized).take(AppSettings.MAX_SAVED_DEVICES))
+        }
+    }
+
+    /** Replaces an existing saved device in place (address-book edit dialog). */
+    suspend fun updateDevice(device: SavedDevice) {
+        val normalized = device.normalized()
+        update { current ->
+            current.copy(
+                savedDevices = current.savedDevices.map { existing ->
+                    if (existing.id == normalized.id) normalized else existing
+                },
+            )
         }
     }
 
@@ -153,7 +166,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         dynamicColor = this[Keys.DYNAMIC_COLOR] ?: true,
         stream = stream,
         clipboardAutoSync = this[Keys.CLIPBOARD_AUTO_SYNC] ?: false,
-        savedDevices = decodeList(this[Keys.SAVED_DEVICES]),
+        savedDevices = normalizeSavedDevices(decodeList(this[Keys.SAVED_DEVICES])),
         sessionHistory = decodeList<SessionRecord>(this[Keys.SESSION_HISTORY])
             .take(AppSettings.MAX_HISTORY_ENTRIES),
         updates = updates,
@@ -172,7 +185,7 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.CLIPBOARD_AUTO_SYNC] = settings.clipboardAutoSync
 
     this[Keys.SAVED_DEVICES] = DrishtiJson.encodeToString(
-        settings.savedDevices.take(AppSettings.MAX_SAVED_DEVICES),
+        normalizeSavedDevices(settings.savedDevices),
     )
     this[Keys.SESSION_HISTORY] = DrishtiJson.encodeToString(
         settings.sessionHistory.take(AppSettings.MAX_HISTORY_ENTRIES),

@@ -42,6 +42,7 @@ import dev.drishti.remote.data.SessionOutcomes
 import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.StreamDefaults
+import dev.drishti.remote.data.normalizeSavedDevices
 import dev.drishti.remote.transfer.AndroidReceiveTargets
 import dev.drishti.remote.transfer.ContentUriFileSource
 import dev.drishti.remote.transfer.TransferCancelBus
@@ -717,7 +718,8 @@ class SessionViewModel(
         val relay = request.route == ConnectionRoute.Relay
         val deviceId = if (relay) request.deviceId.trim() else ""
         val relayUrl = if (relay) request.relayUrl.trim() else ""
-        val id = ConnectRules.savedDeviceId(
+        val addressLabel = if (relay) "" else request.directAddress?.label.orEmpty()
+        val fallbackId = ConnectRules.savedDeviceId(
             route = request.route,
             address = request.directAddress,
             deviceId = deviceId,
@@ -725,20 +727,36 @@ class SessionViewModel(
         )
         try {
             store.update { current ->
-                val existing = current.savedDevices.firstOrNull { it.id == id }
+                val existing = current.savedDevices.firstOrNull { saved ->
+                    if (relay) {
+                        saved.route == ConnectionRoute.Relay &&
+                            saved.deviceId.equals(deviceId, ignoreCase = true)
+                    } else {
+                        (saved.route == ConnectionRoute.Direct || saved.route == ConnectionRoute.Lan) &&
+                            saved.address.equals(addressLabel, ignoreCase = true)
+                    }
+                }
+                val id = existing?.id ?: fallbackId
+                val hostName = info.hostName.trim().take(SavedDevice.MAX_NAME_LENGTH)
                 val device = SavedDevice(
                     id = id,
-                    name = info.hostName,
+                    name = existing?.name?.takeIf { it.isNotBlank() } ?: hostName,
                     route = request.route,
-                    address = if (relay) "" else request.directAddress?.label.orEmpty(),
+                    address = addressLabel,
                     deviceId = deviceId,
-                    relayUrl = relayUrl,
+                    relayUrl = when {
+                        !relay -> ""
+                        relayUrl.isNotEmpty() -> relayUrl
+                        else -> existing?.relayUrl.orEmpty()
+                    },
                     lastConnectedAt = connectedAt,
                     favorite = existing?.favorite ?: false,
-                )
+                    group = existing?.group.orEmpty(),
+                ).normalized()
                 current.copy(
-                    savedDevices = (listOf(device) + current.savedDevices.filterNot { it.id == id })
-                        .take(AppSettings.MAX_SAVED_DEVICES),
+                    savedDevices = normalizeSavedDevices(
+                        listOf(device) + current.savedDevices.filterNot { it.id == id },
+                    ),
                 )
             }
         } catch (_: Exception) {
