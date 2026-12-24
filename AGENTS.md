@@ -67,21 +67,21 @@ Bumping a version: change only the catalog (and `docs` if needed), let CI prove 
 
 ```
 app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and navigation shell
-  data/       DataStore settings/history models and rules
+  data/       DataStore settings/history models, AddressBook rules, ConnectRules
   transfer/   ContentUriFileSource, AndroidReceiveTargets, TransferFileNames, notifications
-  ui/         Session/Settings view models, screens, input helpers, theme
+  ui/         Session/Settings view models, ChatTranscript, screens, input helpers (clipboard), theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
   crypto/     Srp.kt (SRP-6a client+host), SecureChannel.kt (AES-256-GCM), OneTimeCode.kt
   input/      VirtualKeys.kt, InputControls.kt
-  protocol/   ControlMessage.kt, SessionPackets.kt, FileSessionEvent.kt, FileTransferRules.kt,
-              Signaling.kt, UuidWire.kt
+  protocol/   ControlMessage.kt, SessionPackets.kt, ChatRules.kt, ClipboardRules.kt,
+              FileSessionEvent.kt, FileTransferRules.kt, Signaling.kt, UuidWire.kt
   session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
               SecureSession.kt
   transfer/   FileTransfer.kt (models, sources, LocalFileReceiveTargets), FileTransferEngine.kt
   transport/  Transport.kt, TcpTransport.kt, RelaySession.kt, LanDiscovery.kt
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
-docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
+docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
 .github/workflows/  ci.yml (push/PR), release.yml (tags v*, workflow_dispatch)
 ```
 
@@ -99,7 +99,19 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
 - Secure channel: AES-256-GCM, no AAD, nonce = 4 zero bytes || 8-byte big-endian counter, tag
   appended (16 bytes). Counters start at 0 per direction and must stay in lock-step.
 - Packet plaintext: `[kind:1][payload]`: 1 video (29-byte LE header + JPEG), 2 control JSON,
-  3 clipboard UTF-8, 4 file chunk (16-byte GUID + int64 LE offset + 1..65536 bytes).
+  3 clipboard UTF-8, 4 file chunk (16-byte GUID + int64 LE offset + 1..65536 bytes),
+  5 clipboard PNG image (8-byte PNG signature, <= 12 MiB; invalid/unknown packets skipped).
+- Chat: `chat {chatText}` controls in either direction, allowed in view-only; `ChatRules.normalize`
+  (CRLF/CR -> LF, strip control chars except tab/newline, trim, reject blank, max 2000 chars);
+  transcript max 200 lines in memory only, never persisted/logged.
+- Resumable files: `file_start`/`host_file_start` carry optional `resumeKey` (lowercase SHA-256
+  hex); receivers reply `file_accept`/`host_file_accept` with `resumeOffset`; Android stages
+  partials in `filesDir/transfer-partials/<key>.part`, core local targets in
+  `.drishti-partials/<key>.part`, final unique name allocated at commit, 14-day pruning, cancel/
+  teardown preserves non-empty partials, protocol/write errors delete. Clipboard file batches add
+  `clipboardGroup` (GUID) + `clipboardLast` (fields/rules in core; app integration pending).
+- Clipboard images: packet kind 5 PNG <= 12 MiB; `ClipboardRules` signatures (`t:`/`i:`/`f:` +
+  SHA-256) drive echo suppression in the app's clipboard listener.
 - **GUID byte order is .NET's**: `Guid.TryWriteBytes` writes Data1/Data2/Data3 little-endian, then
   Data4 as-is. This applies to relay binary session IDs and file-chunk transfer IDs. Use
   `UuidWire` in `core/protocol`; never `ByteBuffer.putLong(uuid.mostSignificantBits)`.
@@ -197,8 +209,24 @@ docs/         PLAN.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
     transfers. Commit `364503e`.
   - Manual QA on a real phone + Windows host for small/large round-trips, cancel leaving no
     partial files, and view-only blocking is still pending before tagging a preview release.
-- **Next:** Milestone 4 (auto-update from GitHub Releases) - update checker, preferences and
-  scheduler, download/verify, installer, settings UI. See `docs/PLAN.md` and `docs/UPDATES.md`.
+- **Milestone 3.5 (Windows parity sync, 2026-12-24) mostly complete; gaps tracked in `docs/WINDOWS-PARITY.md`.**
+  - Chat done: `579feaa` core (run `51557999204`), `a8ace0f` app (run `51559389931`).
+  - Address book done: `d22a4e3` + test fix `45ef492` (run `51562533295`).
+  - Resumable file transfers done: `853788a` core+app (run `51567030392`); cleanup fix in `5788e76`.
+  - Clipboard PNG images done: core `579feaa`; app + `5788e76` in `a2ce60e` (run `51571566939`).
+  - Pending (documented in `docs/WINDOWS-PARITY.md`): clipboard copied-file batches (core rules
+    and fields exist; app read/write, engine `clipboardGroup`/`clipboardLast` send + auto-accept
+    host batches + apply received files to Android clipboard); connection quality labels and
+    copyable diagnostics; rotating privacy-safe logs. Known limitations/bugs are listed there
+    (resumable final copy no progress/double I/O, resume hashing delay, host clipboard batches
+    treated as normal offers, saved-device ids include relay URL, top-bar crowding, untested
+    Android framework paths).
+  - Manual QA for Milestones 3 and 3.5 on a real phone + Windows host is still pending.
+- **Next:** finish the tracked Windows parity gaps (clipboard copied files, quality/diagnostics,
+  logs), then Milestone 4 (auto-update from GitHub Releases). See `docs/PLAN.md`,
+  `docs/UPDATES.md`, and `docs/WINDOWS-PARITY.md`. Re-check the Windows sibling repo each sync
+  (Windows `main` was at `877500f`; uncommitted viewer clipboard/test harness changes there have
+  no protocol delta yet).
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -237,3 +265,12 @@ runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on 
   `assertEquals(expected, actual, 0.0)` for `Double` comparisons to avoid the deprecated overload.
 - `.gitignore` runtime-data rules are root-anchored (`/data/`, `/AppData/`, `/updates/`); do not
   re-add bare `data/`, which hides Kotlin `data` source packages such as `app/.../remote/data/`.
+- `docs/WINDOWS-PARITY.md` is the living Windows-parity tracker and known-bugs list; update it on
+  every sync with the sibling Windows repo. `docs/PROTOCOL.md` must stay aligned with Windows
+  `docs/PROTOCOL.md` (packet kind 5, chat/resume/clipboard fields).
+- Resumable receives stage partials in app-private `filesDir/transfer-partials` and copy to
+  Downloads at commit (cancel/teardown preserves non-empty partials; protocol/write errors delete).
+  Clipboard image writes use a cache FileProvider (`${applicationId}.fileprovider`, `res/xml/
+  file_paths.xml`); keep `AndroidClipboard` image reads/encoding off the main thread.
+- App unit tests for JUnit 4: use `: Unit = runTest { ... }` when the last expression returns a
+  value; verify sort expectations carefully (favorites + group ordering tripped one test).

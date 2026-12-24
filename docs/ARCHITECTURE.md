@@ -18,8 +18,9 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 | Package | Key types | Responsibility |
 |---|---|---|
 | `crypto` | `Srp`, `SrpClientSession`, `SrpHostSession`, `SecureChannel`, `OneTimeCode` | SRP-6a over RFC 3526 group 14 with SHA-256; HKDF directional keys; AES-256-GCM with counter nonces; one-time code normalization. |
-| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets, relay signaling, and .NET-compatible GUID bytes. |
-| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows, latency probe, graceful disconnect). |
+| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images), chat/clipboard rules, relay signaling, and .NET-compatible GUID bytes. |
+| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat and clipboard images, ordered file events, latency probe, graceful disconnect). |
+| `transfer` | `FileTransferEngine`, `FileTransferSource`, `FileTransferTarget`, `LocalFileSource`, `LocalFileReceiveTargets`, `FileTransferProgress`, `FileTransferEvent` | Sequential 64 KiB file send/receive, resumable partial staging (`resumeKey`/`resumeOffset`), offer accept/decline/expiry, validation, cancel and partial cleanup. |
 | `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP and relay WebSocket, plus LAN discovery. |
 
 ### Transport abstraction
@@ -86,8 +87,10 @@ the app disables all input, clipboard and file controls locally, mirroring the W
 ```
 ui/theme/      Material 3 color schemes, typography, DrishtiTheme (theme mode + dynamic color on Android 12+)
 ui/            Drishti root navigation, SettingsViewModel
-ui/screens/    Home, Connect, Sessions, Settings (Viewer added in Milestone 1)
-data/          Models, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
+ui/screens/    Home, Connect, Sessions, Settings, Viewer (video, input, chat, clipboard, file transfer)
+ui/input/      AndroidKeyMap, AndroidClipboard (text + PNG images), TouchSurface math
+data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
+transfer/      ContentUriFileSource, AndroidReceiveTargets (MediaStore/legacy + resumable partials), TransferFileNames, notifications
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 
@@ -130,6 +133,9 @@ GitHub Releases API -> UpdateChecker -> UpdateRepository (state) -> UpdatesViewM
 
 - Protocol reference: `docs/PROTOCOL.md` here, backed by the Windows repo's `docs/PROTOCOL.md` and
   `src/DrishtiRemote.Core/`.
+- Parity tracker and known issues: `docs/WINDOWS-PARITY.md` records which Windows features are
+  mirrored (chat, address book, resumable transfers, clipboard images), which are pending
+  (clipboard copied files, quality/diagnostics, logs), and known Android bugs/limitations.
 - Test vectors: `core/src/test` ports the Windows crypto/codec tests and adds an in-memory host
   handshake test that mirrors `SessionHandshake.ConnectAsControllerAsync`.
 - When a host-side gap blocks Android, make the smallest fix in the Windows repo as its own commit

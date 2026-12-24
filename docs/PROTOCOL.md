@@ -12,7 +12,9 @@ anything here disagrees with the Windows code, the Windows code wins - then fix 
 - Binary integers are little-endian unless stated otherwise.
 - Base64 is standard with padding.
 - Limits: TCP frame and relay WebSocket message <= 16 MiB; plaintext session packet <= 16 MiB;
-  video dimensions <= 32768; file chunk 1..65536 bytes; file size <= 2 GiB.
+  video dimensions <= 32768; file chunk 1..65536 bytes; file size <= 2 GiB; chat message <= 2000
+  characters; clipboard PNG image <= 12 MiB; clipboard copied-file batch max 8 files, 16 MiB per
+  file, 32 MiB total.
 
 ## Routes
 
@@ -107,6 +109,7 @@ at 0. Frames must be processed strictly in order; a mismatch, tamper or replay c
 | 2 | Control message JSON (UTF-8). |
 | 3 | Clipboard text (UTF-8). |
 | 4 | File chunk: 16-byte transfer GUID (.NET layout), `int64 LE offset`, then 1..65536 bytes. Header = 24 bytes. |
+| 5 | Clipboard image: PNG bytes (8-byte PNG signature, 1..12 MiB `ClipboardRules.MAX_IMAGE_BYTES`). Invalid/oversized packets are skipped, not fatal. |
 
 ## Control messages
 
@@ -117,16 +120,18 @@ Controller -> host: `hello {name, version, platform}`, `select_display {display}
 `set_stream {quality 30-95, maxFps 5-30, scale 0.25-1.0, paused?}`, `mouse_move {nx, ny}`,
 `mouse_button {button left|right|middle, down, nx?, ny?}`, `mouse_wheel {delta}` (multiples of
 120), `key {vk, down, extended}`, `text {text}`, `clipboard_get`, `clipboard_set {text}`,
-`ping {id}`, `disconnect`, `file_start {transferId, fileName, fileSize}`,
-`file_complete {transferId, fileSize}`, `file_cancel {transferId}`,
-`host_file_accept {transferId, fileName}`, `host_file_reject {transferId, message}`,
-`host_file_done {transferId, fileName, fileSize}`, `host_file_error {transferId, message}`.
+`ping {id}`, `disconnect`, `chat {chatText}`, `file_start {transferId, fileName, fileSize,
+resumeKey?, clipboardGroup?, clipboardLast?}`, `file_complete {transferId, fileSize}`,
+`file_cancel {transferId}`, `host_file_accept {transferId, fileName, resumeOffset?}`,
+`host_file_reject {transferId, message}`, `host_file_done {transferId, fileName, fileSize}`,
+`host_file_error {transferId, message}`.
 
 Host -> controller: `session_info {hostName, platform, version, displays[], supportsClipboard,
 supportsFileTransfer, viewOnly, protocolVersion}`, `accepted {viewOnly}`, `rejected {reason}`,
-`pong {id, hostTimeMs}`, `clipboard {text}`, `notice {message, level?}`, `error {code, message}`,
-`file_accept {transferId, fileName}`, `file_done {transferId, fileName, fileSize}`,
-`file_error {transferId, message}`, `host_file_start {transferId, fileName, fileSize}`,
+`pong {id, hostTimeMs}`, `clipboard {text}`, `chat {chatText}`, `notice {message, level?}`,
+`error {code, message}`, `file_accept {transferId, fileName, resumeOffset?}`, `file_done
+{transferId, fileName, fileSize}`, `file_error {transferId, message}`, `host_file_start
+{transferId, fileName, fileSize, resumeKey?, clipboardGroup?, clipboardLast?}`,
 `host_file_complete {transferId, fileSize}`, `host_file_cancel {transferId}`.
 
 `displays[]` entries: `{index, name, x, y, width, height, primary}`.
@@ -136,23 +141,70 @@ supportsFileTransfer, viewOnly, protocolVersion}`, `accepted {viewOnly}`, `rejec
 Requested in `hello.viewOnly`. The host answers `accepted {viewOnly}` and `session_info {viewOnly,
 supportsClipboard:false, supportsFileTransfer:false}`. The Android controller must compute
 `effectiveViewOnly = request.viewOnly || handshake.viewOnly || sessionInfo.viewOnly` and, when
-true, block all input, clipboard, and file operations locally (also reject `host_file_start`),
-while still allowing `set_stream`, `select_display`, `ping` and `disconnect`.
+true, block all input, clipboard text/image/file operations, and file offers locally (also reject
+`host_file_start`), while still allowing `set_stream`, `select_display`, `ping`, `disconnect` and
+in-session `chat` (communication, not remote control).
 
 ## File transfer
 
 - One active transfer per direction per session. Chunks must arrive in exact offset order with no
   gaps or overlap; receivers reject wrong offsets, chunks past the announced size, and chunks
   larger than 64 KiB.
-- Controller -> host: `file_start` -> host replies `file_accept {transferId, fileName}` (possibly
-  renamed to avoid collisions) -> chunks -> `file_complete` -> `file_done` or `file_error`.
-- Host -> controller: `host_file_start` -> controller replies `host_file_accept {transferId,
-  fileName}` or `host_file_reject` -> chunks -> `host_file_complete` -> controller replies
-  `host_file_done` or `host_file_error`. Offers expire after 60 s.
+- Controller -> host: `file_start {transferId, fileName, fileSize, resumeKey}` -> host replies
+  `file_accept {transferId, fileName, resumeOffset?}` (possibly renamed to avoid collisions) ->
+  chunks -> `file_complete {transferId, fileSize}` -> `file_done` or `file_error`.
+- Host -> controller: `host_file_start {transferId, fileName, fileSize, resumeKey?}` -> controller
+  replies `host_file_accept {transferId, fileName, resumeOffset?}` or `host_file_reject` -> chunks
+  -> `host_file_complete {transferId, fileSize}` -> controller replies `host_file_done {transferId,
+  fileName, fileSize}` or `host_file_error`. Offers expire after 60 s.
+- `resumeKey` is the lowercase SHA-256 hex hash of the whole file (64 hex chars). Senders compute
+  it before offering; receivers validate it (`The resume key is not valid.` when malformed) and
+  stage bytes under `<receive folder>/.drishti-partials/<resumeKey>.part` (Windows host) or
+  app-private `filesDir/transfer-partials/<resumeKey>.part` (Android). Receivers inspect any
+  reusable non-empty partial not larger than the announced size, report `resumeOffset` in
+  `file_accept`/`host_file_accept`, and only allocate the final collision-free name
+  (`name (1).ext`) at completion. Senders seek to `resumeOffset` (rejecting an out-of-range offset
+  with `file_cancel` and "The remote PC sent an invalid resume position.") and report progress
+  with `Resumed` starting at that offset.
+- Cancel/decline/session teardown preserves non-empty resumable partials for a retry (empty ones
+  are deleted). Protocol/write errors (`The file data arrived out of order.`, `The file was larger
+  than announced.`, `The file size did not match the announcement.`) delete the partial. Stale
+  partials older than 14 days are pruned when a resumable transfer opens. Offers without
+  `resumeKey` (legacy peers) keep direct-to-final-file behavior and delete partials on cancel,
+  error or disconnect.
+- Clipboard copied-file batches reuse `file_start`/`host_file_start` with `clipboardGroup` (GUID)
+  and `clipboardLast` on the final file. Limits: max 8 files, <= 16 MiB each, <= 32 MiB total per
+  group; receivers enforce them independently. Host -> controller batches bypass the per-file
+  prompt and are applied to the clipboard only after the final file completes; controller -> host
+  batches are applied by the host after the final file completes. Failed/rejected/cancelled files
+  clear the pending group without deleting earlier saved files.
 - File names are sanitized with `FileTransferRules.sanitizeFileName` (strip directories, replace
   `< > : " / \ | ? *` and control characters with `_`, trim trailing dots/spaces, prefix Windows
   reserved device names with `_`, truncate to 120 chars keeping a short extension).
-- Partial files are deleted on cancel, error, or session end.
+
+## In-session chat
+
+- `chat {chatText}` controls travel in either direction over the encrypted session and are allowed
+  in view-only sessions.
+- `ChatRules.normalize`: CRLF/CR -> LF, strips control characters other than tab/newline, trims
+  outer whitespace, rejects blank/whitespace-only messages, caps at 2000 characters. Both sides
+  validate on send and receive; invalid/oversized messages are ignored.
+- Transcripts are in-memory only (last 200 lines), never persisted or logged; unread counts exist
+  only in the UI.
+
+## Clipboard sync
+
+- Plain text: `clipboard_set {text}` / `clipboard {text}`; `clipboard_get` asks the host for its
+  current clipboard (text, image, or copied-file batch).
+- Images: packet kind 5 (PNG <= 12 MiB) in either direction; `ClipboardRules.isValidImage`
+  validates the PNG signature and size. Invalid/oversized packets are skipped.
+- Copied files: up to 8 existing files, <= 16 MiB each and <= 32 MiB total, sent sequentially over
+  the resumable file path with a shared `clipboardGroup` GUID and `clipboardLast` on the final
+  file. Android core has `ClipboardRules` and control fields; app-side copied-file clipboard sync
+  is tracked as pending in `docs/WINDOWS-PARITY.md`.
+- Echo suppression uses content signatures: `t:`+SHA-256(text), `i:`+SHA-256(png),
+  `f:`+SHA-256(joined file list). Remote updates record the applied signature so the local
+  clipboard listener does not echo them back.
 
 ## LAN discovery
 
@@ -171,7 +223,9 @@ fails. The source address of the datagram is the host's direct TCP address.
 ## Timing and failure behavior
 
 - SRP handshake timeout 20 s; approval wait up to 90 s; relay `connect` response 20 s.
+- File transfer: sender waits 30 s for accept/confirmation; host file offers expire after 60 s.
 - Ping every ~2 s with `{type:"ping", id}`; host replies `pong {id, hostTimeMs}`; latency =
   now - send time.
 - Invalid messages, oversized frames, failed decryption, or unexpected packets close the session
-  and record a failure reason in history.
+  and record a failure reason in history; unknown packet kinds and invalid clipboard image packets
+  are skipped for forward compatibility.

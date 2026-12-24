@@ -128,6 +128,44 @@ blocks transfers. Implementation is complete; manual device QA on a real phone +
 small/large round-trips, cancel cleanup and view-only blocking is still pending before tagging a
 preview release.
 
+## Milestone 3.5 - Windows parity sync (2026-12-24)
+
+Synced against Windows `main` at `877500f` (`docs/WINDOWS-PARITY.md` is the living tracker for
+remaining gaps and bugs).
+
+1. **Chat** (`feat(core): add chat rules, clipboard image packets and protocol fields`,
+   `feat(app): add encrypted in-session chat panel`) - **done**
+   - `ChatRules` normalization/2000-char limit, `chat {chatText}` controls, `ControllerSession`
+     validation + flow, app ephemeral transcript (max 200, never persisted), unread badge/toast,
+     viewer chat panel with focus isolation, available in view-only.
+   - Verified by CI run `51557999204` (commit `579feaa` core) and run `51559389931` (commit
+     `a8ace0f` app).
+2. **Address book** (`feat(app): add address book groups, search and saved PC editing`) - **done**
+   - Groups (32 chars), search over name/target/group/relay URL, All/Favorites/groups/Ungrouped
+     filter chips, Windows-style favorite/group/recent sorting, edit dialog for name/group/favorite/
+     per-device relay URL, successful connects preserve custom fields.
+   - Verified by CI run `51562533295` (commit `45ef492`, feature `d22a4e3`; first run failed only
+     on a test expectation that was corrected).
+3. **Resumable file transfers** (`feat(core): support resumable file transfers in both directions`)
+   - **done** - `resumeKey`, `resumeOffset` seek/validation, app-private Android partial staging,
+     `.drishti-partials` core targets, unique final naming at commit, 14-day pruning, preserve
+     partials on cancel/teardown, delete on protocol/write errors, viewer resume UI.
+   - Verified by CI run `51567030392` (commit `853788a`); cleanup follow-up in `5788e76`.
+4. **Clipboard PNG images** (`feat(app): sync clipboard PNG images with the PC`) - **done**
+   - Core packet kind 5 + `ClipboardRules` (`579feaa`); Android clipboard image read/write via
+     FileProvider cache URI, explicit buttons and auto-sync signature echo suppression; fixed
+     failed-commit cleanup and `relay_paused` error mapping (`5788e76`).
+   - Verified by CI run `51571566939` (commit `a2ce60e` includes `5788e76`).
+5. **Clipboard copied-file batches** - **pending** (see `docs/WINDOWS-PARITY.md`: core rules and
+   fields exist; app read/write, engine `clipboardGroup`/`clipboardLast` send, auto-accept host
+   batches and applying received files to the Android clipboard remain).
+6. **Quality labels / copyable diagnostics / rotating logs** - **pending** (tracked in
+   `docs/WINDOWS-PARITY.md`).
+
+Acceptance: every Windows controller feature added through 2026-12-24 has either an Android
+implementation or an explicit tracked gap, and `docs/PROTOCOL.md` matches the Windows protocol.
+Manual device QA for all Milestone 3 and 3.5 features remains pending before the next release.
+
 ## Milestone 4 - Auto-update from GitHub Releases
 
 1. **Update checker** (`feat(app): check GitHub releases for updates`)
@@ -160,5 +198,7 @@ reschedule correctly.
 
 - Android as a host (MediaProjection + Accessibility input + foreground service).
 - UDP hole punching for server-less P2P (shared with the Windows roadmap).
-- Audio forwarding, chat, session recording, QR-code pairing from the host screen.
+- Audio forwarding, session recording, QR-code pairing from the host screen.
+- Clipboard copied-file batches, connection-quality labels + copyable diagnostics, rotating
+  privacy-safe logs (tracked in `docs/WINDOWS-PARITY.md`).
 - Linux host support in the Windows/Linux repo.
