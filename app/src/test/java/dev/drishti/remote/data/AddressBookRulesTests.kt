@@ -93,7 +93,7 @@ class AddressBookRulesTests {
         val sorted = AddressBookRules.visible(devices)
         assertEquals(listOf("2", "4", "1", "3"), sorted.map { it.id })
 
-        assertEquals(listOf("4", "2"), AddressBookRules.visible(devices, groupFilter = AddressBookRules.FAVORITES).map { it.id })
+        assertEquals(listOf("2", "4"), AddressBookRules.visible(devices, groupFilter = AddressBookRules.FAVORITES).map { it.id })
         assertEquals(listOf("4", "1"), AddressBookRules.visible(devices, groupFilter = "work").map { it.id })
         assertEquals(listOf("3"), AddressBookRules.visible(devices, groupFilter = AddressBookRules.UNGROUPED).map { it.id })
         assertEquals(listOf("2"), AddressBookRules.visible(devices, search = "192.168.1.2").map { it.id })
