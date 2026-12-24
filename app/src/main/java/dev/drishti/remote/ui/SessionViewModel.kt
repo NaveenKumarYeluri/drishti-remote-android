@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.drishti.core.protocol.ChatMessage
 import dev.drishti.core.protocol.ChatRules
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.VideoFramePacket
@@ -56,6 +57,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -171,6 +173,15 @@ class SessionViewModel(
 
     private val _clipboardEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val clipboardEvents: SharedFlow<String> = _clipboardEvents.asSharedFlow()
+
+    private val _remoteClipboardImage = MutableStateFlow<ByteArray?>(null)
+    val remoteClipboardImage: StateFlow<ByteArray?> = _remoteClipboardImage.asStateFlow()
+
+    private val _clipboardImageEvents = MutableSharedFlow<ByteArray>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val clipboardImageEvents: SharedFlow<ByteArray> = _clipboardImageEvents.asSharedFlow()
 
     private val _latencyMs = MutableStateFlow<Long?>(null)
     val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
@@ -306,6 +317,25 @@ class SessionViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 session.setClipboard(safe)
+            } catch (_: Exception) {
+                // The connection watcher reports a closed session.
+            }
+        }
+    }
+
+    /** Replaces the host clipboard with a PNG image; ignored in view-only or unsupported sessions. */
+    fun setClipboardImage(png: ByteArray) {
+        val current = active ?: return
+        if (current.info.viewOnly || !current.info.supportsClipboard) {
+            return
+        }
+        if (!ClipboardRules.isValidImage(png)) {
+            return
+        }
+        val session = current.session
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                session.sendClipboardImage(png)
             } catch (_: Exception) {
                 // The connection watcher reports a closed session.
             }
@@ -571,6 +601,7 @@ class SessionViewModel(
         _latencyMs.value = null
         _selectedDisplay.value = 0
         _remoteClipboard.value = null
+        _remoteClipboardImage.value = null
         chatOpen = false
         _chat.value = ChatTranscriptState()
         _chatError.value = null
@@ -795,7 +826,15 @@ class SessionViewModel(
             val clipboardCollector = launch {
                 session.clipboard.collect { text ->
                     _remoteClipboard.value = text
+                    _remoteClipboardImage.value = null
                     _clipboardEvents.tryEmit(text)
+                }
+            }
+            val clipboardImageCollector = launch {
+                session.clipboardImages.collect { png ->
+                    _remoteClipboardImage.value = png
+                    _remoteClipboard.value = null
+                    _clipboardImageEvents.tryEmit(png)
                 }
             }
             val chatCollector = launch {
@@ -830,6 +869,7 @@ class SessionViewModel(
                 frameCollector.cancel()
                 latencyCollector.cancel()
                 clipboardCollector.cancel()
+                clipboardImageCollector.cancel()
                 chatCollector.cancel()
                 decoder.cancel()
                 statsTicker.cancel()

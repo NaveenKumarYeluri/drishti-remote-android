@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -83,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.input.InputControls
 import dev.drishti.core.input.RemoteKey
 import dev.drishti.core.protocol.ChatRules
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.transfer.FileTransferDirection
@@ -110,6 +112,9 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ViewerScreen(
@@ -131,7 +136,9 @@ fun ViewerScreen(
     var imeFocused by remember { mutableStateOf(false) }
     val viewerFocus = remember { FocusRequester() }
     val remoteClipboard by sessionViewModel.remoteClipboard.collectAsStateWithLifecycle()
+    val remoteClipboardImage by sessionViewModel.remoteClipboardImage.collectAsStateWithLifecycle()
     val appContext = LocalContext.current.applicationContext
+    val clipboardScope = rememberCoroutineScope()
     val clipboardManager = remember(appContext) {
         appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
@@ -275,8 +282,17 @@ fun ViewerScreen(
     LaunchedEffect(sessionViewModel) {
         sessionViewModel.clipboardEvents.collect { text ->
             if (latestInteractive && latestClipboardSupported && latestAutoSync) {
-                clipboardSync.lastAppliedFromHost = text
+                clipboardSync.lastAppliedSignature = ClipboardRules.textSignature(text)
                 AndroidClipboard.write(appContext, text)
+            }
+        }
+    }
+
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.clipboardImageEvents.collect { png ->
+            if (latestInteractive && latestClipboardSupported && latestAutoSync) {
+                clipboardSync.lastAppliedSignature = ClipboardRules.imageSignature(png)
+                AndroidClipboard.writeImagePng(appContext, png)
             }
         }
     }
@@ -291,13 +307,30 @@ fun ViewerScreen(
         val enabled = interactive && settings.clipboardAutoSync && clipboardSupported
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
             if (enabled) {
-                val text = AndroidClipboard.read(appContext)
-                if (text != null &&
-                    text != clipboardSync.lastAppliedFromHost &&
-                    text != clipboardSync.lastSentPhone
-                ) {
-                    clipboardSync.lastSentPhone = text
-                    sessionViewModel.setClipboard(text)
+                clipboardScope.launch {
+                    val image = withContext(Dispatchers.IO) {
+                        AndroidClipboard.readImagePng(appContext)
+                    }
+                    if (image != null) {
+                        val signature = ClipboardRules.imageSignature(image)
+                        if (signature != clipboardSync.lastAppliedSignature &&
+                            signature != clipboardSync.lastSentSignature
+                        ) {
+                            clipboardSync.lastSentSignature = signature
+                            sessionViewModel.setClipboardImage(image)
+                        }
+                        return@launch
+                    }
+                    val text = withContext(Dispatchers.IO) { AndroidClipboard.read(appContext) }
+                    if (text != null) {
+                        val signature = ClipboardRules.textSignature(text)
+                        if (signature != clipboardSync.lastAppliedSignature &&
+                            signature != clipboardSync.lastSentSignature
+                        ) {
+                            clipboardSync.lastSentSignature = signature
+                            sessionViewModel.setClipboard(text)
+                        }
+                    }
                 }
             }
         }
@@ -397,6 +430,7 @@ fun ViewerScreen(
                     onTextFieldFocusChanged = { imeFocused = it },
                     clipboardAutoSync = settings.clipboardAutoSync,
                     remoteClipboard = remoteClipboard,
+                    remoteClipboardImage = remoteClipboardImage,
                     clipboardSupported = clipboardSupported,
                     onAutoSyncChange = settingsViewModel::setClipboardAutoSync,
                     onRequestClipboard = sessionViewModel::requestClipboard,
@@ -405,17 +439,51 @@ fun ViewerScreen(
                         if (text.isNullOrEmpty()) {
                             Toast.makeText(appContext, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
                         } else {
-                            clipboardSync.lastSentPhone = text
+                            clipboardSync.lastSentSignature = ClipboardRules.textSignature(text)
                             sessionViewModel.setClipboard(text)
                             Toast.makeText(appContext, "Sent to PC clipboard", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onSendPhoneImage = {
+                        clipboardScope.launch {
+                            val image = withContext(Dispatchers.IO) {
+                                AndroidClipboard.readImagePng(appContext)
+                            }
+                            if (image == null) {
+                                Toast.makeText(
+                                    appContext,
+                                    "Phone clipboard has no image",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                clipboardSync.lastSentSignature = ClipboardRules.imageSignature(image)
+                                sessionViewModel.setClipboardImage(image)
+                                Toast.makeText(appContext, "Sent image to PC clipboard", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onCopyClipboardToPhone = {
                         val text = remoteClipboard
                         if (!text.isNullOrEmpty()) {
-                            clipboardSync.lastAppliedFromHost = text
+                            clipboardSync.lastAppliedSignature = ClipboardRules.textSignature(text)
                             AndroidClipboard.write(appContext, text)
                             Toast.makeText(appContext, "Copied PC clipboard to phone", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onCopyImageToPhone = {
+                        val image = remoteClipboardImage
+                        if (image != null) {
+                            clipboardSync.lastAppliedSignature = ClipboardRules.imageSignature(image)
+                            val written = AndroidClipboard.writeImagePng(appContext, image)
+                            Toast.makeText(
+                                appContext,
+                                if (written) {
+                                    "Copied PC clipboard image to phone"
+                                } else {
+                                    "Could not copy image to phone"
+                                },
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     },
                     onSelectDisplay = sessionViewModel::selectDisplay,
@@ -497,11 +565,14 @@ private fun ConnectedOverlay(
     onTextFieldFocusChanged: (Boolean) -> Unit,
     clipboardAutoSync: Boolean,
     remoteClipboard: String?,
+    remoteClipboardImage: ByteArray?,
     clipboardSupported: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     onRequestClipboard: () -> Unit,
     onSendPhoneClipboard: () -> Unit,
+    onSendPhoneImage: () -> Unit,
     onCopyClipboardToPhone: () -> Unit,
+    onCopyImageToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     onRightClick: () -> Unit,
@@ -725,11 +796,14 @@ private fun ConnectedOverlay(
                 onRightClick = onRightClick,
                 clipboardAutoSync = clipboardAutoSync,
                 remoteClipboard = remoteClipboard,
+                remoteClipboardImage = remoteClipboardImage,
                 clipboardSupported = clipboardSupported,
                 onAutoSyncChange = onAutoSyncChange,
                 onRequestClipboard = onRequestClipboard,
                 onSendPhoneClipboard = onSendPhoneClipboard,
+                onSendPhoneImage = onSendPhoneImage,
                 onCopyClipboardToPhone = onCopyClipboardToPhone,
+                onCopyImageToPhone = onCopyImageToPhone,
                 onSelectDisplay = onSelectDisplay,
                 onApplyPreset = onApplyPreset,
                 fileTransferSupported = info.supportsFileTransfer,
@@ -1006,11 +1080,14 @@ private fun StreamControlsPanel(
     onRightClick: () -> Unit,
     clipboardAutoSync: Boolean,
     remoteClipboard: String?,
+    remoteClipboardImage: ByteArray?,
     clipboardSupported: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     onRequestClipboard: () -> Unit,
     onSendPhoneClipboard: () -> Unit,
+    onSendPhoneImage: () -> Unit,
     onCopyClipboardToPhone: () -> Unit,
+    onCopyImageToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     fileTransferSupported: Boolean,
@@ -1122,10 +1199,11 @@ private fun StreamControlsPanel(
                     )
                 }
                 Text(
-                    text = if (remoteClipboard.isNullOrEmpty()) {
-                        "PC clipboard not fetched yet"
-                    } else {
-                        "PC clipboard: ${ClipboardText.preview(remoteClipboard)}"
+                    text = when {
+                        remoteClipboardImage != null ->
+                            "PC clipboard: Image (${SessionFormat.bytes(remoteClipboardImage.size.toLong())})"
+                        remoteClipboard.isNullOrEmpty() -> "PC clipboard not fetched yet"
+                        else -> "PC clipboard: ${ClipboardText.preview(remoteClipboard)}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1142,8 +1220,16 @@ private fun StreamControlsPanel(
                             Text("Copy to phone")
                         }
                     }
+                    if (remoteClipboardImage != null) {
+                        OutlinedButton(onClick = onCopyImageToPhone) {
+                            Text("Copy image to phone")
+                        }
+                    }
                     OutlinedButton(onClick = onSendPhoneClipboard) {
                         Text("Send phone clipboard")
+                    }
+                    OutlinedButton(onClick = onSendPhoneImage) {
+                        Text("Send phone image")
                     }
                 }
             }
@@ -1291,8 +1377,8 @@ private fun ClosedOverlay(
 }
 
 private class ClipboardSyncState {
-    var lastAppliedFromHost: String? = null
-    var lastSentPhone: String? = null
+    var lastAppliedSignature: String? = null
+    var lastSentSignature: String? = null
 }
 
 private fun Modifier.consumeTouches(): Modifier = pointerInput(Unit) {
