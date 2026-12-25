@@ -10,6 +10,7 @@ import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
+import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.update.StagedUpdate
 import dev.drishti.remote.update.UnavailableUpdateGateway
 import dev.drishti.remote.update.UpdateCheckResult
@@ -42,6 +43,12 @@ data class UpdateUiState(
     val installPermissionRequired: Boolean = false,
 )
 
+/** UI state for the Settings "Diagnostics & logs" card. */
+data class LogUiState(
+    val message: String? = null,
+    val isError: Boolean = false,
+)
+
 /** Exposes persisted [AppSettings] to the UI and drives the in-app updater. */
 class SettingsViewModel(
     private val store: SettingsStore,
@@ -65,6 +72,9 @@ class SettingsViewModel(
         ),
     )
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    private val _logState = MutableStateFlow(LogUiState())
+    val logState: StateFlow<LogUiState> = _logState.asStateFlow()
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
@@ -99,6 +109,16 @@ class SettingsViewModel(
 
     fun setClipboardAutoSync(enabled: Boolean) {
         viewModelScope.launch { store.setClipboardAutoSync(enabled) }
+    }
+
+    fun reportLogExported(fileName: String) {
+        val safeName = fileName.trim().ifEmpty { "exported file" }
+        _logState.value = LogUiState("Logs exported to $safeName.", isError = false)
+    }
+
+    fun reportLogExportError(message: String) {
+        val detail = message.trim().ifEmpty { "unknown error" }
+        _logState.value = LogUiState("Could not export logs: $detail", isError = true)
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
@@ -156,7 +176,8 @@ class SettingsViewModel(
                 )
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                AppLog.error("Update", "Update check failed", error)
                 UpdateCheckResult.Failed("Could not check for updates right now.")
             }
             val now = System.currentTimeMillis()
@@ -164,6 +185,7 @@ class SettingsViewModel(
             when (result) {
                 is UpdateCheckResult.Available -> {
                     val release = result.release
+                    AppLog.info("Update", "Update check finished: version ${release.versionName} is available.")
                     val staged = _updateState.value.stagedUpdate
                     val stagedMatches = staged?.versionCode == release.versionCode
                     _updateState.update {
@@ -184,6 +206,7 @@ class SettingsViewModel(
                 }
 
                 is UpdateCheckResult.UpToDate -> {
+                    AppLog.info("Update", "Update check finished: up to date.")
                     _updateState.update { state ->
                         val staged = state.stagedUpdate
                         state.copy(
@@ -200,6 +223,7 @@ class SettingsViewModel(
                 }
 
                 is UpdateCheckResult.Failed -> {
+                    AppLog.warn("Update", "Update check failed: ${result.message.take(200)}")
                     _updateState.update {
                         it.copy(
                             isChecking = false,
@@ -220,6 +244,7 @@ class SettingsViewModel(
     private fun startDownload(release: UpdateRelease) {
         if (downloadJob?.isActive == true) return
         downloadJob = viewModelScope.launch {
+            AppLog.info("Update", "Downloading update ${release.versionName}.")
             _updateState.update {
                 it.copy(
                     isDownloading = true,
@@ -241,11 +266,13 @@ class SettingsViewModel(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                AppLog.error("Update", "Update download failed", error)
                 UpdateDownloadResult.Failed("The update could not be downloaded. Try again later.")
             }
             when (result) {
                 is UpdateDownloadResult.Ready -> {
+                    AppLog.info("Update", "Update ${release.versionName} downloaded and verified.")
                     _updateState.update {
                         it.copy(
                             isDownloading = false,
@@ -263,6 +290,7 @@ class SettingsViewModel(
                 }
 
                 is UpdateDownloadResult.Failed -> {
+                    AppLog.warn("Update", "Update download failed: ${result.message.take(200)}")
                     _updateState.update {
                         it.copy(
                             isDownloading = false,
@@ -299,6 +327,7 @@ class SettingsViewModel(
             if (discarded) {
                 updateGateway.discardStagedUpdate()
             }
+            AppLog.info("Update", "Skipped update version ${release.versionName}.")
             _updateState.update {
                 it.copy(
                     availableRelease = null,
@@ -313,6 +342,7 @@ class SettingsViewModel(
     fun installDownloaded() {
         val staged = _updateState.value.stagedUpdate ?: return
         if (!updateGateway.canInstallPackages()) {
+            AppLog.warn("Update", "Install permission is required before installing an update.")
             _updateState.update {
                 it.copy(
                     installPermissionRequired = true,
@@ -323,11 +353,13 @@ class SettingsViewModel(
             return
         }
         viewModelScope.launch {
+            AppLog.info("Update", "Launching update installer for ${staged.versionName}.")
             val result = try {
                 updateGateway.installDownloaded(staged.file())
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                AppLog.error("Update", "Could not start the update installer", error)
                 UpdateInstallResult.Failed("The update could not be installed.")
             }
             when (result) {
@@ -352,6 +384,7 @@ class SettingsViewModel(
                 }
 
                 is UpdateInstallResult.Failed -> {
+                    AppLog.warn("Update", "Update install failed: ${result.message.take(200)}")
                     _updateState.update {
                         it.copy(
                             statusMessage = result.message,

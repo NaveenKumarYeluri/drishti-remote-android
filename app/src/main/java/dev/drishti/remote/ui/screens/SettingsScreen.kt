@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,12 +49,18 @@ import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
+import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
 import dev.drishti.remote.update.UpdateRules
 import java.text.DateFormat
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -64,8 +73,31 @@ fun SettingsScreen(
     }
     val updates = settings.updates
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val logState by viewModel.logState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val canSaveName = nameInput.isNotBlank() && nameInput.trim() != settings.controllerName
+    val exportLogsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the selected file.")
+                    AppLog.writeReport(context, stream, BuildConfig.VERSION_NAME)
+                }
+            }
+            result.onSuccess {
+                AppLog.info("Logs", "Logs exported to a user-selected file.")
+                viewModel.reportLogExported(uri.lastPathSegment ?: "exported file")
+            }.onFailure { error ->
+                AppLog.error("Logs", "Log export failed", error)
+                viewModel.reportLogExportError(error.message ?: error.javaClass.simpleName)
+            }
+        }
+    }
 
     LaunchedEffect(updateState.installPermissionRequired) {
         if (updateState.installPermissionRequired) {
@@ -332,6 +364,44 @@ fun SettingsScreen(
         }
 
         item {
+            SectionCard(title = "Diagnostics & logs", icon = Icons.Filled.Settings) {
+                Text(
+                    text = "Connection events and errors are written to a rotating log (up to 5 files, 512 KB each). Passwords, one-time codes, clipboard text, and screen contents are never written.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                InfoRow(
+                    label = "Log folder",
+                    value = AppLog.directory(context).absolutePath,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            exportLogsLauncher.launch(suggestedLogExportName())
+                        },
+                    ) {
+                        Text("Export logs")
+                    }
+                }
+                val logStatus = logState.message
+                if (logStatus != null) {
+                    Text(
+                        text = logStatus,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (logState.isError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+
+        item {
             SectionCard(title = "About", icon = Icons.Filled.Star) {
                 InfoRow(label = "Application", value = "Drishti Remote for Android")
                 InfoRow(label = "Package", value = "dev.drishti.remote")
@@ -341,6 +411,12 @@ fun SettingsScreen(
         }
     }
 }
+
+private val LOG_EXPORT_NAME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+
+/** Default suggested filename for exported logs, matching the Windows export dialog. */
+fun suggestedLogExportName(now: LocalDateTime = LocalDateTime.now()): String =
+    "drishti-logs-${LOG_EXPORT_NAME_FORMAT.format(now)}.txt"
 
 @Composable
 private fun SettingsSwitchRow(

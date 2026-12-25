@@ -44,6 +44,7 @@ import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.normalizeSavedDevices
+import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.transfer.AndroidReceiveTargets
 import dev.drishti.remote.transfer.ContentUriFileSource
 import dev.drishti.remote.transfer.TransferCancelBus
@@ -614,6 +615,10 @@ class SessionViewModel(
         clearMedia()
         stopTransferEngine()
         _uiState.value = SessionUiState.Connecting(ConnectPhase.OpeningTransport, request.route, label)
+        AppLog.info(
+            "Session",
+            "Connecting via ${request.route.label} (auth=${request.authMode}, viewOnly=${request.viewOnly}).",
+        )
 
         val initialSettings = try {
             store.settings.first()
@@ -630,6 +635,7 @@ class SessionViewModel(
             throw e
         } catch (e: Exception) {
             val failure = ConnectErrors.fromThrowable(e, request.targetText)
+            AppLog.warn("Session", "Connection failed while opening transport: ${failure.code}.")
             _uiState.value = SessionUiState.Failed(failure.code, failure.message)
             return
         }
@@ -672,6 +678,7 @@ class SessionViewModel(
                 // ignored
             }
             val failure = ConnectErrors.fromThrowable(e, request.targetText)
+            AppLog.warn("Session", "Connection failed during handshake: ${failure.code}.")
             _uiState.value = SessionUiState.Failed(failure.code, failure.message)
             return
         }
@@ -681,6 +688,7 @@ class SessionViewModel(
             val code = result.errorCode
             val message = result.errorMessage?.takeIf { it.isNotBlank() }
                 ?: ConnectErrors.toUserMessage(code)
+            AppLog.warn("Session", "Connection rejected: ${code ?: "unknown"}.")
             _uiState.value = SessionUiState.Failed(code, message)
             return
         }
@@ -704,6 +712,10 @@ class SessionViewModel(
         clearMedia()
         _activeSession.value = session
         _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
+        AppLog.info(
+            "Session",
+            "Connected via ${request.route.label} (auth=${request.authMode}, viewOnly=${info.viewOnly}).",
+        )
         startInputSender(session)
         startTransferEngine(session)
         if (request.saveDevice) {
@@ -956,6 +968,10 @@ class SessionViewModel(
         stopInputSender()
         val endedAt = System.currentTimeMillis()
         val outcome = SessionOutcomes.fromCloseReason(reason)
+        AppLog.info(
+            "Session",
+            "Session ended: ${outcome.name.lowercase()} (reason=${reason.take(40)}, durationMs=${(endedAt - current.startedAt).coerceAtLeast(0L)}).",
+        )
         val record = SessionRecord(
             id = UUID.randomUUID().toString(),
             hostName = current.info.hostName,
