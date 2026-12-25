@@ -87,6 +87,8 @@ class FileTransferEngineTests {
         fileName: String,
         size: Long,
         resumeKey: String? = null,
+        clipboardGroup: String? = null,
+        clipboardLast: Boolean? = null,
     ) {
         harness.sendHostControl(
             ControlMessage(
@@ -95,6 +97,8 @@ class FileTransferEngineTests {
                 fileName = fileName,
                 fileSize = size,
                 resumeKey = resumeKey,
+                clipboardGroup = clipboardGroup,
+                clipboardLast = clipboardLast,
             ),
         )
     }
@@ -913,5 +917,341 @@ class FileTransferEngineTests {
         assertFalse(File(dir, "closing.bin").exists())
         assertNull(harness.engine.pendingOffer.value)
         assertTrue(harness.engine.activeTransfers.value.isEmpty())
+    }
+
+    @Test
+    fun sendClipboardBatchSetsGroupFieldsAndEnforcesClipboardLimits() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val starts = mutableListOf<ControlMessage>()
+        val hostJob = backgroundScope.launch {
+            for (item in harness.outgoing) {
+                if (item !is Outgoing.Control) continue
+                when (item.message.type) {
+                    ControlTypes.FILE_START -> {
+                        starts += item.message
+                        harness.sendHostControl(
+                            ControlMessage(
+                                type = ControlTypes.FILE_ACCEPT,
+                                transferId = item.message.transferId,
+                                fileName = item.message.fileName,
+                            ),
+                        )
+                    }
+
+                    ControlTypes.FILE_COMPLETE -> {
+                        harness.sendHostControl(
+                            ControlMessage(
+                                type = ControlTypes.FILE_DONE,
+                                transferId = item.message.transferId,
+                                fileName = item.message.fileName,
+                            ),
+                        )
+                        break
+                    }
+                }
+            }
+        }
+        runCurrent()
+
+        val zeroGroup = UUID(0L, 0L)
+        val invalidGroup = harness.engine.send(
+            LocalFileSource(File(dir, "a.txt").apply { writeText("a") }),
+            clipboardGroup = zeroGroup,
+        )
+        assertFalse(invalidGroup.success)
+        assertEquals("The clipboard file group is not valid.", invalidGroup.errorMessage)
+
+        val tooLarge = object : FileTransferSource {
+            override val fileName: String = "big.bin"
+            override val fileSize: Long = dev.drishti.core.protocol.ClipboardRules.MAX_FILE_BYTES + 1L
+            override fun open(): InputStream = ByteArrayInputStream(ByteArray(0))
+        }
+        val rejected = harness.engine.send(tooLarge, clipboardGroup = UUID.randomUUID())
+        assertFalse(rejected.success)
+        assertEquals("Clipboard sync skips files larger than 16 MB.", rejected.errorMessage)
+
+        val group = UUID.randomUUID()
+        val sentFile = File(dir, "copied.txt").apply { writeText("clipboard payload") }
+        val result = harness.engine.send(
+            LocalFileSource(sentFile),
+            clipboardGroup = group,
+            clipboardLast = true,
+        )
+        hostJob.join()
+        runCurrent()
+
+        assertTrue(result.success, "Expected success but got ${result.errorMessage}")
+        val start = starts.single()
+        assertEquals(group.toString(), start.clipboardGroup)
+        assertEquals(true, start.clipboardLast)
+        assertTrue(harness.engine.activeTransfers.value.isEmpty())
+        harness.engine.close()
+    }
+
+    @Test
+    fun sendNormalFileOmitsClipboardFields() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        var start: ControlMessage? = null
+        val hostJob = backgroundScope.launch {
+            for (item in harness.outgoing) {
+                if (item !is Outgoing.Control) continue
+                when (item.message.type) {
+                    ControlTypes.FILE_START -> {
+                        start = item.message
+                        harness.sendHostControl(
+                            ControlMessage(
+                                type = ControlTypes.FILE_ACCEPT,
+                                transferId = item.message.transferId,
+                            ),
+                        )
+                    }
+
+                    ControlTypes.FILE_COMPLETE -> {
+                        harness.sendHostControl(
+                            ControlMessage(
+                                type = ControlTypes.FILE_DONE,
+                                transferId = item.message.transferId,
+                            ),
+                        )
+                        break
+                    }
+                }
+            }
+        }
+        runCurrent()
+        val result = harness.engine.send(
+            LocalFileSource(File(dir, "normal.txt").apply { writeText("x") }),
+        )
+        hostJob.join()
+        runCurrent()
+        assertTrue(result.success)
+        assertNull(start?.clipboardGroup)
+        assertNull(start?.clipboardLast)
+        harness.engine.close()
+    }
+
+    @Test
+    fun receiveClipboardBatchAutoAcceptsAndEmitsLocationsAfterLastFile() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val forwarded = mutableListOf<Outgoing>()
+        val events = mutableListOf<FileTransferEvent>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        backgroundScope.launch { harness.engine.events.collect { events += it } }
+        runCurrent()
+
+        val group = UUID.randomUUID().toString()
+        val first = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        val firstBytes = "one".toByteArray()
+        val secondBytes = "two!".toByteArray()
+
+        sendHostOffer(
+            harness,
+            first,
+            "one.txt",
+            firstBytes.size.toLong(),
+            clipboardGroup = group,
+            clipboardLast = false,
+        )
+        runCurrent()
+        assertNull(harness.engine.pendingOffer.value)
+        assertTrue(events.none { it is FileTransferEvent.Offered })
+        harness.sendHostChunk(FileChunkPacket(first, 0, firstBytes))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = first.toString(),
+                fileSize = firstBytes.size.toLong(),
+            ),
+        )
+        runCurrent()
+        assertTrue(events.none { it is FileTransferEvent.ClipboardFilesReceived })
+        assertTrue(events.none { it is FileTransferEvent.Started || it is FileTransferEvent.Completed })
+
+        sendHostOffer(
+            harness,
+            second,
+            "two.txt",
+            secondBytes.size.toLong(),
+            clipboardGroup = group,
+            clipboardLast = true,
+        )
+        runCurrent()
+        harness.sendHostChunk(FileChunkPacket(second, 0, secondBytes))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = second.toString(),
+                fileSize = secondBytes.size.toLong(),
+            ),
+        )
+        runCurrent()
+
+        assertContentEquals(firstBytes, File(dir, "one.txt").readBytes())
+        assertContentEquals(secondBytes, File(dir, "two.txt").readBytes())
+        val controls = forwarded.filterIsInstance<Outgoing.Control>().map { it.message }
+        assertEquals(
+            listOf(
+                ControlTypes.HOST_FILE_ACCEPT,
+                ControlTypes.HOST_FILE_DONE,
+                ControlTypes.HOST_FILE_ACCEPT,
+                ControlTypes.HOST_FILE_DONE,
+            ),
+            controls.map { it.type },
+        )
+        val received = events.filterIsInstance<FileTransferEvent.ClipboardFilesReceived>().single()
+        assertEquals(
+            listOf(File(dir, "one.txt").absolutePath, File(dir, "two.txt").absolutePath),
+            received.locations,
+        )
+        assertTrue(events.none { it is FileTransferEvent.Completed || it is FileTransferEvent.Canceled })
+        assertTrue(harness.engine.activeTransfers.value.isEmpty())
+        harness.engine.close()
+    }
+
+    @Test
+    fun receiveClipboardBatchRejectsInvalidGroupOversizedFileAndTooManyFiles() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val forwarded = mutableListOf<Outgoing>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        runCurrent()
+
+        val invalidId = UUID.randomUUID()
+        sendHostOffer(
+            harness,
+            invalidId,
+            "bad.txt",
+            3L,
+            clipboardGroup = "not-a-guid",
+            clipboardLast = true,
+        )
+        runCurrent()
+        val zeroId = UUID.randomUUID()
+        sendHostOffer(
+            harness,
+            zeroId,
+            "zero.txt",
+            3L,
+            clipboardGroup = UUID(0L, 0L).toString(),
+            clipboardLast = true,
+        )
+        runCurrent()
+        val oversizedId = UUID.randomUUID()
+        sendHostOffer(
+            harness,
+            oversizedId,
+            "huge.bin",
+            dev.drishti.core.protocol.ClipboardRules.MAX_FILE_BYTES + 1L,
+            clipboardGroup = UUID.randomUUID().toString(),
+            clipboardLast = true,
+        )
+        runCurrent()
+
+        val group = UUID.randomUUID().toString()
+        repeat(8) { index ->
+            val id = UUID.randomUUID()
+            val payload = byteArrayOf(index.toByte())
+            sendHostOffer(
+                harness,
+                id,
+                "file$index.txt",
+                payload.size.toLong(),
+                clipboardGroup = group,
+                clipboardLast = false,
+            )
+            runCurrent()
+            harness.sendHostChunk(FileChunkPacket(id, 0, payload))
+            harness.sendHostControl(
+                ControlMessage(
+                    type = ControlTypes.HOST_FILE_COMPLETE,
+                    transferId = id.toString(),
+                    fileSize = payload.size.toLong(),
+                ),
+            )
+            runCurrent()
+        }
+        val ninthId = UUID.randomUUID()
+        sendHostOffer(
+            harness,
+            ninthId,
+            "file8.txt",
+            1L,
+            clipboardGroup = group,
+            clipboardLast = true,
+        )
+        runCurrent()
+
+        val rejects = forwarded.filterIsInstance<Outgoing.Control>()
+            .map { it.message }
+            .filter { it.type == ControlTypes.HOST_FILE_REJECT }
+        assertEquals(4, rejects.size)
+        assertEquals("The clipboard file group is not valid.", rejects[0].message)
+        assertEquals("The clipboard file group is not valid.", rejects[1].message)
+        assertEquals("Clipboard sync skips files larger than 16 MB.", rejects[2].message)
+        assertEquals("Clipboard sync supports at most 8 files at a time.", rejects[3].message)
+        assertFalse(File(dir, "file8.txt").exists())
+        harness.engine.close()
+    }
+
+    @Test
+    fun receiveClipboardBatchCancelClearsGroupWithoutNotifications() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val forwarded = mutableListOf<Outgoing>()
+        val events = mutableListOf<FileTransferEvent>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        backgroundScope.launch { harness.engine.events.collect { events += it } }
+        runCurrent()
+
+        val group = UUID.randomUUID().toString()
+        val first = UUID.randomUUID()
+        val firstBytes = "first".toByteArray()
+        sendHostOffer(
+            harness,
+            first,
+            "first.txt",
+            firstBytes.size.toLong(),
+            clipboardGroup = group,
+            clipboardLast = false,
+        )
+        runCurrent()
+        harness.sendHostChunk(FileChunkPacket(first, 0, firstBytes))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = first.toString(),
+                fileSize = firstBytes.size.toLong(),
+            ),
+        )
+        runCurrent()
+
+        val second = UUID.randomUUID()
+        sendHostOffer(
+            harness,
+            second,
+            "second.txt",
+            10L,
+            clipboardGroup = group,
+            clipboardLast = true,
+        )
+        runCurrent()
+        harness.sendHostChunk(FileChunkPacket(second, 0, byteArrayOf(1, 2, 3)))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_CANCEL,
+                transferId = second.toString(),
+            ),
+        )
+        runCurrent()
+
+        assertTrue(events.none { it is FileTransferEvent.ClipboardFilesReceived })
+        assertTrue(events.none { it is FileTransferEvent.Canceled || it is FileTransferEvent.Failed })
+        assertFalse(File(dir, "second.txt").exists())
+        assertTrue(File(dir, "first.txt").exists())
+        harness.engine.close()
     }
 }

@@ -1,5 +1,6 @@
 package dev.drishti.core.transfer
 
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.FileChunkPacket
@@ -71,6 +72,7 @@ class FileTransferEngine(
     // Touched only by the command processor (and its shutdown cleanup).
     private var receiveState: ReceiveState? = null
     private var activeOffer: PendingOffer? = null
+    private val hostClipboardGroups = mutableMapOf<String, ClipboardFileBatch>()
 
     private val _pendingOffer = MutableStateFlow<FileTransferOffer?>(null)
     val pendingOffer: StateFlow<FileTransferOffer?> = _pendingOffer.asStateFlow()
@@ -97,16 +99,27 @@ class FileTransferEngine(
     /**
      * Sends [source] to the host and waits for `file_done`. Cancellation via [cancelSend] (or
      * cancelling the calling coroutine) sends `file_cancel` and returns a canceled outcome.
+     *
+     * When [clipboardGroup] is set the file is part of a copied-file clipboard batch: the group
+     * UUID and [clipboardLast] flag travel in `file_start` and the clipboard limits are enforced.
      */
     suspend fun send(
         source: FileTransferSource,
         onProgress: ((FileTransferProgress) -> Unit)? = null,
+        clipboardGroup: UUID? = null,
+        clipboardLast: Boolean = false,
     ): FileTransferOutcome {
         if (!enabled) {
             return FileTransferOutcome.fail(disabledMessage)
         }
         if (closed) {
             return FileTransferOutcome.fail("The session is not connected.")
+        }
+        if (clipboardGroup != null &&
+            clipboardGroup.mostSignificantBits == 0L &&
+            clipboardGroup.leastSignificantBits == 0L
+        ) {
+            return FileTransferOutcome.fail("The clipboard file group is not valid.")
         }
         val safeName = FileTransferRules.sanitizeFileName(source.fileName)
         if (safeName.isEmpty()) {
@@ -123,8 +136,19 @@ class FileTransferEngine(
         if (size > FileTransferRules.MAX_FILE_SIZE) {
             return FileTransferOutcome.fail("Files larger than 2 GB are not supported.")
         }
+        if (clipboardGroup != null && size > ClipboardRules.MAX_FILE_BYTES) {
+            return FileTransferOutcome.fail(
+                "Clipboard sync skips files larger than ${ClipboardRules.MAX_FILE_BYTES / (1024 * 1024)} MB.",
+            )
+        }
 
-        val state = SendState(UUID.randomUUID(), safeName, size)
+        val state = SendState(
+            id = UUID.randomUUID(),
+            fileName = safeName,
+            size = size,
+            clipboardGroup = clipboardGroup?.toString(),
+            clipboardLast = clipboardGroup != null && clipboardLast,
+        )
         val busy = synchronized(lock) {
             if (sendState != null) {
                 true
@@ -258,6 +282,8 @@ class FileTransferEngine(
                     fileName = state.fileName,
                     fileSize = state.size,
                     resumeKey = resumeKey,
+                    clipboardGroup = state.clipboardGroup,
+                    clipboardLast = if (state.clipboardGroup == null) null else state.clipboardLast,
                 ),
             )
             started = true
@@ -283,9 +309,11 @@ class FileTransferEngine(
                 totalBytes = state.size,
                 resumed = state.resumed,
             )
-            setProgress(startProgress)
-            onProgress?.invoke(startProgress)
-            emitEvent(FileTransferEvent.Started(startProgress))
+            if (state.clipboardGroup == null) {
+                setProgress(startProgress)
+                onProgress?.invoke(startProgress)
+                emitEvent(FileTransferEvent.Started(startProgress))
+            }
 
             val input = try {
                 source.open()
@@ -360,17 +388,21 @@ class FileTransferEngine(
                 return failSend(state, done.error, sendCancel = false)
             }
             val savedName = done.fileName?.takeIf { it.isNotBlank() } ?: displayName
-            reportSendProgress(state, savedName, state.size, onProgress)
+            if (state.clipboardGroup == null) {
+                reportSendProgress(state, savedName, state.size, onProgress)
+            }
             clearProgress(FileTransferDirection.Send, state.id)
-            emitEvent(
-                FileTransferEvent.Completed(
-                    transferId = state.id,
-                    direction = FileTransferDirection.Send,
-                    fileName = savedName,
-                    fileSize = state.size,
-                    resumed = state.resumed,
-                ),
-            )
+            if (state.clipboardGroup == null) {
+                emitEvent(
+                    FileTransferEvent.Completed(
+                        transferId = state.id,
+                        direction = FileTransferDirection.Send,
+                        fileName = savedName,
+                        fileSize = state.size,
+                        resumed = state.resumed,
+                    ),
+                )
+            }
             return FileTransferOutcome.ok(savedName, resumed = state.resumed)
         } catch (_: CancellationException) {
             if (started && !closed) {
@@ -393,6 +425,7 @@ class FileTransferEngine(
                     transferId = state.id,
                     direction = FileTransferDirection.Send,
                     fileName = state.acceptedName ?: state.fileName,
+                    clipboardGroup = state.clipboardGroup,
                 ),
             )
             return FileTransferOutcome.canceled()
@@ -413,9 +446,11 @@ class FileTransferEngine(
             totalBytes = state.size,
             resumed = state.resumed,
         )
-        setProgress(progress)
+        if (state.clipboardGroup == null) {
+            setProgress(progress)
+            emitEvent(FileTransferEvent.Progress(progress))
+        }
         onProgress?.invoke(progress)
-        emitEvent(FileTransferEvent.Progress(progress))
     }
 
     private suspend fun failSend(
@@ -442,6 +477,7 @@ class FileTransferEngine(
                 direction = FileTransferDirection.Send,
                 fileName = state.acceptedName ?: state.fileName,
                 message = message,
+                clipboardGroup = state.clipboardGroup,
             ),
         )
         return FileTransferOutcome.fail(message)
@@ -508,6 +544,45 @@ class FileTransferEngine(
                 return
             }
         }
+        var clipboardGroup: String? = null
+        var clipboardLast = false
+        if (!message.clipboardGroup.isNullOrEmpty()) {
+            val parsedGroup = try {
+                UUID.fromString(message.clipboardGroup.trim())
+            } catch (_: Exception) {
+                null
+            }
+            if (parsedGroup == null ||
+                (parsedGroup.mostSignificantBits == 0L && parsedGroup.leastSignificantBits == 0L)
+            ) {
+                rejectHostFile(transferId, "The clipboard file group is not valid.")
+                return
+            }
+            if (size > ClipboardRules.MAX_FILE_BYTES) {
+                rejectHostFile(
+                    transferId,
+                    "Clipboard sync skips files larger than ${ClipboardRules.MAX_FILE_BYTES / (1024 * 1024)} MB.",
+                )
+                return
+            }
+            clipboardGroup = parsedGroup.toString()
+            clipboardLast = message.clipboardLast ?: false
+            val batch = hostClipboardGroups[clipboardGroup]
+            val limitError = when {
+                batch != null && batch.fileCount >= ClipboardRules.MAX_FILES ->
+                    "Clipboard sync supports at most ${ClipboardRules.MAX_FILES} files at a time."
+
+                batch != null && batch.totalBytes + size > ClipboardRules.MAX_FILES_TOTAL_BYTES ->
+                    "Clipboard sync skips more than ${ClipboardRules.MAX_FILES_TOTAL_BYTES / (1024 * 1024)} MB of files at a time."
+
+                else -> null
+            }
+            if (limitError != null) {
+                rejectHostFile(transferId, limitError)
+                return
+            }
+        }
+
         if (activeOffer != null || receiveState != null) {
             rejectHostFile(transferId, "Another file transfer is already in progress.")
             return
@@ -530,6 +605,11 @@ class FileTransferEngine(
             resumeKey = resumeKey,
             resumeOffset = resumeOffset,
         )
+        if (clipboardGroup != null) {
+            // Clipboard file batches are accepted automatically (no prompt); limits were checked above.
+            acceptOfferInternal(offer, clipboardGroup, clipboardLast)
+            return
+        }
         val pending = PendingOffer(offer)
         pending.expiryJob = engineScope.launch {
             delay(offerTimeoutMs)
@@ -548,10 +628,18 @@ class FileTransferEngine(
         pending.expiryJob?.cancel()
         activeOffer = null
         _pendingOffer.value = null
+        acceptOfferInternal(pending.offer, clipboardGroup = null, clipboardLast = false)
+    }
 
-        val size = pending.offer.fileSize
-        val state = ReceiveState(transferId, pending.offer.fileName, size)
-        state.resumeKey = pending.offer.resumeKey
+    private suspend fun acceptOfferInternal(
+        offer: FileTransferOffer,
+        clipboardGroup: String?,
+        clipboardLast: Boolean,
+    ) {
+        val transferId = offer.transferId
+        val size = offer.fileSize
+        val state = ReceiveState(transferId, offer.fileName, size, clipboardGroup, clipboardLast)
+        state.resumeKey = offer.resumeKey
         receiveState = state
 
         val target = try {
@@ -561,7 +649,8 @@ class FileTransferEngine(
         }
         if (target == null) {
             receiveState = null
-            failAcceptedOffer(transferId, state.fileName)
+            clearHostClipboardGroup(clipboardGroup)
+            failAcceptedOffer(transferId, state.fileName, clipboardGroup)
             return
         }
         val targetOffset = target.resumeOffset
@@ -572,7 +661,8 @@ class FileTransferEngine(
                 // Best effort cleanup.
             }
             receiveState = null
-            failAcceptedOffer(transferId, state.fileName)
+            clearHostClipboardGroup(clipboardGroup)
+            failAcceptedOffer(transferId, state.fileName, clipboardGroup)
             return
         }
         val output = try {
@@ -585,7 +675,8 @@ class FileTransferEngine(
                 // Best effort cleanup.
             }
             receiveState = null
-            failAcceptedOffer(transferId, state.fileName)
+            clearHostClipboardGroup(clipboardGroup)
+            failAcceptedOffer(transferId, state.fileName, clipboardGroup)
             return
         }
         state.target = target
@@ -613,33 +704,43 @@ class FileTransferEngine(
                 receiveState = null
             }
             abortReceiveTarget(state, preservePartial = false)
+            clearHostClipboardGroup(clipboardGroup)
             clearProgress(FileTransferDirection.Receive, transferId)
-            emitEvent(
-                FileTransferEvent.Failed(
-                    transferId = transferId,
-                    direction = FileTransferDirection.Receive,
-                    fileName = state.savedName,
-                    message = "The connection was lost.",
-                ),
-            )
+            if (clipboardGroup == null) {
+                emitEvent(
+                    FileTransferEvent.Failed(
+                        transferId = transferId,
+                        direction = FileTransferDirection.Receive,
+                        fileName = state.savedName,
+                        message = "The connection was lost.",
+                    ),
+                )
+            }
             return
         }
 
-        val progress = FileTransferProgress(
-            transferId = transferId,
-            direction = FileTransferDirection.Receive,
-            fileName = state.savedName,
-            bytesTransferred = state.received,
-            totalBytes = size,
-            resumed = state.wasResumed,
-        )
         state.lastReportNanos = System.nanoTime()
-        setProgress(progress)
-        emitEvent(FileTransferEvent.Started(progress))
+        if (clipboardGroup == null) {
+            val progress = FileTransferProgress(
+                transferId = transferId,
+                direction = FileTransferDirection.Receive,
+                fileName = state.savedName,
+                bytesTransferred = state.received,
+                totalBytes = size,
+                resumed = state.wasResumed,
+            )
+            setProgress(progress)
+            emitEvent(FileTransferEvent.Started(progress))
+        }
     }
 
-    private suspend fun failAcceptedOffer(transferId: UUID, fileName: String) {
+    private suspend fun failAcceptedOffer(
+        transferId: UUID,
+        fileName: String,
+        clipboardGroup: String? = null,
+    ) {
         val message = "This device could not save the file."
+        clearHostClipboardGroup(clipboardGroup)
         try {
             sendControl(
                 ControlMessage(
@@ -651,14 +752,16 @@ class FileTransferEngine(
         } catch (_: Exception) {
             // Best effort; the host will cancel the offer if the session is gone.
         }
-        emitEvent(
-            FileTransferEvent.Failed(
-                transferId = transferId,
-                direction = FileTransferDirection.Receive,
-                fileName = fileName,
-                message = message,
-            ),
-        )
+        if (clipboardGroup == null) {
+            emitEvent(
+                FileTransferEvent.Failed(
+                    transferId = transferId,
+                    direction = FileTransferDirection.Receive,
+                    fileName = fileName,
+                    message = message,
+                ),
+            )
+        }
     }
 
     private suspend fun handleIncomingChunk(chunk: FileChunkPacket) {
@@ -683,7 +786,9 @@ class FileTransferEngine(
         }
         state.received += chunk.data.size
         val now = System.nanoTime()
-        if (state.received >= state.size || now - state.lastReportNanos >= progressIntervalMs * 1_000_000L) {
+        if (state.clipboardGroup == null &&
+            (state.received >= state.size || now - state.lastReportNanos >= progressIntervalMs * 1_000_000L)
+        ) {
             state.lastReportNanos = now
             reportReceiveProgress(state, state.received)
         }
@@ -722,11 +827,19 @@ class FileTransferEngine(
             failIncoming(state, "This device could not finish writing the file.")
             return
         }
+        val savedLocation = try {
+            target?.savedLocation
+        } catch (_: Exception) {
+            null
+        }
         receiveState = null
         state.target = null
         state.stream = null
         state.savedName = committedName
-        reportReceiveProgress(state, state.size)
+        val group = state.clipboardGroup
+        if (group == null) {
+            reportReceiveProgress(state, state.size)
+        }
         try {
             sendControl(
                 ControlMessage(
@@ -740,15 +853,31 @@ class FileTransferEngine(
             // The file is saved locally; the host notices a lost session on its own.
         }
         clearProgress(FileTransferDirection.Receive, transferId)
-        emitEvent(
-            FileTransferEvent.Completed(
-                transferId = transferId,
-                direction = FileTransferDirection.Receive,
-                fileName = committedName,
-                fileSize = state.size,
-                resumed = state.wasResumed,
-            ),
-        )
+        if (group == null) {
+            emitEvent(
+                FileTransferEvent.Completed(
+                    transferId = transferId,
+                    direction = FileTransferDirection.Receive,
+                    fileName = committedName,
+                    fileSize = state.size,
+                    resumed = state.wasResumed,
+                ),
+            )
+        } else {
+            val batch = hostClipboardGroups.getOrPut(group) { ClipboardFileBatch() }
+            if (!savedLocation.isNullOrEmpty()) {
+                batch.locations += savedLocation
+            }
+            batch.fileCount += 1
+            batch.totalBytes += state.size
+            if (state.clipboardLast) {
+                hostClipboardGroups.remove(group)
+                val locations = batch.locations.toList()
+                if (locations.isNotEmpty() && enabled) {
+                    emitEvent(FileTransferEvent.ClipboardFilesReceived(locations))
+                }
+            }
+        }
     }
 
     private fun handleHostFileCancel(message: ControlMessage) {
@@ -759,14 +888,17 @@ class FileTransferEngine(
         }
         receiveState = null
         abortReceiveTarget(state, preservePartial = state.resumeKey != null)
+        clearHostClipboardGroup(state.clipboardGroup)
         clearProgress(FileTransferDirection.Receive, transferId)
-        emitEvent(
-            FileTransferEvent.Canceled(
-                transferId = transferId,
-                direction = FileTransferDirection.Receive,
-                fileName = state.savedName,
-            ),
-        )
+        if (state.clipboardGroup == null) {
+            emitEvent(
+                FileTransferEvent.Canceled(
+                    transferId = transferId,
+                    direction = FileTransferDirection.Receive,
+                    fileName = state.savedName,
+                ),
+            )
+        }
     }
 
     private suspend fun handleDeclineOffer(transferId: UUID) {
@@ -797,6 +929,7 @@ class FileTransferEngine(
         }
         receiveState = null
         abortReceiveTarget(state, preservePartial = state.resumeKey != null)
+        clearHostClipboardGroup(state.clipboardGroup)
         clearProgress(FileTransferDirection.Receive, state.id)
         try {
             sendControl(
@@ -809,13 +942,15 @@ class FileTransferEngine(
         } catch (_: Exception) {
             // Best effort; the host will notice the missing completion.
         }
-        emitEvent(
-            FileTransferEvent.Canceled(
-                transferId = state.id,
-                direction = FileTransferDirection.Receive,
-                fileName = state.savedName,
-            ),
-        )
+        if (state.clipboardGroup == null) {
+            emitEvent(
+                FileTransferEvent.Canceled(
+                    transferId = state.id,
+                    direction = FileTransferDirection.Receive,
+                    fileName = state.savedName,
+                ),
+            )
+        }
     }
 
     private suspend fun failIncoming(state: ReceiveState, message: String) {
@@ -824,6 +959,7 @@ class FileTransferEngine(
         }
         receiveState = null
         abortReceiveTarget(state, preservePartial = false)
+        clearHostClipboardGroup(state.clipboardGroup)
         clearProgress(FileTransferDirection.Receive, state.id)
         try {
             sendControl(
@@ -836,14 +972,16 @@ class FileTransferEngine(
         } catch (_: Exception) {
             // Best effort; the host will notice the missing completion.
         }
-        emitEvent(
-            FileTransferEvent.Failed(
-                transferId = state.id,
-                direction = FileTransferDirection.Receive,
-                fileName = state.savedName,
-                message = message,
-            ),
-        )
+        if (state.clipboardGroup == null) {
+            emitEvent(
+                FileTransferEvent.Failed(
+                    transferId = state.id,
+                    direction = FileTransferDirection.Receive,
+                    fileName = state.savedName,
+                    message = message,
+                ),
+            )
+        }
     }
 
     private fun abortReceiveTarget(state: ReceiveState, preservePartial: Boolean) {
@@ -881,16 +1019,26 @@ class FileTransferEngine(
         receiveState = null
         if (state != null) {
             abortReceiveTarget(state, preservePartial = state.resumeKey != null)
-            emitEvent(
-                FileTransferEvent.Failed(
-                    transferId = state.id,
-                    direction = FileTransferDirection.Receive,
-                    fileName = state.savedName,
-                    message = "The connection was lost.",
-                ),
-            )
+            clearHostClipboardGroup(state.clipboardGroup)
+            if (state.clipboardGroup == null) {
+                emitEvent(
+                    FileTransferEvent.Failed(
+                        transferId = state.id,
+                        direction = FileTransferDirection.Receive,
+                        fileName = state.savedName,
+                        message = "The connection was lost.",
+                    ),
+                )
+            }
         }
+        hostClipboardGroups.clear()
         clearAllProgress()
+    }
+
+    private fun clearHostClipboardGroup(group: String?) {
+        if (group != null) {
+            hostClipboardGroups.remove(group)
+        }
     }
 
     private fun setProgress(progress: FileTransferProgress) {
@@ -969,6 +1117,8 @@ class FileTransferEngine(
         val id: UUID,
         val fileName: String,
         val size: Long,
+        val clipboardGroup: String? = null,
+        val clipboardLast: Boolean = false,
     ) {
         val accepted = CompletableDeferred<SendAccepted>()
         val finished = CompletableDeferred<SendFinished>()
@@ -999,6 +1149,8 @@ class FileTransferEngine(
         val id: UUID,
         val fileName: String,
         val size: Long,
+        val clipboardGroup: String? = null,
+        val clipboardLast: Boolean = false,
     ) {
         var savedName: String = fileName
         var target: FileTransferTarget? = null
@@ -1009,6 +1161,12 @@ class FileTransferEngine(
         var resumeOffset: Long = 0L
         var wasResumed: Boolean = false
     }
+
+    private class ClipboardFileBatch(
+        val locations: MutableList<String> = mutableListOf(),
+        var fileCount: Int = 0,
+        var totalBytes: Long = 0L,
+    )
 
     companion object {
         const val DEFAULT_OFFER_TIMEOUT_MS = 60_000L

@@ -61,6 +61,7 @@ sealed interface FileTransferEvent {
         val fileName: String,
         val fileSize: Long,
         val resumed: Boolean = false,
+        val clipboardGroup: String? = null,
     ) : FileTransferEvent
 
     data class Failed(
@@ -68,13 +69,21 @@ sealed interface FileTransferEvent {
         val direction: FileTransferDirection,
         val fileName: String?,
         val message: String,
+        val clipboardGroup: String? = null,
     ) : FileTransferEvent
 
     data class Canceled(
         val transferId: UUID,
         val direction: FileTransferDirection,
         val fileName: String,
+        val clipboardGroup: String? = null,
     ) : FileTransferEvent
+
+    /**
+     * Emitted once after the final file of a host clipboard-file batch is saved. [locations] are
+     * platform-specific saved file locations (file paths in core, content URIs on Android).
+     */
+    data class ClipboardFilesReceived(val locations: List<String>) : FileTransferEvent
 }
 
 /** Outcome of sending one file to the host. */
@@ -123,6 +132,13 @@ interface FileTransferTarget {
     /** Bytes already staged when this target was opened (0 for legacy non-resumable transfers). */
     val resumeOffset: Long
         get() = 0L
+
+    /**
+     * Platform-specific location of the committed file (absolute path or content URI), used for
+     * host clipboard-file batches. Available after [commit]; null when the target cannot expose it.
+     */
+    val savedLocation: String?
+        get() = null
 
     fun open(): OutputStream
 
@@ -242,6 +258,9 @@ class LocalFileReceiveTargets(
         private var stream: FileOutputStream? = null
         private var finished = false
 
+        override val savedLocation: String
+            get() = file.absolutePath
+
         override fun open(): OutputStream {
             val output = FileOutputStream(file, false)
             stream = output
@@ -288,6 +307,10 @@ class LocalFileReceiveTargets(
         override val fileName: String = offeredName
         private var stream: FileOutputStream? = null
         private var finished = false
+        private var committedPath: String? = null
+
+        override val savedLocation: String?
+            get() = committedPath
 
         override fun open(): OutputStream {
             val output = FileOutputStream(partial, resumeOffset > 0L)
@@ -319,6 +342,7 @@ class LocalFileReceiveTargets(
                 }
                 try {
                     Files.move(partial.toPath(), candidate.toPath())
+                    committedPath = candidate.absolutePath
                     finished = true
                     return candidateName
                 } catch (_: FileAlreadyExistsException) {
