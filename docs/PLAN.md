@@ -156,11 +156,17 @@ remaining gaps and bugs).
      FileProvider cache URI, explicit buttons and auto-sync signature echo suppression; fixed
      failed-commit cleanup and `relay_paused` error mapping (`5788e76`).
    - Verified by CI run `51571566939` (commit `a2ce60e` includes `5788e76`).
-5. **Clipboard copied-file batches** - **pending** (see `docs/WINDOWS-PARITY.md`: core rules and
-   fields exist; app read/write, engine `clipboardGroup`/`clipboardLast` send, auto-accept host
-   batches and applying received files to the Android clipboard remain).
-6. **Quality labels / copyable diagnostics / rotating logs** - **pending** (tracked in
-   `docs/WINDOWS-PARITY.md`).
+5. **Clipboard copied-file batches** - **done** - core `820be98` (engine `clipboardGroup`/
+   `clipboardLast` send + auto-accept/receive groups, limits, single files-received event, JVM
+   tests); app `cfb0234` + fix `9c3ee4e` (`AndroidClipboard` URI-list read/write, serialized batch
+   send queue, saved MediaStore/FileProvider receive locations, remote files state + "Copy files
+   to phone", auto-sync files -> image -> text with signature echo suppression, explicit send
+   files-first without coercing file URIs to text; CI run `51725346101` before the follow-up fix).
+   Pending manual QA.
+6. **Quality labels / copyable diagnostics / rotating logs** - **done** - core/app `459063f`
+   (quality label on stats pill, plain-text `SessionDiagnostics` copy without echo; run
+   `51723414968`); logs `93ea1d2` + fix `1c703fc` (rotating privacy-safe app logs, SAF export in
+   Settings "Diagnostics & logs"; run `51724211965`). See `docs/WINDOWS-PARITY.md`.
 
 Acceptance: every Windows controller feature added through 2026-12-24 has either an Android
 implementation or an explicit tracked gap, and `docs/PROTOCOL.md` matches the Windows protocol.
@@ -218,6 +224,6 @@ intervals persist and reschedule; debug builds are rejected with the official-re
 - UDP hole punching for server-less P2P (shared with the Windows roadmap).
 - Audio forwarding, session recording (Windows has uncommitted `.drishtirec` WIP; tracked in
   `docs/WINDOWS-PARITY.md`), QR-code pairing from the host screen.
-- Clipboard copied-file batches, connection-quality labels + copyable diagnostics, rotating
-  privacy-safe logs (tracked in `docs/WINDOWS-PARITY.md`).
+- Windows session recording (`.drishtirec` WIP) once committed upstream; see
+  `docs/WINDOWS-PARITY.md`.
 - Linux host support in the Windows/Linux repo.

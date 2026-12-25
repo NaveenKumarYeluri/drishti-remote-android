@@ -209,19 +209,25 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     transfers. Commit `364503e`.
   - Manual QA on a real phone + Windows host for small/large round-trips, cancel leaving no
     partial files, and view-only blocking is still pending before tagging a preview release.
-- **Milestone 3.5 (Windows parity sync, 2026-12-24) mostly complete; gaps tracked in `docs/WINDOWS-PARITY.md`.**
+- **Milestone 3.5 (Windows parity sync, 2026-12-24) complete; remaining work/QA tracked in `docs/WINDOWS-PARITY.md`.**
   - Chat done: `579feaa` core (run `51557999204`), `a8ace0f` app (run `51559389931`).
   - Address book done: `d22a4e3` + test fix `45ef492` (run `51562533295`).
   - Resumable file transfers done: `853788a` core+app (run `51567030392`); cleanup fix in `5788e76`.
   - Clipboard PNG images done: core `579feaa`; app + `5788e76` in `a2ce60e` (run `51571566939`).
-  - Pending (documented in `docs/WINDOWS-PARITY.md`): clipboard copied-file batches (core rules
-    and fields exist; app read/write, engine `clipboardGroup`/`clipboardLast` send + auto-accept
-    host batches + apply received files to Android clipboard); connection quality labels and
-    copyable diagnostics; rotating privacy-safe logs. Known limitations/bugs are listed there
-    (resumable final copy no progress/double I/O, resume hashing delay, host clipboard batches
-    treated as normal offers, saved-device ids include relay URL, top-bar crowding, untested
-    Android framework paths).
-  - Manual QA for Milestones 3 and 3.5 on a real phone + Windows host is still pending.
+  - Clipboard copied-file batches done: core `820be98` + parameter-order fix `459f895`, app
+    `cfb0234` + fix `9c3ee4e` (green run `51725346101` verified core/app `cfb0234`); URI-list
+    clipboard read/write, engine group send/auto-accept
+    and limits, serialized send queue, MediaStore/FileProvider receive locations, auto-sync
+    files -> image -> text with signature echo suppression, "Copy files to phone", view-only
+    blocking, JVM engine tests.
+  - Connection quality labels + copyable diagnostics done: `459063f` (run `51723414968`); stats
+    pill quality thresholds and plain-text `SessionDiagnostics` copy without host echo.
+  - Rotating privacy-safe logs + SAF export done: `93ea1d2` + fix `1c703fc` (run `51724211965`);
+    `filesDir/logs` 5 x 512 KB, Settings "Diagnostics & logs" export card, privacy-reviewed entries.
+  - Known limitations/bugs are listed in `docs/WINDOWS-PARITY.md` (resumable final copy no
+    progress/double I/O, resume hashing delay, clipboard URI paste caveats, saved-device ids include
+    relay URL, top-bar crowding, untested Android framework paths).
+  - Manual QA for Milestones 2, 3 and 3.5 on a real phone + Windows host is still pending.
 - **Milestone 4 (auto-update from GitHub Releases) implementation complete.**
   - Green CI on `main`: run `51722656533` (commit `9bd4c57`) - `:core:test`,
     `:app:assembleDebug`, `:app:testDebugUnitTest`, `:app:lintDebug`, debug APK.
@@ -237,12 +243,11 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Mirrors Windows `7f186a3` (commits `aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`). No protocol
     changes. Manual QA on a real tagged release (including install over older signed release and
     debug-key rejection) is still pending.
-- **Next:** finish the tracked Windows parity gaps (clipboard copied files, connection
-  quality/copyable diagnostics, rotating privacy-safe logs), and mirror Windows session recording
-  once the uncommitted `.drishtirec` WIP is committed/released upstream. Manual QA for Milestones
-  2, 3, 3.5 and 4 remains pending. See `docs/PLAN.md`, `docs/UPDATES.md`, and
-  `docs/WINDOWS-PARITY.md`. Re-check the Windows sibling repo each sync (Windows `main` was at
-  `7f186a3`; uncommitted session-recording work there has no wire-protocol delta yet).
+- **Next:** mirror Windows session recording once the uncommitted `.drishtirec` WIP is
+  committed/released upstream, and complete manual QA for Milestones 2, 3, 3.5 and 4. See
+  `docs/PLAN.md`, `docs/UPDATES.md`, and `docs/WINDOWS-PARITY.md`. Re-check the Windows sibling
+  repo each sync (Windows `main` was at `7f186a3`; uncommitted session-recording work there has
+  no wire-protocol delta yet).
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

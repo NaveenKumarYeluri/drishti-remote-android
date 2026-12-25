@@ -27,53 +27,41 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
 | View-only sessions (request, host/controller enforcement, UI badges) | Done | Milestones 2 + 3; chat allowed, input/clipboard text+image/files/transfer blocked in view-only. |
 | Resumable file transfers both directions (`7a676fc`) | Done | `853788a`, fixes `5788e76`. `resumeKey` SHA-256 hex, `resumeOffset` seeking, `.drishti-partials` core targets, app-private `filesDir/transfer-partials` Android staging, final unique naming at commit, 14-day pruning, preserve on cancel/teardown, delete on protocol/write errors, viewer resume percentage/toasts. Pending manual QA. |
 | Clipboard PNG images (`a7675b5`, part 1) | Done | Core packet kind 5 + `ClipboardRules` (`579feaa`); app read/write PNG <= 12 MiB via cache FileProvider URI, explicit Send phone image / Copy image to phone, auto-sync signature echo suppression (`a2ce60e`). Pending manual QA. |
-| Clipboard copied-file batches (`a7675b5`, part 2) | **Pending** | Core fields and `ClipboardRules` validation/signatures exist, but app does not read/write clipboard file lists and `FileTransferEngine` does not send `clipboardGroup`/`clipboardLast` or auto-accept host batches. See "Pending feature details" below. |
+| Clipboard copied-file batches (`a7675b5`, part 2) | Done (manual QA pending) | Core `820be98`: `FileTransferEngine.send(..., clipboardGroup, clipboardLast)` enforces clipboard limits, host `host_file_start` batches auto-accept without prompts, track 8-file/32 MiB group limits, suppress per-file progress/events and emit `ClipboardFilesReceived` after the last file commits; JVM tests mirror Windows `ClipboardSyncIntegrationTests`. App `cfb0234`, fix `9c3ee4e`: `AndroidClipboard.readFileBatch`/`writeUris` URI-list clipboard support, serialized send queue batches, saved MediaStore/FileProvider locations reported by receive targets, remote clipboard state + "Copy files to phone", auto-sync listener files -> image -> text with `filesSignature` echo suppression, explicit "Send phone clipboard" files-first without coercing file URIs to text, view-only blocking. File names/size limits match Windows; pending manual QA. Checked in CI run `51725346101`; follow-up fix run recorded in `AGENTS.md`. |
 | Encrypted in-session chat (`3d8af09`) | Done | Core `ChatRules` + `chat`/`chatText` + validated `ControllerSession.chatMessages`/`sendChat` (`579feaa`); app ephemeral transcript (max 200, never persisted), unread badge/toast, viewer panel with focus isolation, allowed in view-only (`a8ace0f`). Pending manual QA. |
 | Address book groups, favorites, search, filters, custom names, per-device relay URLs (`877500f`) | Done | `d22a4e3`, test fix `45ef492`. Saved device `group` (32 chars), name/relay limits, search across name/target/group/relay URL, All/Favorites/groups/Ungrouped chips, Windows-style sort, edit dialog, connect preserves custom name/group/favorite/relay override. See known differences below. |
 | Relay pause mode + error mapping (`82f87a2`, `48b451c`) | Controller side done | Host-side local relay controls are Windows-only. Android `ConnectErrors` maps `relay_paused` to a user message (`5788e76`). |
 | Local direct address display (`95b9c87`, `0dbe35e`) | Not applicable | Host-only information on the Windows "This PC" page. |
 | Local relay helper / beginner relay guide / bundled relay in release zip (`6445171`, `fb760c4`, `19cc933`) | Not applicable | Android is a controller only; no bundled relay or server controls. |
-| Connection quality labels + copyable session diagnostics | **Pending** | Android stats pill shows resolution/fps/kbps/ping only. Add quality labels (Excellent <=40 ms, Good <=100, Fair <=200, Poor) and a copy-diagnostics action (plain-text report with app version, host, route, auth mode, quality, stream, stats, duration, close reason); copying diagnostics must not sync to the host clipboard (set applied signature). |
-| Rotating privacy-safe app logs / export | **Pending** | Android has no diagnostics log yet. Follow Windows rules: never log passwords, one-time codes, SRP material, clipboard/chat contents, screen content or file bytes. |
+| Connection quality labels + copyable session diagnostics | Done | `459063f` (run `51723414968`). Core `ConnectionQualityRules` thresholds Excellent <= 40 ms, Good <= 100, Fair <= 200, Poor; viewer stats pill shows the quality label; Diagnostics control writes a plain-text `SessionDiagnostics` report (app version, host, route, auth mode, quality, stream, stats, duration, close reason) to the local clipboard and records `textSignature` so it never echoes to the host. |
+| Rotating privacy-safe app logs / export | Done | `93ea1d2`, fix `1c703fc` (run `51724211965`). App-private `filesDir/logs`, 5 files x 512 KB, timestamped single-line UTF-8 entries with control-char flattening and message caps; `AppLog` used for session connect/failure/ended metadata, startup and update lifecycle events; never logs passwords, one-time codes, SRP material, clipboard/chat contents, screen content or file bytes. Settings "Diagnostics & logs" card shows the folder path and exports via SAF `CreateDocument("text/plain")` as `drishti-logs-yyyyMMdd-HHmmss.txt`. |
 | Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
 | Session recording (`.drishtirec`) | **Pending (Windows WIP)** | Uncommitted Windows work as of 2026-12-25: `SessionRecording.cs` (`DRIREC01` container with metadata/frame/footer records, partial `.part` staging), default folder `Videos\DrishtiRemote\Recordings`, viewer record toggle/indicator, recordings list/player view models and `RecordingWindow`. Wait until it is committed/released upstream and the file format is stable before mirroring on Android (likely replay of recorded JPEG frames locally with saved-file list/player). |
 
-## Pending feature details
+## Feature details and follow-ups
 
-### Clipboard copied files
+### Clipboard copied files implementation notes
 
-Already available in core: `ClipboardRules.MaxFiles = 8`, `MaxFileBytes = 16 MiB`,
-`MaxFilesTotalBytes = 32 MiB`, `validateFileCandidates`, `tryValidateLocalFiles`,
-`filesSignature`; `ControlMessage` fields `clipboardGroup`/`clipboardLast`; tests in
-`ClipboardRulesTests`.
-
-Remaining work:
-
-1. **Android clipboard snapshot**: read `ClipData` URIs (`content://` items) from the local
-   clipboard, query `OpenableColumns.DISPLAY_NAME`/`SIZE`, validate count/per-file/total limits,
-   and build `ContentUriFileSource` entries. Keep precedence files -> image -> text like Windows.
-   Signature = `ClipboardRules.filesSignature(uriStrings)`.
-2. **Send to host**: extend `FileTransferEngine.send(...)` with `clipboardGroup: UUID? = null`
-   and `clipboardLast: Boolean = false`, include the fields only when a group is set, and have
-   the app send the batch sequentially through the existing send queue; hold the per-batch gate
-   so a second clipboard batch does not race. Host applies files to its clipboard after the last
-   file completes.
-3. **Receive from host**: in `FileTransferEngine.handleHostFileStart`, parse/validate
-   `clipboardGroup` (GUID) and size <= 16 MiB, track per-group count/byte limits (8 files / 32
-   MiB), auto-accept clipboard batches without showing `FileTransferOffer`, suppress per-file
-   progress/completion toasts, and emit one files-received result after the final file commits.
-   Failed/rejected/cancelled files clear the pending group without deleting earlier saved files;
-   view-only keeps rejecting. Tests should mirror Windows `ClipboardSyncIntegrationTests`
-   (auto-accept, limit rejection, last-file completion, cancel clears group).
-4. **Apply to Android clipboard**: keep the saved content URIs from receive targets (MediaStore
-   `content://media/.../downloads/...` on API 29+; FileProvider URIs backed by the saved file on
-   API 26-28). Build `ClipData` with one URI item per file (`ClipData.newUri` + `addItem`) and set
-   `ClipDescription` MIME `text/uri-list`/each file MIME as Android expects; only set the
-   clipboard after the last file of the group completes. Record `filesSignature` as applied to
-   avoid echoing back. In auto-sync, listen for local copied files and send them like images.
-5. **Echo suppression + view-only**: reuse the existing `ClipboardSyncState` signature tracker;
-   ensure the `OnPrimaryClipChangedListener` triggers on URI-list clips (Android 10+ restricts
-   background clipboard reads, so only auto-sync while the viewer is in the foreground).
+- `ClipboardRules`: `MAX_FILES = 8`, `MAX_FILE_BYTES = 16 MiB`, `MAX_FILES_TOTAL_BYTES = 32 MiB`,
+  `validateFileCandidates`, `tryValidateLocalFiles`, `filesSignature`; `ControlMessage` carries
+  `clipboardGroup`/`clipboardLast` (`ClipboardRulesTests` covers validation/signatures).
+- Engine (`820be98`): sending a clipboard batch includes `clipboardGroup`/`clipboardLast` only on
+  `file_start`, suppresses per-file progress/completion/cancel/failure events, and rejects an
+  all-zero group or files over 16 MiB. Receiving validates the GUID and per-file/group limits,
+  auto-accepts without emitting `FileTransferOffer`/pending offer, suppresses per-file events, and
+  emits `ClipboardFilesReceived(locations)` once after the final file commits; reject/cancel/fail
+  clear the group without deleting earlier saved files. Tests in `FileTransferEngineTests`.
+- App (`cfb0234`, `9c3ee4e`): local clipboard snapshots prefer `content://` file URIs (validated
+  via `ClipboardRules`) then images then text; explicit "Send phone clipboard" also sends files
+  first and plain-text reads skip URI-only items so copied file bytes are never coerced to text.
+  Send queue items carry whole batches with one group UUID so files transfer serially and failures
+  stop the rest of that batch with one "Clipboard files not synced: ..." notice. Receive targets expose saved locations (MediaStore
+  `content://media/.../downloads/...` on API 29+, cache/external FileProvider URIs on API 26-28),
+  `SessionViewModel` stores `remoteClipboardFiles` and emits `clipboardFilesEvents`, and the viewer
+  applies a URI-list `ClipData` (with `text/uri-list` + file MIME types) when auto-sync is on or via
+  "Copy files to phone", recording `filesSignature` to suppress echo. Auto-sync listens only while
+  the viewer is in the foreground (Android 10+ background clipboard read restriction) and remains
+  opt-in. View-only blocks sending/receiving clipboard files like other clipboard formats.
 
 ### Session recording (Windows uncommitted WIP)
 
@@ -92,7 +80,6 @@ Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a
 
 ### Other follow-ups from Windows
 
-- `ConnectionQualityRules` equivalent and diagnostics report/copy action (see matrix).
 - Host chat has an unread count and ephemeral transcript; Android matches the controller side.
   Android does not need host-side transcript storage.
 - Updater parity note: Android's manual "Check now" runs in the ViewModel with immediate status
@@ -116,10 +103,13 @@ Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a
    streams must be re-openable. `ContentUriFileSource` opens a fresh stream for hashing and
    sending. Future: cache the key per URI + size/mtime (when available), and expose a
    preparing/hashing state in the UI.
-3. **Host clipboard-file batches are not recognized yet**: `host_file_start` offers carrying
-   `clipboardGroup` are currently treated as ordinary file offers (prompt per file) and
-   `clipboardLast` is ignored. This is protocol-compatible with legacy controllers but not full
-   parity; fix together with pending copied-file sync above.
+3. **Clipboard file copy URI grants**: clipboard copied files received from the host are published
+   back with their saved MediaStore download URIs (API 29+) or external-storage FileProvider URIs
+   (API 26-28, requires `file_paths.xml` `<external-path name="downloads" path="Download/DrishtiRemote/">`).
+   On some Android versions other apps pasting a MediaStore download URI may still need storage or
+   MediaStore access; verify on-device during clipboard file QA. Received clipboard-file failures
+   are intentionally silent after the group is cleared (matching Windows); the partial file is
+   deleted and later files in the batch are not applied.
 4. **Android 8-9 receive permission**: API 26-28 requires `WRITE_EXTERNAL_STORAGE` granted at
    accept time; denial leaves the offer unaccepted (timeout/decline). Consider an app-specific
    Downloads fallback or a clearer error if permission is permanently denied. API 29+ needs no
@@ -136,17 +126,18 @@ Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a
 7. **Viewer top bar crowding**: host info + Keys + Chat + Disconnect can squeeze the host label
    on narrow phones. Polish later with a compact overflow/menu or icons.
 8. **Transfer notice stream reused for chat**: `SessionViewModel.transferMessages` now emits both
-   transfer results and "New chat message from ..." notices; rename/split to `notices` when
-   touching that code to avoid confusion.
-9. **Clipboard image auto-sync relies on foreground clipboard access**: Android 10+ restricts
+   transfer results, clipboard-file failure notices and "New chat message from ..." notices;
+   rename/split to `notices` when touching that code to avoid confusion.
+9. **Clipboard auto-sync relies on foreground clipboard access**: Android 10+ restricts
    background clipboard reads; the listener only works while the viewer is active, which matches
-   the app's foreground-only session model. Image reading/PNG re-encoding runs on
-   `Dispatchers.IO`; very large source images (>64 MiB) are skipped.
+   the app's foreground-only session model. File snapshots and image reading/PNG re-encoding run
+   on `Dispatchers.IO`; very large source images (>64 MiB) or batches outside clipboard limits are
+   skipped (and fall through to image/text like Windows).
 10. **No lint/test coverage for AndroidReceiveTargets / AndroidClipboard**: these depend on
     Android framework APIs (MediaStore, FileProvider, Bitmap). Pure helpers
     (`TransferFileNames`, `ClipboardRules`, `ChatRules`, `AddressBookRules`, engine, protocol) are
-    JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths and
-    clipboard images.
+    JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths,
+    FileProvider URI grants and clipboard images/files.
 
 ## Manual QA checklist before the next preview tag
 
@@ -156,6 +147,13 @@ Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a
   than 14 days are pruned.
 - Clipboard text and PNG images both directions (explicit and auto-sync), echo suppression, and
   view-only blocking.
+- Clipboard copied-file batches both directions (1 file and multiple files, up to limits; >8 files
+  or >16 MiB/32 MiB skipped with Windows-matching messages), auto-sync precedence files -> image ->
+  text, echo suppression after applied files, "Copy files to phone", pasting received files into
+  another app, API 26-28 FileProvider locations and API 29+ MediaStore locations, view-only
+  blocking, and cancel/failure leaving earlier batch files saved without applying the batch.
+- Connection quality label thresholds on the stats pill and Copy diagnostics not syncing to the
+  host clipboard; logs export from Settings, rotation/retention, privacy review of log contents.
 - In-session chat in normal and view-only sessions, multi-line text, 2000-char limit, unread badge,
   focus isolation (typing in chat must not send remote keys).
 - Address book: groups, search, filters, favorite, edit custom name/group/relay, reconnect
