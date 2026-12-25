@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import dev.drishti.core.protocol.FileTransferRules
 import dev.drishti.core.transfer.FileTransferTarget
 import dev.drishti.core.transfer.LocalFileReceiveTargets
@@ -183,7 +184,40 @@ object AndroidReceiveTargets {
         return try {
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             val directory = File(downloads, FOLDER_NAME)
-            LocalFileReceiveTargets(directory).create(safeName, resumeKey = null, expectedSize = 0L)
+            val delegate = LocalFileReceiveTargets(directory)
+                .create(safeName, resumeKey = null, expectedSize = 0L)
+                ?: return null
+            val appContext = context.applicationContext
+            object : FileTransferTarget {
+                private var location: String? = null
+
+                override val fileName: String
+                    get() = delegate.fileName
+                override val resumeOffset: Long
+                    get() = delegate.resumeOffset
+                override val savedLocation: String?
+                    get() = location
+
+                override fun open(): OutputStream = delegate.open()
+
+                override fun commit(): String {
+                    val savedName = delegate.commit()
+                    location = try {
+                        FileProvider.getUriForFile(
+                            appContext,
+                            "${appContext.packageName}.fileprovider",
+                            File(directory, savedName),
+                        ).toString()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    return savedName
+                }
+
+                override fun abort(preservePartial: Boolean) {
+                    delegate.abort(preservePartial)
+                }
+            }
         } catch (_: Exception) {
             null
         }
@@ -215,6 +249,10 @@ object AndroidReceiveTargets {
         override val fileName: String = offeredName
         private var stream: FileOutputStream? = null
         private var finished = false
+        private var location: String? = null
+
+        override val savedLocation: String?
+            get() = location
 
         override fun open(): OutputStream {
             val output = FileOutputStream(partial, resumeOffset > 0L)
@@ -244,6 +282,7 @@ object AndroidReceiveTargets {
                     }
                 }
                 val savedName = finalTarget.commit()
+                location = finalTarget.savedLocation
                 finished = true
                 try {
                     partial.delete()
@@ -291,6 +330,9 @@ object AndroidReceiveTargets {
     ) : FileTransferTarget {
         private var stream: OutputStream? = null
         private var finished = false
+
+        override val savedLocation: String?
+            get() = if (finished) uri.toString() else null
 
         override fun open(): OutputStream {
             val output = resolver.openOutputStream(uri, "w")

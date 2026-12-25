@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.view.KeyEvent
 import android.widget.Toast
@@ -139,6 +140,7 @@ fun ViewerScreen(
     val viewerFocus = remember { FocusRequester() }
     val remoteClipboard by sessionViewModel.remoteClipboard.collectAsStateWithLifecycle()
     val remoteClipboardImage by sessionViewModel.remoteClipboardImage.collectAsStateWithLifecycle()
+    val remoteClipboardFiles by sessionViewModel.remoteClipboardFiles.collectAsStateWithLifecycle()
     val appContext = LocalContext.current.applicationContext
     val clipboardScope = rememberCoroutineScope()
     val clipboardManager = remember(appContext) {
@@ -300,6 +302,29 @@ fun ViewerScreen(
     }
 
     LaunchedEffect(sessionViewModel) {
+        sessionViewModel.clipboardFilesEvents.collect { locations ->
+            if (latestInteractive && latestClipboardSupported && latestAutoSync) {
+                val uris = locations.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+                if (uris.isNotEmpty()) {
+                    clipboardSync.lastAppliedSignature = ClipboardRules.filesSignature(locations)
+                    val written = AndroidClipboard.writeUris(appContext, uris)
+                    if (written) {
+                        val message = if (locations.size == 1) {
+                            val name = withContext(Dispatchers.IO) {
+                                AndroidClipboard.fileDisplayName(appContext, uris.first())
+                            }
+                            "Clipboard file received: $name"
+                        } else {
+                            "Clipboard files received: ${locations.size}"
+                        }
+                        Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(sessionViewModel) {
         sessionViewModel.transferMessages.collect { message ->
             Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
@@ -310,6 +335,19 @@ fun ViewerScreen(
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
             if (enabled) {
                 clipboardScope.launch {
+                    val files = withContext(Dispatchers.IO) {
+                        AndroidClipboard.readFileBatch(appContext)
+                    }
+                    if (files != null) {
+                        val signature = files.signature
+                        if (signature != clipboardSync.lastAppliedSignature &&
+                            signature != clipboardSync.lastSentSignature
+                        ) {
+                            clipboardSync.lastSentSignature = signature
+                            sessionViewModel.setClipboardFiles(files.uris)
+                        }
+                        return@launch
+                    }
                     val image = withContext(Dispatchers.IO) {
                         AndroidClipboard.readImagePng(appContext)
                     }
@@ -433,9 +471,30 @@ fun ViewerScreen(
                     clipboardAutoSync = settings.clipboardAutoSync,
                     remoteClipboard = remoteClipboard,
                     remoteClipboardImage = remoteClipboardImage,
+                    remoteClipboardFiles = remoteClipboardFiles,
                     clipboardSupported = clipboardSupported,
                     onAutoSyncChange = settingsViewModel::setClipboardAutoSync,
                     onRequestClipboard = sessionViewModel::requestClipboard,
+                    onCopyFilesToPhone = {
+                        val locations = remoteClipboardFiles
+                        if (!locations.isNullOrEmpty()) {
+                            val uris = locations.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+                            if (uris.isNotEmpty()) {
+                                clipboardSync.lastAppliedSignature =
+                                    ClipboardRules.filesSignature(locations)
+                                val written = AndroidClipboard.writeUris(appContext, uris)
+                                Toast.makeText(
+                                    appContext,
+                                    if (written) {
+                                        "Copied PC clipboard files to phone"
+                                    } else {
+                                        "Could not copy files to phone"
+                                    },
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
                     onSendPhoneClipboard = {
                         val text = AndroidClipboard.read(appContext)
                         if (text.isNullOrEmpty()) {
@@ -578,9 +637,11 @@ private fun ConnectedOverlay(
     clipboardAutoSync: Boolean,
     remoteClipboard: String?,
     remoteClipboardImage: ByteArray?,
+    remoteClipboardFiles: List<String>?,
     clipboardSupported: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     onRequestClipboard: () -> Unit,
+    onCopyFilesToPhone: () -> Unit,
     onSendPhoneClipboard: () -> Unit,
     onSendPhoneImage: () -> Unit,
     onCopyClipboardToPhone: () -> Unit,
@@ -811,9 +872,11 @@ private fun ConnectedOverlay(
                 clipboardAutoSync = clipboardAutoSync,
                 remoteClipboard = remoteClipboard,
                 remoteClipboardImage = remoteClipboardImage,
+                remoteClipboardFiles = remoteClipboardFiles,
                 clipboardSupported = clipboardSupported,
                 onAutoSyncChange = onAutoSyncChange,
                 onRequestClipboard = onRequestClipboard,
+                onCopyFilesToPhone = onCopyFilesToPhone,
                 onSendPhoneClipboard = onSendPhoneClipboard,
                 onSendPhoneImage = onSendPhoneImage,
                 onCopyClipboardToPhone = onCopyClipboardToPhone,
@@ -1096,9 +1159,11 @@ private fun StreamControlsPanel(
     clipboardAutoSync: Boolean,
     remoteClipboard: String?,
     remoteClipboardImage: ByteArray?,
+    remoteClipboardFiles: List<String>?,
     clipboardSupported: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     onRequestClipboard: () -> Unit,
+    onCopyFilesToPhone: () -> Unit,
     onSendPhoneClipboard: () -> Unit,
     onSendPhoneImage: () -> Unit,
     onCopyClipboardToPhone: () -> Unit,
@@ -1216,6 +1281,8 @@ private fun StreamControlsPanel(
                 }
                 Text(
                     text = when {
+                        !remoteClipboardFiles.isNullOrEmpty() ->
+                            "PC clipboard: Files (${remoteClipboardFiles.size})"
                         remoteClipboardImage != null ->
                             "PC clipboard: Image (${SessionFormat.bytes(remoteClipboardImage.size.toLong())})"
                         remoteClipboard.isNullOrEmpty() -> "PC clipboard not fetched yet"
@@ -1239,6 +1306,11 @@ private fun StreamControlsPanel(
                     if (remoteClipboardImage != null) {
                         OutlinedButton(onClick = onCopyImageToPhone) {
                             Text("Copy image to phone")
+                        }
+                    }
+                    if (!remoteClipboardFiles.isNullOrEmpty()) {
+                        OutlinedButton(onClick = onCopyFilesToPhone) {
+                            Text("Copy files to phone")
                         }
                     }
                     OutlinedButton(onClick = onSendPhoneClipboard) {

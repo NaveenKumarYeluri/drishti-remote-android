@@ -186,6 +186,15 @@ class SessionViewModel(
     )
     val clipboardImageEvents: SharedFlow<ByteArray> = _clipboardImageEvents.asSharedFlow()
 
+    private val _remoteClipboardFiles = MutableStateFlow<List<String>?>(null)
+    val remoteClipboardFiles: StateFlow<List<String>?> = _remoteClipboardFiles.asStateFlow()
+
+    private val _clipboardFilesEvents = MutableSharedFlow<List<String>>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val clipboardFilesEvents: SharedFlow<List<String>> = _clipboardFilesEvents.asSharedFlow()
+
     private val _latencyMs = MutableStateFlow<Long?>(null)
     val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
 
@@ -220,7 +229,7 @@ class SessionViewModel(
     private var transferScope: CoroutineScope? = null
     private var transferCollectorJob: Job? = null
     private var sendQueueJob: Job? = null
-    private var sendQueueChannel: Channel<FileTransferSource>? = null
+    private var sendQueueChannel: Channel<SendQueueItem>? = null
     private var active: ActiveConnection? = null
     private var streamStats = StreamStats()
     private var lastRequest: ConnectRequest? = null
@@ -345,6 +354,27 @@ class SessionViewModel(
         }
     }
 
+    /**
+     * Sends a validated copied-file batch to the host through the serialized file-send queue so the
+     * files reach the host clipboard in order and a second batch cannot interleave with it.
+     */
+    fun setClipboardFiles(uris: List<Uri>) {
+        val current = active ?: return
+        if (current.info.viewOnly || !current.info.supportsClipboard) {
+            return
+        }
+        if (!current.info.supportsFileTransfer) {
+            _transferMessages.tryEmit("File transfer is not supported by this session.")
+            return
+        }
+        val unique = uris.distinct()
+        if (unique.isEmpty()) {
+            return
+        }
+        val channel = sendQueueChannel ?: return
+        channel.trySend(SendQueueItem.ClipboardBatch(UUID.randomUUID(), unique))
+    }
+
     /** Sends a stream preset to the host and remembers it as the default for future sessions. */
     fun applyStreamDefaults(defaults: StreamDefaults) {
         val normalized = defaults.normalized()
@@ -402,7 +432,7 @@ class SessionViewModel(
         if (uris.isEmpty()) {
             return
         }
-        uris.forEach { uri -> channel.trySend(ContentUriFileSource(appContext, uri)) }
+        uris.forEach { uri -> channel.trySend(SendQueueItem.Single(ContentUriFileSource(appContext, uri))) }
     }
 
     /** Cancels the active outgoing file send; queued files continue afterwards. */
@@ -506,17 +536,42 @@ class SessionViewModel(
         )
         transferEngine = engine
 
-        val channel = Channel<FileTransferSource>(Channel.UNLIMITED)
+        val channel = Channel<SendQueueItem>(Channel.UNLIMITED)
         sendQueueChannel = channel
         sendQueueJob = scope.launch {
-            for (source in channel) {
+            for (item in channel) {
                 if (transferEngine !== engine) {
                     break
                 }
-                val outcome = engine.send(source)
-                if (!outcome.success && !outcome.canceled) {
-                    outcome.errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
-                        _transferMessages.tryEmit(message)
+                when (item) {
+                    is SendQueueItem.Single -> {
+                        val outcome = engine.send(item.source)
+                        if (!outcome.success && !outcome.canceled) {
+                            outcome.errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                                _transferMessages.tryEmit(message)
+                            }
+                        }
+                    }
+
+                    is SendQueueItem.ClipboardBatch -> {
+                        for ((index, uri) in item.uris.withIndex()) {
+                            if (transferEngine !== engine) {
+                                break
+                            }
+                            val outcome = engine.send(
+                                source = ContentUriFileSource(appContext, uri),
+                                clipboardGroup = item.group,
+                                clipboardLast = index == item.uris.lastIndex,
+                            )
+                            if (!outcome.success) {
+                                if (!outcome.canceled) {
+                                    val detail = outcome.errorMessage?.takeIf { it.isNotBlank() }
+                                        ?: "The connection was lost."
+                                    _transferMessages.tryEmit("Clipboard files not synced: $detail")
+                                }
+                                break
+                            }
+                        }
                     }
                 }
             }
@@ -594,6 +649,14 @@ class SessionViewModel(
                 )
             }
 
+            is FileTransferEvent.ClipboardFilesReceived -> {
+                val locations = event.locations
+                _remoteClipboard.value = null
+                _remoteClipboardImage.value = null
+                _remoteClipboardFiles.value = locations
+                _clipboardFilesEvents.tryEmit(locations)
+            }
+
             else -> Unit
         }
     }
@@ -605,6 +668,7 @@ class SessionViewModel(
         _selectedDisplay.value = 0
         _remoteClipboard.value = null
         _remoteClipboardImage.value = null
+        _remoteClipboardFiles.value = null
         chatOpen = false
         _chat.value = ChatTranscriptState()
         _chatError.value = null
@@ -841,6 +905,7 @@ class SessionViewModel(
                 session.clipboard.collect { text ->
                     _remoteClipboard.value = text
                     _remoteClipboardImage.value = null
+                    _remoteClipboardFiles.value = null
                     _clipboardEvents.tryEmit(text)
                 }
             }
@@ -848,6 +913,7 @@ class SessionViewModel(
                 session.clipboardImages.collect { png ->
                     _remoteClipboardImage.value = png
                     _remoteClipboard.value = null
+                    _remoteClipboardFiles.value = null
                     _clipboardImageEvents.tryEmit(png)
                 }
             }
@@ -1032,6 +1098,11 @@ class SessionViewModel(
         val startedAt: Long,
         val targetLabel: String,
     )
+
+    private sealed interface SendQueueItem {
+        data class Single(val source: FileTransferSource) : SendQueueItem
+        data class ClipboardBatch(val group: UUID, val uris: List<Uri>) : SendQueueItem
+    }
 
     companion object {
         private const val STATS_TICK_MS = 500L
