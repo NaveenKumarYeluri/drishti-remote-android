@@ -33,8 +33,18 @@ object AndroidClipboard {
             if (clip.itemCount == 0) {
                 return null
             }
-            val text = clip.getItemAt(0).coerceToText(context)?.toString() ?: return null
-            if (text.isEmpty()) null else text.take(ClipboardText.MAX_CHARS)
+            for (index in 0 until clip.itemCount) {
+                val item = clip.getItemAt(index)
+                // Never coerce URI-only items: that would read a copied file's bytes as text.
+                if (item.uri != null && item.text == null && item.htmlText == null && item.intent == null) {
+                    continue
+                }
+                val text = item.coerceToText(context)?.toString() ?: continue
+                if (text.isNotEmpty()) {
+                    return text.take(ClipboardText.MAX_CHARS)
+                }
+            }
+            null
         } catch (_: Exception) {
             null
         }

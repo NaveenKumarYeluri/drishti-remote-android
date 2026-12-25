@@ -496,13 +496,28 @@ fun ViewerScreen(
                         }
                     },
                     onSendPhoneClipboard = {
-                        val text = AndroidClipboard.read(appContext)
-                        if (text.isNullOrEmpty()) {
-                            Toast.makeText(appContext, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
-                        } else {
-                            clipboardSync.lastSentSignature = ClipboardRules.textSignature(text)
-                            sessionViewModel.setClipboard(text)
-                            Toast.makeText(appContext, "Sent to PC clipboard", Toast.LENGTH_SHORT).show()
+                        clipboardScope.launch {
+                            val files = withContext(Dispatchers.IO) {
+                                AndroidClipboard.readFileBatch(appContext)
+                            }
+                            if (files != null) {
+                                clipboardSync.lastSentSignature = files.signature
+                                sessionViewModel.setClipboardFiles(files.uris)
+                                Toast.makeText(
+                                    appContext,
+                                    "Sending clipboard files to PC",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                return@launch
+                            }
+                            val text = withContext(Dispatchers.IO) { AndroidClipboard.read(appContext) }
+                            if (text.isNullOrEmpty()) {
+                                Toast.makeText(appContext, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
+                            } else {
+                                clipboardSync.lastSentSignature = ClipboardRules.textSignature(text)
+                                sessionViewModel.setClipboard(text)
+                                Toast.makeText(appContext, "Sent to PC clipboard", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onSendPhoneImage = {
