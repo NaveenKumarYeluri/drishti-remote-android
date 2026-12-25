@@ -166,24 +166,42 @@ Acceptance: every Windows controller feature added through 2026-12-24 has either
 implementation or an explicit tracked gap, and `docs/PROTOCOL.md` matches the Windows protocol.
 Manual device QA for all Milestone 3 and 3.5 features remains pending before the next release.
 
-## Milestone 4 - Auto-update from GitHub Releases
+## Milestone 4 - Auto-update from GitHub Releases (implementation complete; manual release QA pending)
 
-1. **Update checker** (`feat(app): check GitHub releases for updates`)
-   - Releases API client, channel filter (stable/beta), versionCode comparison, changelog parsing,
-     checksum asset selection; no personal data sent.
-2. **Update preferences and scheduler** (`feat(app): schedule update checks daily, weekly, monthly or custom days`)
-   - WorkManager periodic unique work + launch-time catch-up, DataStore prefs, notification channel.
-3. **Download and verify** (`feat(app): download update APK and verify SHA-256`)
-   - OkHttp download to cache, checksum verification, APK metadata check (package, versionCode,
-     signer), cleanup of old files.
-4. **Installer and updates UI** (`feat(app): install updates in place with PackageInstaller`)
-   - `REQUEST_INSTALL_PACKAGES` flow, `PackageInstaller` session, pending-user-action intent,
-     status mapping, Updates screen (check now, download, install, skip, last checked).
-5. **Update settings UI** (`feat(app): add update settings with frequency and channel controls`)
+Mirrors the Windows opt-in updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`);
+automatic checks are off by default, manual "Check now" always works. No protocol changes.
 
-Acceptance: a newer tag published on GitHub is detected on schedule, verified, and installs in
-place over the previous release with data intact; daily/weekly/monthly/custom intervals persist and
-reschedule correctly.
+1. **Update rules and release selection** (`feat(app): add update version, rules and GitHub release selection`) - **done**
+   - Pure `UpdateVersion` SemVer parsing/ordering + `versionCode` scheme, `UpdateRules` schedule
+     (opt-in, daily/weekly/monthly/custom 1..365), checksum parsing, HTTPS GitHub asset URL checks,
+     SHA-256 helper; `GitHubReleaseParser` selects highest verified release (draft/prerelease/beta,
+     APK + `.sha256` assets only, size caps, skip-version, notes truncation) with friendly errors.
+   - JVM tests in `UpdateRulesTests`; `UpdatePreferences.autoUpdateEnabled` default now `false`.
+   - Commit `7fab65f`.
+2. **Runtime layer** (`feat(app): add GitHub update service, verified download and installer`) - **done**
+   - `GitHubUpdateService` (public Releases API, no credentials/IDs, 403/429/rate-limit/timeout/
+     malformed error mapping), `UpdateApkDownloader` (streamed `cacheDir/updates/<code>.apk.part`,
+     size cap, checksum verification, staging store, 24h stale partial pruning),
+     `UpdateApkVerifier` (package name, versionCode gates, signing cert match API 26-27
+     `GET_SIGNATURES` / API 28+ `GET_SIGNING_CERTIFICATES`), `UpdateInstaller` + exported=false
+     `UpdateInstallReceiver` (PackageInstaller session, mutable PendingIntent on Android 12+,
+     pending-user-action intent, friendly failure mapping), `UpdateNotifications` (`updates`
+     channel), `UpdateScheduler`/`UpdateCheckWorker`/`UpdateDownloadWorker` (opt-in unique periodic
+     work, launch catch-up, connected/unmetered constraints, auto-download).
+   - Commit `1bf42d1`; receiver extra fix `fa3abdc`.
+3. **Updates settings UI and wiring** (`feat(app): add updates settings card and startup wiring`) - **done**
+   - `SettingsViewModel` + `UpdateGateway` seam (`AndroidUpdateGateway` production, fake in tests):
+     installed version, last check, automatic-check toggle, schedule/custom-days field, beta
+     channel, auto-download, metered downloads, Check now, verified download progress/cancel,
+     Install/Skip, unknown-sources permission guidance, installed/staged/settings state.
+   - `SettingsScreen` Updates card; `MainActivity` creates the gateway, cleans cache and syncs the
+     scheduler on preference changes; update notifications open Settings via `DrishtiRoot`.
+   - ViewModel tests in `SettingsViewModelUpdateTests`; test fixes `9bd4c57`.
+
+Acceptance (manual QA pending on a real tagged release): a newer tag published on GitHub is
+detected by Check now or the opt-in schedule, passes checksum/metadata/signer verification, and
+installs in place over the previous signed release with data intact; daily/weekly/monthly/custom
+intervals persist and reschedule; debug builds are rejected with the official-release message.
 
 ## Milestone 5 - Release hardening
 
@@ -198,7 +216,8 @@ reschedule correctly.
 
 - Android as a host (MediaProjection + Accessibility input + foreground service).
 - UDP hole punching for server-less P2P (shared with the Windows roadmap).
-- Audio forwarding, session recording, QR-code pairing from the host screen.
+- Audio forwarding, session recording (Windows has uncommitted `.drishtirec` WIP; tracked in
+  `docs/WINDOWS-PARITY.md`), QR-code pairing from the host screen.
 - Clipboard copied-file batches, connection-quality labels + copyable diagnostics, rotating
   privacy-safe logs (tracked in `docs/WINDOWS-PARITY.md`).
 - Linux host support in the Windows/Linux repo.

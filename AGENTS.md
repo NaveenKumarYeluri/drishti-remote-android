@@ -27,7 +27,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Android support | Android 8.0+ (`minSdk 26`), phones + tablets, `targetSdk 36`, `compileSdk 37.1`. |
 | Builds | GitHub Actions only on the owner's PC. No local JDK/Android SDK is installed; do not install large toolchains locally. |
 | Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
-| Updates | GitHub Releases APK + in-app updater. Default: check weekly, ask first. User can pick daily, weekly, monthly, or custom every N days; toggle auto-update; stable channel by default. See `docs/UPDATES.md`. |
+| Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -222,11 +222,27 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     treated as normal offers, saved-device ids include relay URL, top-bar crowding, untested
     Android framework paths).
   - Manual QA for Milestones 3 and 3.5 on a real phone + Windows host is still pending.
-- **Next:** finish the tracked Windows parity gaps (clipboard copied files, quality/diagnostics,
-  logs), then Milestone 4 (auto-update from GitHub Releases). See `docs/PLAN.md`,
-  `docs/UPDATES.md`, and `docs/WINDOWS-PARITY.md`. Re-check the Windows sibling repo each sync
-  (Windows `main` was at `877500f`; uncommitted viewer clipboard/test harness changes there have
-  no protocol delta yet).
+- **Milestone 4 (auto-update from GitHub Releases) implementation complete.**
+  - Green CI on `main`: run `51722656533` (commit `9bd4c57`) - `:core:test`,
+    `:app:assembleDebug`, `:app:testDebugUnitTest`, `:app:lintDebug`, debug APK.
+  - Rules/selection: `7fab65f` (`UpdateVersion`, `UpdateRules`, `GitHubReleaseParser`,
+    `UpdateModels`, tests; `UpdatePreferences.autoUpdateEnabled` default `false`).
+  - Runtime: `1bf42d1` (`GitHubUpdateService`, `UpdateApkDownloader`, `UpdateApkVerifier`,
+    `UpdateStagingStore`, `UpdateInstaller` + `UpdateInstallReceiver`, `UpdateNotifications`,
+    `UpdateScheduler`, `UpdateCheckWorker`/`UpdateDownloadWorker`, `UpdateGateway`), receiver fix
+    `fa3abdc`.
+  - UI/wiring: `0e08b3f` (`SettingsViewModel` updates state/actions + fake-gateway tests,
+    Settings Updates card, `MainActivity` gateway/cache cleanup/scheduler sync, notification ->
+    Settings routing in `DrishtiRoot`); test fixes `9bd4c57` (run `51722656533` green).
+  - Mirrors Windows `7f186a3` (commits `aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`). No protocol
+    changes. Manual QA on a real tagged release (including install over older signed release and
+    debug-key rejection) is still pending.
+- **Next:** finish the tracked Windows parity gaps (clipboard copied files, connection
+  quality/copyable diagnostics, rotating privacy-safe logs), and mirror Windows session recording
+  once the uncommitted `.drishtirec` WIP is committed/released upstream. Manual QA for Milestones
+  2, 3, 3.5 and 4 remains pending. See `docs/PLAN.md`, `docs/UPDATES.md`, and
+  `docs/WINDOWS-PARITY.md`. Re-check the Windows sibling repo each sync (Windows `main` was at
+  `7f186a3`; uncommitted session-recording work there has no wire-protocol delta yet).
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -274,3 +290,10 @@ runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on 
   file_paths.xml`); keep `AndroidClipboard` image reads/encoding off the main thread.
 - App unit tests for JUnit 4: use `: Unit = runTest { ... }` when the last expression returns a
   value; verify sort expectations carefully (favorites + group ordering tripped one test).
+- Updater quirks: `PackageInstaller` pending-user-action confirmation intent lives in
+  `Intent.EXTRA_INTENT` (not `PackageInstaller.EXTRA_INTENT`); the status `PendingIntent` must use
+  `FLAG_MUTABLE` on Android 12+ so the system can add extras; below 12 use `FLAG_IMMUTABLE` or no
+  mutability flag. Debug builds are signed with the debug key and cannot update or be updated by
+  release builds - the verifier reports a friendly "install the official release APK once" error.
+  Keep update rules pure and use `UpdateGateway` fakes for ViewModel tests (no `PackageManager` in
+  JVM tests). Automatic update checks default off (opt-in, matching Windows).

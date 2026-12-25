@@ -7,8 +7,10 @@ Requirements:
 2. The app can check GitHub Releases and update itself, optionally automatically.
 3. The user can choose how often to check: daily, weekly (default), monthly, or custom every N
    days, and can turn auto-update off.
-4. Default behaviour is **check weekly, ask first**: notify with version and notes, the user taps
-   Download & Install.
+4. Default behaviour is **opt-in, ask first** (matching the Windows app since 2026-12-25):
+   automatic checks are off until the user enables them; manual **Check now** always works.
+   When enabled, check weekly by default, notify with version and notes, and wait for the user to
+   download and install.
 
 ## Why updates install cleanly
 
@@ -70,9 +72,13 @@ release (used to verify signing).
   highest `versionCode` candidate that is greater than the installed `versionCode`.
 - Locate the `.apk` asset and its `.sha256` asset from the release assets. Missing checksum ->
   do not offer the update.
-- Cache the result in DataStore: available version, notes, asset URLs, checksum, published date.
+- Keep the latest result in the Settings UI state; DataStore only persists `lastCheckedAt` and
+  notification/skip bookkeeping. A pending automatic download and the verified staged APK are
+  recorded in app-private SharedPreferences (`drishti_updates`).
 - Unauthenticated GitHub API limit is 60 requests/hour per IP; the schedule below stays far below
-  it. HTTP 403/429 with rate-limit headers -> keep the previous state and retry next schedule.
+  it. HTTP 403/429 rate-limit responses show a friendly "rate-limiting" message; HTTP 403/429
+  others show "refused". Timeouts, network failures and malformed responses map to clear messages
+  and never crash the updater.
 
 ## Scheduling and preferences
 
@@ -80,7 +86,7 @@ DataStore preferences (`update.*`):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `autoUpdateEnabled` | `true` | Master switch for automatic checks. Manual "Check now" always works. |
+| `autoUpdateEnabled` | `false` | Opt-in master switch for automatic checks. Manual "Check now" always works. |
 | `frequency` | `WEEKLY` | `DAILY`, `WEEKLY`, `MONTHLY`, or `CUSTOM_DAYS`. |
 | `customDays` | `14` | 1..365, used when `frequency == CUSTOM_DAYS`. |
 | `autoDownload` | `false` | If true, download in the background and notify "Tap to install"; if false, notify and wait for the user to tap Download & Install. |
@@ -94,27 +100,32 @@ Interval mapping: daily = 1 day, weekly = 7 days, monthly = 30 days, custom = `c
 WorkManager minimum periodic interval is 15 minutes, so all options are valid.
 
 - Use a unique `PeriodicWorkRequest` named `update_check` with
-  `ExistingPeriodicWorkPolicy.UPDATE`. When preferences change, cancel and re-enqueue so the
-  interval and initial delay match. Constraints: `NetworkType.CONNECTED` for checks; downloads use
-  `NetworkType.UNMETERED` unless metered downloads are allowed.
-- WorkManager runs are inexact (batching, Doze). To honour "weekly" closely, also run a catch-up
-  check when the app starts in the foreground and `now - lastCheckedAt >= interval`.
-- Manual "Check now" enqueues a one-time unique work `update_check_now` and shows progress in the
-  Updates screen.
-- Notifications use a dedicated low-importance channel `updates` (created on app start, Android 13+
-  asks for `POST_NOTIFICATIONS`). Tapping opens the app's Updates screen.
+  `ExistingPeriodicWorkPolicy.UPDATE`; when automatic checks are disabled, cancel `update_check`,
+  `update_check_due` and `update_download`. Constraints: `NetworkType.CONNECTED` for checks;
+  downloads use `NetworkType.UNMETERED` unless metered downloads are allowed.
+- WorkManager runs are inexact (batching, Doze). To honour the chosen interval closely, the app
+  also enqueues a one-time unique catch-up check (`update_check_due`, `KEEP`) at launch when
+  `now - lastCheckedAt >= interval` and automatic checks are enabled.
+- Manual "Check now" runs immediately in the Settings Updates card with progress/status. With
+  auto-download enabled, a successful manual check also starts the verified download.
+- Notifications use a dedicated low-importance channel `updates` (Android 13+ needs
+  `POST_NOTIFICATIONS`). Tapping opens Settings through the Updates notification extra.
 
 ## Download and verification
 
 1. Download the APK with OkHttp into `cacheDir/updates/<versionCode>.apk.part` (streamed, progress
-   reported to the UI/notification). Rename atomically on success.
-2. Verify SHA-256 against the release checksum asset (constant-time compare not required for
-   integrity, but reject any mismatch and delete the file).
+   reported to the UI). Enforce the release asset size (max 512 MiB), prune stale `.part` files
+   after 24 hours, and rename on success.
+2. Verify SHA-256 against the release checksum asset (bare hash or `<hash>  <filename>`); reject any
+   mismatch and delete the file.
 3. Verify the downloaded APK with `PackageManager.getPackageArchiveInfo`:
-   `packageName == "dev.drishti.remote"`, `versionCode > installedVersionCode`, and the signing
-   certificate matches the installed app's certificate (`PackageManager.hasSigningCertificate` /
-   `GET_SIGNING_CERTIFICATES`). Delete and report a clear error on mismatch.
-4. Keep only the newest verified APK in cache; delete older ones after a successful install.
+   `packageName == "dev.drishti.remote"`, `versionCode >= release versionCode` and
+   `versionCode > installedVersionCode`, and the signing certificate matches the installed app's
+   certificate (`GET_SIGNING_CERTIFICATES` + `apkContentsSigners`/`signingCertificateHistory` on
+   API 28+, `GET_SIGNATURES` on API 26-27). Delete and report a clear error on mismatch.
+4. Keep only the newest verified APK in cache; delete older ones at startup and after a successful
+   install. A staged update is remembered in app-private SharedPreferences so Settings can offer
+   Install after a restart.
 
 ## Installation (PackageInstaller)
 
@@ -126,8 +137,9 @@ WorkManager minimum periodic interval is 15 minutes, so all options are valid.
   the session size, `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` (best effort; the system still
   shows its own confirmation for non-privileged installers), open the session, stream the APK in
   chunks, `fsync`, then `commit(pendingIntent)`.
-- The `PendingIntent` targets an exported=false receiver (explicit component, `FLAG_MUTABLE` not
-  needed; use `FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE`). Handle statuses:
+- The `PendingIntent` targets an exported=false receiver (explicit component). On Android 12+ use
+  `FLAG_UPDATE_CURRENT or FLAG_MUTABLE` so `PackageInstaller` can deliver the confirmation
+  `EXTRA_INTENT`; below Android 12 use `FLAG_UPDATE_CURRENT`. Handle statuses:
   - `STATUS_PENDING_USER_ACTION` -> start the supplied confirmation `Intent` with
     `FLAG_ACTIVITY_NEW_TASK`; the system installs after the user confirms.
   - `STATUS_SUCCESS` -> clear update state, delete cached APK, show "Updated" in the UI.
@@ -139,7 +151,7 @@ WorkManager minimum periodic interval is 15 minutes, so all options are valid.
 
 ## Settings UI (Updates)
 
-- Toggle: **Automatic update checks**.
+- Toggle: **Check for updates automatically** (off by default; opt-in).
 - Frequency selector: Daily / Weekly / Monthly / Custom every N days (numeric field, 1..365).
 - Toggle: **Download automatically** (default off; when off the user taps Download & Install).
 - Toggle: **Beta channel (pre-releases)** (default off).

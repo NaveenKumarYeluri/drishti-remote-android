@@ -5,8 +5,8 @@ The Windows repository (`NaveenKumarYeluri/drishti-remote`, local sibling checko
 Windows features are already mirrored in the Android controller, what is still missing, and known
 Android bugs/limitations so the next session can pick up without re-reading the whole Windows app.
 
-Last synced: **2026-12-24**, Windows `main` at `877500f` (plus uncommitted viewer clipboard
-injection/UiDispatcher test work, which has no protocol changes). Android `main` includes the
+Last synced: **2026-12-25**, Windows `main` at `7f186a3` (plus uncommitted session-recording
+work-in-progress, not released and not part of the protocol). Android `main` includes the
 follow-up commits listed below; verify the latest CI run with `gh run list --limit 5`.
 
 ## How to sync again
@@ -35,6 +35,8 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
 | Local relay helper / beginner relay guide / bundled relay in release zip (`6445171`, `fb760c4`, `19cc933`) | Not applicable | Android is a controller only; no bundled relay or server controls. |
 | Connection quality labels + copyable session diagnostics | **Pending** | Android stats pill shows resolution/fps/kbps/ping only. Add quality labels (Excellent <=40 ms, Good <=100, Fair <=200, Poor) and a copy-diagnostics action (plain-text report with app version, host, route, auth mode, quality, stream, stats, duration, close reason); copying diagnostics must not sync to the host clipboard (set applied signature). |
 | Rotating privacy-safe app logs / export | **Pending** | Android has no diagnostics log yet. Follow Windows rules: never log passwords, one-time codes, SRP material, clipboard/chat contents, screen content or file bytes. |
+| Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
+| Session recording (`.drishtirec`) | **Pending (Windows WIP)** | Uncommitted Windows work as of 2026-12-25: `SessionRecording.cs` (`DRIREC01` container with metadata/frame/footer records, partial `.part` staging), default folder `Videos\DrishtiRemote\Recordings`, viewer record toggle/indicator, recordings list/player view models and `RecordingWindow`. Wait until it is committed/released upstream and the file format is stable before mirroring on Android (likely replay of recorded JPEG frames locally with saved-file list/player). |
 
 ## Pending feature details
 
@@ -73,11 +75,30 @@ Remaining work:
    ensure the `OnPrimaryClipChangedListener` triggers on URI-list clips (Android 10+ restricts
    background clipboard reads, so only auto-sync while the viewer is in the foreground).
 
+### Session recording (Windows uncommitted WIP)
+
+Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a released format):
+
+- Recording container `.drishtirec` with ASCII magic `DRIREC01`, metadata, frame records and
+  footer records; partial files staged as `.part`; default save folder
+  `Videos\DrishtiRemote\Recordings`.
+- Viewer record start/stop toggle and recording indicator; recordings list and player view models
+  plus a separate `RecordingWindow` for playback.
+- Android follow-up when upstream commits it: inspect `SessionRecording.cs` for the exact record
+  layout, add a pure `:core`/app codec with tests, a foreground-scoped recorder writing received
+  JPEG frames to app-accessible storage (`Movies/DrishtiRemote/Recordings` or app-specific
+  external files on scoped storage), a recordings list/player screen (replay locally, never send
+  recorded content over the wire) and cleanup of partial recordings on cancel/crash.
+
 ### Other follow-ups from Windows
 
 - `ConnectionQualityRules` equivalent and diagnostics report/copy action (see matrix).
 - Host chat has an unread count and ephemeral transcript; Android matches the controller side.
   Android does not need host-side transcript storage.
+- Updater parity note: Android's manual "Check now" runs in the ViewModel with immediate status
+  and download-in-UI; WorkManager handles opt-in background checks/auto-downloads. Windows checks
+  at startup + hourly timer. Re-check whether Windows adds a "check on app start" behavior when
+  auto checks are off (Android currently follows Windows: no background check when opt-in off).
 - Windows uncommitted changes as of 2026-12-24 make `ViewerViewModel` clipboard access injectable
   and add UI dispatcher/view-model test harness files; re-check them on the next sync for new
   viewer behavior or clipboard edge cases.
@@ -140,3 +161,8 @@ Remaining work:
 - Address book: groups, search, filters, favorite, edit custom name/group/relay, reconnect
   preserving fields.
 - File transfer final copy to `Downloads/DrishtiRemote` on Android 8-9 and Android 10+.
+- Updates: enable/disable automatic checks, change schedule/custom days, beta channel toggle, Check
+  now on a real tagged release, SHA-256 mismatch rejection, download progress/cancel, Install
+  over an older signed release (data preserved), unknown-sources permission guidance, skip version,
+  and background auto-download notification (release build only; debug key cannot update a release
+  install).
