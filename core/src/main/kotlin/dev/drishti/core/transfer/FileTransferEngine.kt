@@ -105,9 +105,9 @@ class FileTransferEngine(
      */
     suspend fun send(
         source: FileTransferSource,
-        onProgress: ((FileTransferProgress) -> Unit)? = null,
         clipboardGroup: UUID? = null,
         clipboardLast: Boolean = false,
+        onProgress: ((FileTransferProgress) -> Unit)? = null,
     ): FileTransferOutcome {
         if (!enabled) {
             return FileTransferOutcome.fail(disabledMessage)
