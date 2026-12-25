@@ -83,20 +83,20 @@ class RotatingLog(
                 if (files.isEmpty()) {
                     appendLine()
                     appendLine("(no log entries yet)")
-                    return@synchronized trimEnd()
-                }
-                for (file in files) {
-                    appendLine()
-                    appendLine("----- ${file.name} -----")
-                    val content = try {
-                        file.readText(Charsets.UTF_8)
-                    } catch (_: Exception) {
-                        "(could not read this log file)\n"
+                } else {
+                    for (file in files) {
+                        appendLine()
+                        appendLine("----- ${file.name} -----")
+                        val content = try {
+                            file.readText(Charsets.UTF_8)
+                        } catch (_: Exception) {
+                            "(could not read this log file)\n"
+                        }
+                        append(content.trimEnd())
+                        appendLine()
                     }
-                    append(content.trimEnd())
-                    appendLine()
                 }
-            }.trimEnd()
+            }.trimEnd().toString()
         }
 
     private fun rollIfNeeded(nextLineBytes: Int) {
