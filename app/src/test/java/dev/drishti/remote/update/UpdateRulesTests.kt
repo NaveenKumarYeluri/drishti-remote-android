@@ -202,7 +202,7 @@ class UpdateRulesTests {
             currentVersionCode = 10099,
             currentVersionName = "0.1.0",
             includePrereleases = false,
-            skippedVersionCode = 20001,
+            skippedVersionCode = 20099,
         )
         assertTrue(skipped is UpdateCheckResult.UpToDate)
         assertTrue((skipped as UpdateCheckResult.UpToDate).message.contains("skipped"))

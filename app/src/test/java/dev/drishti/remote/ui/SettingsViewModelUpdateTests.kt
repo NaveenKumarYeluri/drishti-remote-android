@@ -27,7 +27,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 
+@OptIn(ExperimentalCoroutinesApi::class)
 private class UpdateTestDataStore : DataStore<Preferences> {
     private val state = MutableStateFlow(emptyPreferences())
     override val data: Flow<Preferences> = state
@@ -82,6 +84,7 @@ private class FakeUpdateGateway : UpdateGateway {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelUpdateTests {
     private val release = UpdateRelease(
         version = UpdateVersion.parse("0.1.1")!!,
@@ -127,7 +130,7 @@ class SettingsViewModelUpdateTests {
             assertEquals(100, downloaded.downloadPercent)
             assertNotNull(downloaded.stagedUpdate)
             assertEquals(10199, downloaded.stagedUpdate?.versionCode)
-            assertEquals("update.apk", downloaded.stagedUpdate?.path)
+            assertEquals(File("update.apk").absolutePath, downloaded.stagedUpdate?.path)
             assertEquals(1, gateway.downloadCalls)
 
             viewModel.installDownloaded()
