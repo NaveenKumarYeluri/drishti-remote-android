@@ -48,10 +48,12 @@ import dev.drishti.remote.transfer.AndroidReceiveTargets
 import dev.drishti.remote.transfer.ContentUriFileSource
 import dev.drishti.remote.transfer.TransferCancelBus
 import dev.drishti.remote.transfer.TransferNotifications
+import dev.drishti.remote.viewer.SessionDiagnostics
 import dev.drishti.remote.viewer.StreamStats
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -901,6 +903,44 @@ class SessionViewModel(
         } catch (_: OutOfMemoryError) {
             null
         }
+    }
+
+    /** Snapshot of connection/stream health for the viewer's copyable diagnostics report. */
+    fun buildDiagnostics(): SessionDiagnostics {
+        val current = active
+        val state = _uiState.value
+        val snapshot = _stats.value
+        val hostName = current?.info?.hostName
+            ?: (state as? SessionUiState.Closed)?.info?.hostName
+            ?: "unknown"
+        val route = current?.request?.route ?: (state as? SessionUiState.Closed)?.route
+        val transport = when (route) {
+            ConnectionRoute.Relay -> "Relay connection"
+            ConnectionRoute.Direct, ConnectionRoute.Lan -> "Direct connection"
+            null -> "unknown"
+        }
+        val authentication = when (current?.request?.authMode) {
+            ControlTypes.AUTH_PASSWORD -> "Unattended password"
+            ControlTypes.AUTH_CODE -> "One-time code"
+            else -> "unknown"
+        }
+        val now = System.currentTimeMillis()
+        val durationMs = current?.let { (now - it.startedAt).coerceAtLeast(0L) } ?: 0L
+        return SessionDiagnostics(
+            appVersion = BuildConfig.VERSION_NAME,
+            hostName = hostName,
+            transport = transport,
+            authentication = authentication,
+            connected = current != null && state is SessionUiState.Connected,
+            roundTripMs = _latencyMs.value?.toInt() ?: 0,
+            frameWidth = snapshot.width,
+            frameHeight = snapshot.height,
+            fps = snapshot.fps.roundToInt(),
+            framesReceived = framesReceived,
+            bytesReceived = bytesReceived,
+            durationMs = durationMs,
+            generatedAtMs = now,
+        )
     }
 
     private fun nowMs(): Long = System.nanoTime() / 1_000_000L

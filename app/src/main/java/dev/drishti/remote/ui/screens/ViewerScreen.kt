@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +87,7 @@ import dev.drishti.core.input.RemoteKey
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.MouseButtons
+import dev.drishti.core.session.ConnectionQualityRules
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.transfer.FileTransferDirection
 import dev.drishti.core.transfer.FileTransferOffer
@@ -487,6 +489,16 @@ fun ViewerScreen(
                         }
                     },
                     onSelectDisplay = sessionViewModel::selectDisplay,
+                    onCopyDiagnostics = {
+                        val text = sessionViewModel.buildDiagnostics().toText()
+                        clipboardSync.lastAppliedSignature = ClipboardRules.textSignature(text)
+                        AndroidClipboard.write(appContext, text)
+                        Toast.makeText(
+                            appContext,
+                            "Diagnostics copied to clipboard.",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     onApplyPreset = { preset ->
                         sessionViewModel.applyStreamDefaults(preset.defaults)
                     },
@@ -574,6 +586,7 @@ private fun ConnectedOverlay(
     onCopyClipboardToPhone: () -> Unit,
     onCopyImageToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
+    onCopyDiagnostics: () -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     onRightClick: () -> Unit,
     activeTransfers: List<FileTransferProgress>,
@@ -735,6 +748,7 @@ private fun ConnectedOverlay(
         StatsPill(
             stats = stats,
             latencyMs = latencyMs,
+            onClick = onCopyDiagnostics,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .consumeTouches(),
@@ -805,6 +819,7 @@ private fun ConnectedOverlay(
                 onCopyClipboardToPhone = onCopyClipboardToPhone,
                 onCopyImageToPhone = onCopyImageToPhone,
                 onSelectDisplay = onSelectDisplay,
+                onCopyDiagnostics = onCopyDiagnostics,
                 onApplyPreset = onApplyPreset,
                 fileTransferSupported = info.supportsFileTransfer,
                 onSendFiles = onSendFiles,
@@ -1089,6 +1104,7 @@ private fun StreamControlsPanel(
     onCopyClipboardToPhone: () -> Unit,
     onCopyImageToPhone: () -> Unit,
     onSelectDisplay: (Int) -> Unit,
+    onCopyDiagnostics: () -> Unit,
     onApplyPreset: (StreamPreset) -> Unit,
     fileTransferSupported: Boolean,
     onSendFiles: () -> Unit,
@@ -1268,6 +1284,25 @@ private fun StreamControlsPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            Text(
+                text = "Diagnostics",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = onCopyDiagnostics) {
+                    Text("Copy diagnostics")
+                }
+            }
+            Text(
+                text = "Copies app version, host, route, latency, stream and session stats to the phone clipboard without syncing to the PC.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1279,6 +1314,7 @@ private fun normalizedEquals(a: StreamDefaults, b: StreamDefaults): Boolean =
 private fun StatsPill(
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val resolution = if (stats.width > 0 && stats.height > 0) {
@@ -1288,9 +1324,12 @@ private fun StatsPill(
     }
     val fps = String.format(Locale.US, "%.0f fps", stats.fps)
     val kbps = String.format(Locale.US, "%.0f kbps", stats.kbps)
-    val ping = latencyMs?.let { "ping $it ms" } ?: "ping \u2014 ms"
+    val quality = ConnectionQualityRules.label(
+        ConnectionQualityRules.classify(latencyMs?.toInt() ?: 0),
+    )
+    val ping = latencyMs?.let { "$quality \u00B7 $it ms" } ?: "$quality \u00B7 \u2014 ms"
     Surface(
-        modifier = modifier,
+        modifier = modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         color = Color.Black.copy(alpha = 0.6f),
         contentColor = Color.White,
