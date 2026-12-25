@@ -102,6 +102,7 @@ import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.StreamPreset
+import dev.drishti.remote.recording.RecordingUiState
 import dev.drishti.remote.ui.ChatTranscriptState
 import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
@@ -154,6 +155,7 @@ fun ViewerScreen(
     val clipboardSync = remember { ClipboardSyncState() }
     val activeTransfers by sessionViewModel.activeTransfers.collectAsStateWithLifecycle()
     val pendingOffer by sessionViewModel.pendingOffer.collectAsStateWithLifecycle()
+    val recordingState by sessionViewModel.recordingState.collectAsStateWithLifecycle()
     val chat by sessionViewModel.chat.collectAsStateWithLifecycle()
     val chatError by sessionViewModel.chatError.collectAsStateWithLifecycle()
     var chatInputFocused by remember { mutableStateOf(false) }
@@ -335,6 +337,12 @@ fun ViewerScreen(
         }
     }
 
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.recordingMessages.collect { message ->
+            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     DisposableEffect(clipboardManager, interactive, settings.clipboardAutoSync, clipboardSupported) {
         val enabled = interactive && settings.clipboardAutoSync && clipboardSupported
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -452,6 +460,8 @@ fun ViewerScreen(
             when (val current = state) {
                 is SessionUiState.Connected -> ConnectedOverlay(
                     state = current,
+                    recording = recordingState,
+                    onToggleRecording = sessionViewModel::toggleRecording,
                     hasFrame = frame != null,
                     stats = stats,
                     latencyMs = latencyMs,
@@ -640,6 +650,8 @@ private fun ViewerImmersive() {
 @Composable
 private fun ConnectedOverlay(
     state: SessionUiState.Connected,
+    recording: RecordingUiState,
+    onToggleRecording: () -> Unit,
     hasFrame: Boolean,
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
@@ -724,6 +736,20 @@ private fun ConnectedOverlay(
         ) {
             val compactTopBar = maxWidth < 480.dp
             val actions: @Composable () -> Unit = {
+                if (recording.isRecording || recording.canRecord) {
+                    FilledTonalButton(
+                        onClick = onToggleRecording,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (recording.isRecording) {
+                                "Stop recording the remote screen"
+                            } else {
+                                "Record the remote screen locally to a .drishtirec file"
+                            }
+                        },
+                    ) {
+                        Text(recording.buttonText)
+                    }
+                }
                 if (!info.viewOnly) {
                     FilledTonalButton(
                         onClick = {
@@ -755,6 +781,7 @@ private fun ConnectedOverlay(
                         hostName = info.hostName,
                         targetLabel = state.targetLabel,
                         viewOnly = info.viewOnly,
+                        recordingIndicator = recording.indicatorText,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
@@ -777,6 +804,7 @@ private fun ConnectedOverlay(
                         hostName = info.hostName,
                         targetLabel = state.targetLabel,
                         viewOnly = info.viewOnly,
+                        recordingIndicator = recording.indicatorText,
                         modifier = Modifier.weight(1f),
                     )
                     actions()
@@ -1413,6 +1441,7 @@ private fun HostHeader(
     hostName: String,
     targetLabel: String,
     viewOnly: Boolean,
+    recordingIndicator: String,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -1449,6 +1478,23 @@ private fun HostHeader(
                 ) {
                     Text(
                         text = "View only",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            if (recordingIndicator.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    modifier = Modifier.semantics {
+                        contentDescription =
+                            "Recording the remote screen locally to a .drishtirec file"
+                    },
+                ) {
+                    Text(
+                        text = recordingIndicator,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                     )

@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.AppRecordings
 import dev.drishti.remote.ui.DrishtiRoot
 import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
@@ -38,7 +39,11 @@ class MainActivity : ComponentActivity() {
             val store = remember { SettingsStore.from(appContext) }
             val updateGateway = remember { AndroidUpdateGateway(appContext) }
             val settingsViewModel: SettingsViewModel = viewModel(
-                factory = SettingsViewModel.factory(store, updateGateway),
+                factory = SettingsViewModel.factory(
+                    store = store,
+                    updateGateway = updateGateway,
+                    recordingsDirectory = AppRecordings.defaultDirectory(appContext),
+                ),
             )
             val sessionViewModel: SessionViewModel = viewModel(
                 factory = SessionViewModel.factory(store, appContext),

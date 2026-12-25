@@ -6,4 +6,10 @@
     <external-path
         name="downloads"
         path="Download/DrishtiRemote/" />
+    <external-files-path
+        name="recordings"
+        path="Movies/DrishtiRemote/Recordings/" />
+    <files-path
+        name="recordings_internal"
+        path="recordings/" />
 </paths>

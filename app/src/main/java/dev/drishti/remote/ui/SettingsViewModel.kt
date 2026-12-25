@@ -5,12 +5,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.drishti.core.recording.InvalidRecordingException
+import dev.drishti.core.recording.SessionRecordingConstants
+import dev.drishti.core.recording.SessionRecordingFile
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.RecordingsList
+import dev.drishti.remote.recording.RecordingsUiState
 import dev.drishti.remote.update.StagedUpdate
 import dev.drishti.remote.update.UnavailableUpdateGateway
 import dev.drishti.remote.update.UpdateCheckResult
@@ -18,7 +23,10 @@ import dev.drishti.remote.update.UpdateDownloadResult
 import dev.drishti.remote.update.UpdateGateway
 import dev.drishti.remote.update.UpdateInstallResult
 import dev.drishti.remote.update.UpdateRelease
+import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** UI state for the Settings "Updates" card. */
 data class UpdateUiState(
@@ -53,6 +62,8 @@ data class LogUiState(
 class SettingsViewModel(
     private val store: SettingsStore,
     private val updateGateway: UpdateGateway = UnavailableUpdateGateway,
+    private val recordingsDirectory: File = SessionRecordingConstants.defaultDirectory(),
+    private val recordingsDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = store.settings.stateIn(
         scope = viewModelScope,
@@ -76,8 +87,94 @@ class SettingsViewModel(
     private val _logState = MutableStateFlow(LogUiState())
     val logState: StateFlow<LogUiState> = _logState.asStateFlow()
 
+    private val _recordingsState = MutableStateFlow(
+        RecordingsUiState(directoryPath = recordingsDirectory.path),
+    )
+    val recordingsState: StateFlow<RecordingsUiState> = _recordingsState.asStateFlow()
+
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
+
+    init {
+        refreshRecordings()
+    }
+
+    fun refreshRecordings() {
+        viewModelScope.launch { reloadRecordings() }
+    }
+
+    fun reportPlaybackError(message: String) {
+        setRecordingsError(message)
+    }
+
+    fun reportFolderError(message: String) {
+        setRecordingsError(message)
+    }
+
+    /** Opens and validates a recording for playback, reporting friendly errors like Windows. */
+    fun openRecording(filePath: String): SessionRecordingFile? {
+        return try {
+            SessionRecordingFile.open(filePath)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AppLog.warn("Recording", "Could not open recording.")
+            val message = if (error is InvalidRecordingException) {
+                error.message?.takeIf { it.isNotBlank() } ?: "Could not open the recording file."
+            } else {
+                "Could not open the recording file."
+            }
+            reportPlaybackError(message)
+            null
+        }
+    }
+
+    suspend fun ensureRecordingsDirectory(): File? {
+        val directory = recordingsDirectory
+        val ready = try {
+            withContext(recordingsDispatcher) {
+                directory.isDirectory || directory.mkdirs() || directory.isDirectory
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+        if (!ready) {
+            AppLog.warn("Recording", "Could not open the recordings folder.")
+            reportFolderError("Could not open the recordings folder.")
+            return null
+        }
+        return directory
+    }
+
+    suspend fun reloadRecordings() {
+        try {
+            val rows = withContext(recordingsDispatcher) {
+                RecordingsList.load(recordingsDirectory)
+            }
+            _recordingsState.value = RecordingsUiState(
+                directoryPath = recordingsDirectory.path,
+                items = rows,
+                statusMessage = "",
+                isStatusError = false,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            AppLog.warn("Recording", "Could not read the recordings folder.")
+            _recordingsState.value = RecordingsUiState(
+                directoryPath = recordingsDirectory.path,
+                items = emptyList(),
+                statusMessage = "Could not read the recordings folder.",
+                isStatusError = true,
+            )
+        }
+    }
+
+    private fun setRecordingsError(message: String) {
+        _recordingsState.update { it.copy(statusMessage = message, isStatusError = true) }
+    }
 
     fun setTheme(mode: ThemeMode) {
         viewModelScope.launch { store.setTheme(mode) }
@@ -405,8 +502,16 @@ class SettingsViewModel(
         fun factory(
             store: SettingsStore,
             updateGateway: UpdateGateway = UnavailableUpdateGateway,
+            recordingsDirectory: File? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { SettingsViewModel(store, updateGateway) }
+            initializer {
+                SettingsViewModel(
+                    store = store,
+                    updateGateway = updateGateway,
+                    recordingsDirectory = recordingsDirectory
+                        ?: SessionRecordingConstants.defaultDirectory(),
+                )
+            }
         }
     }
 }

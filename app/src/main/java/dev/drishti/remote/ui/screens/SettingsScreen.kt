@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -38,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -52,11 +54,13 @@ import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.RecordingPlayerController
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
 import dev.drishti.remote.ui.components.ToggleRow
 import dev.drishti.remote.update.UpdateRules
+import java.io.File
 import java.text.DateFormat
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -77,8 +81,15 @@ fun SettingsScreen(
     val updates = settings.updates
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val logState by viewModel.logState.collectAsStateWithLifecycle()
+    val recordingsState by viewModel.recordingsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var playerController by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<RecordingPlayerController?>(null)
+    }
+    LaunchedEffect(Unit) {
+        viewModel.refreshRecordings()
+    }
     val canSaveName = nameInput.isNotBlank() && nameInput.trim() != settings.controllerName
     val exportLogsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
@@ -353,6 +364,120 @@ fun SettingsScreen(
         }
 
         item {
+            SectionCard(title = "Recordings", icon = Icons.Filled.PlayArrow) {
+                Text(
+                    text = "Session recordings are saved locally as .drishtirec files. They capture the remote video stream only (not chat, clipboard, or files) and stay on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                InfoRow(
+                    label = "RECORDINGS FOLDER",
+                    value = recordingsState.directoryPath.ifBlank { "Unavailable" },
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = viewModel::refreshRecordings) {
+                        Text("Refresh")
+                    }
+                }
+                if (recordingsState.hasStatus) {
+                    Text(
+                        text = recordingsState.statusMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (recordingsState.isStatusError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                if (recordingsState.items.isEmpty()) {
+                    Text(
+                        text = "No recordings yet. Start a recording from the viewer toolbar while connected to a remote PC.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    recordingsState.items.forEach { row ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = row.fileName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = row.detailText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val recording = viewModel.openRecording(row.filePath)
+                                        if (recording != null) {
+                                            playerController?.close()
+                                            playerController = RecordingPlayerController(recording)
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                    )
+                                    Text(
+                                        text = "Play ${row.fileName}",
+                                        modifier = Modifier.padding(start = 6.dp),
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val file = File(row.filePath)
+                                        val uri = runCatching {
+                                            FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                file,
+                                            )
+                                        }.getOrNull()
+                                        if (uri != null) {
+                                            val share = Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/octet-stream"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            val chooser = Intent.createChooser(share, "Share recording")
+                                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            runCatching { context.startActivity(chooser) }.onFailure {
+                                                viewModel.reportFolderError("Could not open the recordings folder.")
+                                            }
+                                        } else {
+                                            viewModel.reportFolderError("Could not open the recordings folder.")
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) {
+                                    Text("Share ${row.fileName}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             SectionCard(title = "Diagnostics & logs", icon = Icons.Filled.Settings) {
                 Text(
                     text = "Connection events and errors are written to a rotating log (up to 5 files, 512 KB each). Passwords, one-time codes, clipboard text, and screen contents are never written.",
@@ -399,6 +524,16 @@ fun SettingsScreen(
                 InfoRow(label = "License", value = "AGPL-3.0-or-later")
             }
         }
+    }
+
+    playerController?.let { controller ->
+        RecordingPlayerDialog(
+            controller = controller,
+            onDismiss = {
+                playerController?.close()
+                playerController = null
+            },
+        )
     }
 }
 

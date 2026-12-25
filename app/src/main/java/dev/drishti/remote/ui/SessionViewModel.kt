@@ -45,6 +45,9 @@ import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.normalizeSavedDevices
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.AppRecordings
+import dev.drishti.remote.recording.RecordingUiState
+import dev.drishti.remote.recording.SessionRecordingManager
 import dev.drishti.remote.transfer.AndroidReceiveTargets
 import dev.drishti.remote.transfer.ContentUriFileSource
 import dev.drishti.remote.transfer.TransferCancelBus
@@ -52,6 +55,7 @@ import dev.drishti.remote.transfer.TransferNotifications
 import dev.drishti.remote.viewer.SessionDiagnostics
 import dev.drishti.remote.viewer.StreamStats
 import dev.drishti.remote.viewer.ViewerStatsSnapshot
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
@@ -156,8 +160,13 @@ sealed interface SessionUiState {
 class SessionViewModel(
     private val store: SettingsStore,
     appContext: Context,
+    recordingsDirectory: File = AppRecordings.defaultDirectory(appContext),
 ) : ViewModel() {
     private val appContext: Context = appContext.applicationContext
+    private val recordingManager = SessionRecordingManager(recordingsDirectory)
+
+    val recordingState: StateFlow<RecordingUiState> = recordingManager.state
+    val recordingMessages: SharedFlow<String> = recordingManager.messages
 
     private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Idle)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -285,6 +294,19 @@ class SessionViewModel(
             lastRequest = null
             clearMedia()
         }
+    }
+
+    /** Starts recording incoming video frames locally to a `.drishtirec` file. */
+    fun startRecording(filePath: String? = null): Boolean = recordingManager.start(filePath)
+
+    /** Stops the active recording and saves the file. */
+    fun stopRecording() {
+        recordingManager.stop()
+    }
+
+    /** Toggles local session recording; allowed in view-only sessions. */
+    fun toggleRecording() {
+        recordingManager.toggle()
     }
 
     /**
@@ -780,6 +802,7 @@ class SessionViewModel(
             "Session",
             "Connected via ${request.route.label} (auth=${request.authMode}, viewOnly=${info.viewOnly}).",
         )
+        recordingManager.onConnected(info.hostName)
         startInputSender(session)
         startTransferEngine(session)
         if (request.saveDevice) {
@@ -887,6 +910,7 @@ class SessionViewModel(
 
             val frameCollector = launch {
                 session.videoFrames.collect { frame ->
+                    recordingManager.recordFrame(frame)
                     framesReceived += 1L
                     bytesReceived += frame.data.size.toLong()
                     _stats.value = stats.onFrame(
@@ -936,6 +960,7 @@ class SessionViewModel(
                 while (isActive) {
                     delay(STATS_TICK_MS)
                     _stats.value = stats.snapshot(nowMs())
+                    recordingManager.refreshIndicator()
                 }
             }
 
@@ -1030,6 +1055,7 @@ class SessionViewModel(
         }
         active = null
         _activeSession.value = null
+        recordingManager.endSession()
         stopTransferEngine()
         stopInputSender()
         val endedAt = System.currentTimeMillis()
@@ -1081,6 +1107,7 @@ class SessionViewModel(
     override fun onCleared() {
         connectJob?.cancel()
         watchJob?.cancel()
+        recordingManager.dispose()
         stopTransferEngine()
         stopInputSender()
         active?.session?.close()
