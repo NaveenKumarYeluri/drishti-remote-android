@@ -215,7 +215,7 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Resumable file transfers done: `853788a` core+app (run `51567030392`); cleanup fix in `5788e76`.
   - Clipboard PNG images done: core `579feaa`; app + `5788e76` in `a2ce60e` (run `51571566939`).
   - Clipboard copied-file batches done: core `820be98` + parameter-order fix `459f895`, app
-    `cfb0234` + fix `9c3ee4e` (green run `51725346101` verified core/app `cfb0234`); URI-list
+    `cfb0234` + fix `9c3ee4e` (green run `51725695516` at `7446279`); URI-list
     clipboard read/write, engine group send/auto-accept
     and limits, serialized send queue, MediaStore/FileProvider receive locations, auto-sync
     files -> image -> text with signature echo suppression, "Copy files to phone", view-only

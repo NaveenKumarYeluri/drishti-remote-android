@@ -161,7 +161,7 @@ remaining gaps and bugs).
    tests); app `cfb0234` + fix `9c3ee4e` (`AndroidClipboard` URI-list read/write, serialized batch
    send queue, saved MediaStore/FileProvider receive locations, remote files state + "Copy files
    to phone", auto-sync files -> image -> text with signature echo suppression, explicit send
-   files-first without coercing file URIs to text; CI run `51725346101` before the follow-up fix).
+   files-first without coercing file URIs to text; green CI run `51725695516` at `7446279`).
    Pending manual QA.
 6. **Quality labels / copyable diagnostics / rotating logs** - **done** - core/app `459063f`
    (quality label on stats pill, plain-text `SessionDiagnostics` copy without echo; run
