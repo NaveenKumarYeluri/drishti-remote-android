@@ -87,6 +87,7 @@ class SettingsViewModelRecordingsTests {
             viewModel.refreshRecordings()
             advanceUntilIdle()
             assertFalse(viewModel.recordingsState.value.hasStatus)
+            advanceUntilIdle()
         } finally {
             Dispatchers.resetMain()
             root.deleteRecursively()
@@ -120,6 +121,7 @@ class SettingsViewModelRecordingsTests {
             assertNotNull(opened)
             assertEquals("Office PC", opened?.metadata?.hostName)
             assertEquals(1, opened?.frames?.size)
+            advanceUntilIdle()
         } finally {
             Dispatchers.resetMain()
             root.deleteRecursively()
@@ -142,6 +144,7 @@ class SettingsViewModelRecordingsTests {
             val ensured = viewModel.ensureRecordingsDirectory()
             assertEquals(target, ensured)
             assertTrue(target.isDirectory)
+            advanceUntilIdle()
         } finally {
             Dispatchers.resetMain()
             root.deleteRecursively()
