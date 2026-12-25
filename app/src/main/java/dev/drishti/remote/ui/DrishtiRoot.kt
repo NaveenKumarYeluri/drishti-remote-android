@@ -18,6 +18,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,11 +44,19 @@ enum class DrishtiDestination(val label: String, val icon: ImageVector) {
 fun DrishtiRoot(
     settingsViewModel: SettingsViewModel,
     sessionViewModel: SessionViewModel,
+    openUpdatesRequest: Boolean = false,
+    onUpdatesRequestHandled: () -> Unit = {},
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
     // Keep the selected destination above the viewer branch so closing the viewer returns to
     // Connect (where the session was started) instead of resetting to Home.
     var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
+    LaunchedEffect(openUpdatesRequest) {
+        if (openUpdatesRequest) {
+            selectedName = DrishtiDestination.Settings.name
+            onUpdatesRequestHandled()
+        }
+    }
     if (sessionState is SessionUiState.Connected || sessionState is SessionUiState.Closed) {
         ViewerScreen(
             sessionViewModel = sessionViewModel,

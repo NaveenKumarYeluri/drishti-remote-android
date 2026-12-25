@@ -1,11 +1,15 @@
 package dev.drishti.remote
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.drishti.remote.data.SettingsStore
@@ -13,20 +17,42 @@ import dev.drishti.remote.ui.DrishtiRoot
 import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.theme.DrishtiTheme
+import dev.drishti.remote.update.AndroidUpdateGateway
+import dev.drishti.remote.update.UpdateNotifications
+import dev.drishti.remote.update.UpdateScheduler
+import dev.drishti.remote.update.UpdateStagingStore
 
 class MainActivity : ComponentActivity() {
+    private var openUpdatesRequest by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openUpdatesRequest = intent
+            ?.getBooleanExtra(UpdateNotifications.EXTRA_OPEN_UPDATES, false) == true
         enableEdgeToEdge()
         setContent {
-            val store = remember { SettingsStore.from(applicationContext) }
+            val appContext = applicationContext
+            val store = remember { SettingsStore.from(appContext) }
+            val updateGateway = remember { AndroidUpdateGateway(appContext) }
             val settingsViewModel: SettingsViewModel = viewModel(
-                factory = SettingsViewModel.factory(store),
+                factory = SettingsViewModel.factory(store, updateGateway),
             )
             val sessionViewModel: SessionViewModel = viewModel(
-                factory = SessionViewModel.factory(store, applicationContext),
+                factory = SessionViewModel.factory(store, appContext),
             )
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) {
+                UpdateStagingStore.cleanupCache(appContext, BuildConfig.VERSION_CODE)
+            }
+            LaunchedEffect(
+                settings.updates.autoUpdateEnabled,
+                settings.updates.frequency,
+                settings.updates.customDays,
+            ) {
+                UpdateScheduler.sync(appContext, settings.updates)
+            }
+
             DrishtiTheme(
                 themeMode = settings.theme,
                 dynamicColor = settings.dynamicColor,
@@ -34,8 +60,18 @@ class MainActivity : ComponentActivity() {
                 DrishtiRoot(
                     settingsViewModel = settingsViewModel,
                     sessionViewModel = sessionViewModel,
+                    openUpdatesRequest = openUpdatesRequest,
+                    onUpdatesRequestHandled = { openUpdatesRequest = false },
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(UpdateNotifications.EXTRA_OPEN_UPDATES, false)) {
+            openUpdatesRequest = true
         }
     }
 }

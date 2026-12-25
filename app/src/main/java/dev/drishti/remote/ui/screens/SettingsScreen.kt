@@ -1,6 +1,10 @@
 package dev.drishti.remote.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings as AndroidSettings
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -15,26 +21,37 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.AppSettings
+import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.update.UpdateRules
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun SettingsScreen(
@@ -46,13 +63,20 @@ fun SettingsScreen(
         mutableStateOf(settings.controllerName)
     }
     val updates = settings.updates
-    val schedule = when (updates.frequency) {
-        UpdateFrequency.Daily -> "Daily"
-        UpdateFrequency.Weekly -> "Weekly"
-        UpdateFrequency.Monthly -> "Monthly"
-        UpdateFrequency.CustomDays -> "Every ${updates.customDays} days"
-    }
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val canSaveName = nameInput.isNotBlank() && nameInput.trim() != settings.controllerName
+
+    LaunchedEffect(updateState.installPermissionRequired) {
+        if (updateState.installPermissionRequired) {
+            viewModel.onInstallPermissionHandled()
+            val intent = Intent(
+                AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { context.startActivity(intent) }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -139,16 +163,170 @@ fun SettingsScreen(
         item {
             SectionCard(title = "Updates", icon = Icons.Filled.Refresh) {
                 InfoRow(
-                    label = "Default schedule",
-                    value = if (updates.autoUpdateEnabled) {
-                        "Check GitHub Releases $schedule and ask before installing. Full update controls arrive with the in-app updater."
-                    } else {
-                        "Automatic update checks are off. You can still check manually once the in-app updater is available."
-                    },
+                    label = "Installed version",
+                    value = updateState.currentVersionName.ifBlank { BuildConfig.VERSION_NAME },
                 )
                 InfoRow(
-                    label = "Installation",
-                    value = "Updates install over the current app using the same package and signing key, so settings and saved devices are kept.",
+                    label = "Last check",
+                    value = UpdateRules.formatLastChecked(updates.lastCheckedAt),
+                )
+                SettingsSwitchRow(
+                    title = "Check for updates automatically",
+                    description = "Off by default. Checks public GitHub Releases on your chosen schedule; no account or device ID is sent.",
+                    checked = updates.autoUpdateEnabled,
+                    onCheckedChange = viewModel::setAutoUpdateEnabled,
+                )
+                Text(
+                    text = "Schedule",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UpdateFrequency.entries.forEach { frequency ->
+                        FilterChip(
+                            selected = updates.frequency == frequency,
+                            onClick = { viewModel.setUpdateFrequency(frequency) },
+                            label = { Text(frequency.label) },
+                        )
+                    }
+                }
+                if (updates.frequency == UpdateFrequency.CustomDays) {
+                    var customDaysInput by rememberSaveable {
+                        mutableStateOf(updates.customDays.toString())
+                    }
+                    OutlinedTextField(
+                        value = customDaysInput,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(3)
+                            customDaysInput = digits
+                            val days = digits.toIntOrNull()
+                            if (days != null &&
+                                days in UpdateFrequency.MIN_CUSTOM_DAYS..UpdateFrequency.MAX_CUSTOM_DAYS
+                            ) {
+                                viewModel.setUpdateCustomDays(days)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Custom interval (days)") },
+                        supportingText = { Text("1 to 365 days") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                }
+                SettingsSwitchRow(
+                    title = "Download updates automatically",
+                    description = "Downloads and verifies in the background; you still choose when to install.",
+                    checked = updates.autoDownload,
+                    onCheckedChange = viewModel::setUpdateAutoDownload,
+                )
+                SettingsSwitchRow(
+                    title = "Beta channel (pre-releases)",
+                    description = "Include preview and release-candidate builds.",
+                    checked = updates.includePrereleases,
+                    onCheckedChange = viewModel::setUpdateIncludePrereleases,
+                )
+                SettingsSwitchRow(
+                    title = "Download over metered networks",
+                    description = "Off to wait for an unmetered connection before downloading.",
+                    checked = updates.allowMeteredDownloads,
+                    onCheckedChange = viewModel::setUpdateAllowMetered,
+                )
+                Button(
+                    onClick = viewModel::checkForUpdatesNow,
+                    enabled = !updateState.isChecking && !updateState.isDownloading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (updateState.isChecking) "Checking\u2026" else "Check now")
+                }
+                if (updateState.isChecking) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else if (updateState.isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { updateState.downloadPercent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val status = updateState.statusMessage
+                if (status != null) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (updateState.statusIsError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                val release = updateState.availableRelease
+                val staged = updateState.stagedUpdate
+                if (release != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = release.displayTitle(),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val channel = if (release.isPrerelease) " (pre-release)" else ""
+                        val published = release.publishedAtMs?.let { millis ->
+                            val date = DateFormat.getDateInstance().format(Date(millis))
+                            " \u2022 $date"
+                        }.orEmpty()
+                        Text(
+                            text = "Version ${release.versionName}$channel \u2022 ${SessionFormat.bytes(release.sizeBytes)}$published",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (release.notes.isNotBlank()) {
+                            Text(
+                                text = release.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 12,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (staged != null && (release == null || staged.versionCode == release.versionCode)) {
+                        Button(
+                            onClick = viewModel::installDownloaded,
+                            enabled = !updateState.isChecking && !updateState.isDownloading,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Install ${staged.versionName}")
+                        }
+                    } else if (release != null && !updateState.isDownloading) {
+                        Button(
+                            onClick = viewModel::downloadUpdate,
+                            enabled = !updateState.isChecking,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Download update")
+                        }
+                    }
+                    if (updateState.isDownloading) {
+                        OutlinedButton(
+                            onClick = viewModel::cancelDownload,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Cancel download")
+                        }
+                    }
+                }
+                if (release != null && staged?.versionCode != release.versionCode) {
+                    TextButton(onClick = viewModel::skipAvailableUpdate) {
+                        Text("Skip this version")
+                    }
+                }
+                Text(
+                    text = "Updates install over the current version using the same package and signing key, so settings and saved devices are kept.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -161,5 +339,41 @@ fun SettingsScreen(
                 InfoRow(label = "License", value = "AGPL-3.0-or-later")
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
     }
 }
