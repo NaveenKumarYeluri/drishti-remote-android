@@ -2,7 +2,9 @@ package dev.drishti.remote.update
 
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.data.UpdatePreferences
+import java.io.File
 import java.net.URI
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,4 +71,30 @@ object UpdateRules {
     }
 
     fun maxChecksumBytes(): Int = MAX_CHECKSUM_BYTES
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+
+    fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().toHex()
+    }
+
+    private fun ByteArray.toHex(): String = buildString(size * 2) {
+        for (byte in this@toHex) {
+            val value = byte.toInt() and 0xFF
+            append(HEX_DIGITS[value ushr 4])
+            append(HEX_DIGITS[value and 0x0F])
+        }
+    }
+
+    private const val HEX_DIGITS = "0123456789abcdef"
 }
