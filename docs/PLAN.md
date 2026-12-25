@@ -235,12 +235,30 @@ intervals persist and reschedule; debug builds are rejected with the official-re
   still pending on the owner's phone + Windows host.
 - **Tag `v0.1.0` and publish release notes** - pending after manual QA passes.
 
+## Milestone 6 - Local session recording + in-app playback (implementation complete; manual QA pending)
+
+Mirrors Windows `2b59a51` / `81a9b00` (local-only, no protocol or host changes).
+
+- **Core `.drishtirec` codec** - done (`856a6f5`, run `51864458524`): exact Windows container
+  (`DRIREC01`, metadata/frame/footer records), `.part` staging + atomic rename, unique naming,
+  500,000-frame / 4 GiB limits, flush policy, strict reader validation with Windows error strings,
+  summary reading, and JVM tests porting the Windows recorder/reader suite.
+- **Viewer recording** - done (`4af828a`, fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58`, green
+  run `51866166905`): Record/Stop recording top-bar button (also in view-only), REC mm:ss chip,
+  Windows-matching notices/logs, JPEG video frames only, auto-save on session end and dispose,
+  app-specific external recordings folder (no storage permission).
+- **Recordings list + in-app player** - done: Settings "Recordings" card (folder path, Refresh,
+  newest 50 valid rows, Play, Share via FileProvider) and full-screen Compose player mirroring
+  Windows `RecordingPlayerViewModel` timing/seek/frame-index/decode rules; app JVM tests cover
+  playback, list rules, manager lifecycle/notices and Settings open/refresh/error paths.
+- **Manual QA** - pending on a real phone + Windows host (view-only recording, stop/auto-save,
+  playback/seek/Share, corrupt/missing files, Windows-readable output).
+
 ## Later / ideas
 
 - Android as a host (MediaProjection + Accessibility input + foreground service).
 - UDP hole punching for server-less P2P (shared with the Windows roadmap).
-- Audio forwarding, session recording (Windows has uncommitted `.drishtirec` WIP; tracked in
-  `docs/WINDOWS-PARITY.md`), QR-code pairing from the host screen.
-- Windows session recording (`.drishtirec` WIP) once committed upstream; see
-  `docs/WINDOWS-PARITY.md`.
+- Audio forwarding, QR-code pairing from the host screen.
+- Android in-app delete/open-folder for recordings and MP4 export; recording on Android-as-host
+  once host mode exists.
 - Linux host support in the Windows/Linux repo.

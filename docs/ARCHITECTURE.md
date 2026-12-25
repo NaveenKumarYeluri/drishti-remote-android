@@ -87,10 +87,11 @@ the app disables all input, clipboard and file controls locally, mirroring the W
 ```
 ui/theme/      Material 3 color schemes, typography, DrishtiTheme (theme mode + dynamic color on Android 12+)
 ui/            Drishti root navigation, SettingsViewModel
-ui/screens/    Home, Connect, Sessions, Settings, Viewer (video, input, chat, clipboard, file transfer)
+ui/screens/    Home, Connect, Sessions, Settings, Viewer (video, input, chat, clipboard, file transfer, recording), RecordingPlayerDialog
 ui/input/      AndroidKeyMap, AndroidClipboard (text + PNG images), TouchSurface math
 data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
 transfer/      ContentUriFileSource, AndroidReceiveTargets (MediaStore/legacy + resumable partials), TransferFileNames, notifications
+recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 
@@ -134,8 +135,9 @@ GitHub Releases API -> UpdateChecker -> UpdateRepository (state) -> UpdatesViewM
 - Protocol reference: `docs/PROTOCOL.md` here, backed by the Windows repo's `docs/PROTOCOL.md` and
   `src/DrishtiRemote.Core/`.
 - Parity tracker and known issues: `docs/WINDOWS-PARITY.md` records which Windows features are
-  mirrored (chat, address book, resumable transfers, clipboard images), which are pending
-  (clipboard copied files, quality/diagnostics, logs), and known Android bugs/limitations.
+  mirrored (chat, address book, resumable transfers, clipboard images/files, quality/diagnostics,
+  logs, updater, local session recording + in-app playback), what remains pending/manual QA, and
+  known Android bugs/limitations.
 - Test vectors: `core/src/test` ports the Windows crypto/codec tests and adds an in-memory host
   handshake test that mirrors `SessionHandshake.ConnectAsControllerAsync`.
 - When a host-side gap blocks Android, make the smallest fix in the Windows repo as its own commit

@@ -28,6 +28,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Builds | GitHub Actions only on the owner's PC. No local JDK/Android SDK is installed; do not install large toolchains locally. |
 | Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
+| Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, or files). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -69,7 +70,9 @@ Bumping a version: change only the catalog (and `docs` if needed), let CI prove 
 app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and navigation shell
   data/       DataStore settings/history models, AddressBook rules, ConnectRules
   transfer/   ContentUriFileSource, AndroidReceiveTargets, TransferFileNames, notifications
-  ui/         Session/Settings view models, ChatTranscript, screens, input helpers (clipboard), theme
+  recording/  AppRecordings (folder/list rules), SessionRecordingManager (viewer recorder state),
+              RecordingPlayback (pure timing/frame index), RecordingPlayerController (ticker/decode)
+  ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
   crypto/     Srp.kt (SRP-6a client+host), SecureChannel.kt (AES-256-GCM), OneTimeCode.kt
@@ -79,6 +82,7 @@ core/src/main/kotlin/dev/drishti/core/
   session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
               SecureSession.kt
   transfer/   FileTransfer.kt (models, sources, LocalFileReceiveTargets), FileTransferEngine.kt
+  recording/  SessionRecording.kt (.drishtirec writer/reader, limits, corruption checks)
   transport/  Transport.kt, TcpTransport.kt, RelaySession.kt, LanDiscovery.kt
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
 docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, PRIVACY.md, CONTRIBUTING.md
@@ -101,6 +105,12 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
 - Packet plaintext: `[kind:1][payload]`: 1 video (29-byte LE header + JPEG), 2 control JSON,
   3 clipboard UTF-8, 4 file chunk (16-byte GUID + int64 LE offset + 1..65536 bytes),
   5 clipboard PNG image (8-byte PNG signature, <= 12 MiB; invalid/unknown packets skipped).
+- Local session recording (not a wire protocol): `.drishtirec` = magic `DRIREC01`, metadata record 0
+  (int32 LE JSON length + camelCase JSON `{format:1,appVersion,hostName,startedUtc}`), frame records 1
+  (int64 LE timestampMs + int32 LE width/height/length + JPEG), footer record 2 (int64 LE endedUtcMs,
+  durationMs, int32 LE frameCount). `.part` staging + atomic rename, 500k frames / 4 GiB limits, reader
+  validates magic/metadata/monotonic timestamps/footer/no trailing bytes. Android viewer writes JPEG
+  video frames only, allowed in view-only, auto-saves on session close/dispose.
 - Chat: `chat {chatText}` controls in either direction, allowed in view-only; `ChatRules.normalize`
   (CRLF/CR -> LF, strip control chars except tab/newline, trim, reject blank, max 2000 chars);
   transcript max 200 lines in memory only, never persisted/logged.
@@ -260,11 +270,34 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     analytics; `allowBackup=false`).
   - Manual QA matrix updated in `docs/WINDOWS-PARITY.md` (includes TalkBack, tablet/large font,
     and R8 release smoke). Baseline profile optional/skipped until a device/emulator is available.
-- **Next:** complete manual QA on a real phone + Windows host and tag `v0.1.0` with release notes;
-  re-check the Windows sibling repo for committed session recording (`.drishtirec`) and mirror it
-  once the format is stable. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
-  `docs/WINDOWS-PARITY.md`. Windows `main` was last checked at `7f186a3` (uncommitted
-  session-recording work-in-progress, no wire-protocol delta yet).
+- **Milestone 6 (local session recording + in-app playback, Windows `2b59a51` / `81a9b00`) implementation complete; manual QA pending.**
+  - Core recording format: `856a6f5` (`SessionRecording.kt` + `SessionRecordingTests.kt`, green run
+    `51864458524`): `SessionRecorder` (`.part` staging, atomic rename, unique
+    `session-YYYYMMDD-HHMMSS.drishtirec` naming, 500k frames / 4 GiB limits, 2 s or >=512 KiB
+    flush, invalid frame rejection without failing, idempotent dispose) and `SessionRecordingFile`
+    (strict validation/corruption messages matching Windows, frame reads, summaries).
+  - App recording/playback: `4af828a`, `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run
+    `51866166905`): `SessionRecordingManager` wired into `SessionViewModel` (Record/Stop recording
+    top-bar button including view-only, REC mm:ss chip, Windows-matching notices/logs, writes
+    received JPEG frames only on the collector thread, stops on limit/failure, auto-saves on
+    session close and `onCleared`); recordings saved under app-specific external
+    `Android/data/dev.drishti.remote/files/Movies/DrishtiRemote/Recordings` (fallback
+    `filesDir/recordings`, no storage permission). Settings "Recordings" card lists the newest 50
+    valid files (Refresh, Play, Share via FileProvider; folder path shown). Full-screen Compose
+    player (`RecordingPlayerDialog` + `RecordingPlayback` + `RecordingPlayerController`) mirrors
+    Windows timing: 50 ms ticker clamped 0..1000 ms, Play/Pause/restart at end, clamped seek,
+    binary-search frame index, coalesced background JPEG decode. App tests cover playback, listing,
+    manager start/stop/failure/no-frames/dispose, and Settings recordings refresh/open errors.
+  - Parity deviations: Android shows the folder path and shares files via FileProvider instead of
+    an "Open recordings folder" file-manager action (scoped storage); playback is an in-app dialog
+    not a separate window; recordings are app-specific files removed on uninstall. Not logged or
+    sent over the wire; files are unencrypted video-only (see `docs/PRIVACY.md`).
+  - Manual QA on a real phone + Windows host for recording (including view-only, limit/stop,
+    in-app playback/seek, Share, corrupt/missing file) is still pending.
+- **Next:** complete manual QA on a real phone + Windows host (Milestones 2-6) and tag `v0.1.0`
+  with release notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
+  `docs/WINDOWS-PARITY.md`. Windows `main` was last checked at `81a9b00` (session recording
+  committed; no wire-protocol delta).
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

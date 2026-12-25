@@ -14,6 +14,7 @@ before the `v0.1.0` release.
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
 | Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. |
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Only after the user accepts an offer or clipboard auto-sync is enabled. |
+| Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), removed on uninstall; no in-app delete yet. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
 | Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; cleared on disconnect/dismiss. Never logged or written to disk. |
 
@@ -41,9 +42,12 @@ cloud backup. Uninstalling the app removes the app-private data.
 - Entries are single-line, control characters are flattened, category/message/throwable lengths
   are capped, and files rotate at 512 KB with 5 retained files.
 - Logged: app start + version, session route/auth mode/view-only flag/connect stages, failure
-  codes, close outcome/reason, duration, update lifecycle version numbers and short failure text.
+  codes, close outcome/reason, duration, update lifecycle version numbers, recording lifecycle
+  events (started/saved frame count/no frames/max length/start or save failure text) and short
+  failure text.
 - Never logged: passwords, one-time codes, SRP material, session keys, clipboard text/images/files,
-  chat messages, screen contents, file bytes, relay/device secrets.
+  chat messages, screen contents, recorded frame bytes, recording file paths, or file contents;
+  recording paths appear only in transient UI notices where the user started or saved a recording.
 - Exported log reports include the app version and timestamps. Exception messages may mention the
   public GitHub URL or local app-private paths; treat exported logs as support data and share them
   only with the developer.
@@ -62,14 +66,30 @@ No location, camera, microphone, contacts or background clipboard access permiss
 Cleartext traffic is enabled only because self-hosted `ws://` relays and direct LAN sessions use
 unencrypted transport framing with end-to-end encrypted payloads.
 
+## Session recording privacy (Milestone 6)
+
+- Session recording is **opt-in per session** through the viewer's Record button, local-only and
+  video-only: `SessionRecordingManager` writes only received JPEG video frames; it never captures
+  chat, clipboard (text/images/files), file transfers, audio or microphone/camera input.
+- Recording is not announced to the host and remains available in view-only sessions, so the user
+  is responsible for having consent; the Settings card and viewer note state that recordings stay on
+  the device and capture only the remote video stream.
+- Files are unencrypted `.drishtirec` containers (same format as Windows) stored in app-specific
+  external storage that other apps cannot access without a user-initiated FileProvider Share grant.
+  Users should protect/delete files they no longer need; uninstalling the app removes them.
+- Logging never includes frame contents; save/start notices contain the local file path in UI
+  transient messages (matches Windows) and logs record only frame counts and short error text.
+- No new permissions, analytics or network traffic were added for recording.
+
 ## Review checks (2026-12-26)
 
 - Audited all `AppLog` call sites and `RotatingLog`/`AppLog` implementation; no secret, clipboard,
-  chat, frame or file content is logged.
+  chat, frame or file content is logged (recording logs omit frame data and file paths).
 - Audited `ConnectRequest`/`ConnectScreen` secret handling (memory only, no saveable state, no logs).
 - Audited DataStore keys and models: only device/history/settings metadata, no credentials.
 - Audited network endpoints and headers (relay, direct, LAN discovery, GitHub Releases API/assets).
 - Audited manifest (`allowBackup=false`, no `fullBackupContent`, minimal permissions) and Gradle
   dependency catalog (no telemetry/crash libraries).
-- Privacy behavior is covered by `RotatingLogTests` and view-model/update tests; exported logs are
-  user-initiated via SAF.
+- Privacy behavior is covered by `RotatingLogTests`, view-model/update tests, and recording
+  tests (`SessionRecordingTests`, `RecordingPlaybackTests`, `SettingsViewModelRecordingsTests`);
+  exported logs and recordings sharing are user-initiated via SAF/FileProvider.
