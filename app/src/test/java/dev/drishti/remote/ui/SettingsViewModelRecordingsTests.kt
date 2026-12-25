@@ -69,6 +69,8 @@ class SettingsViewModelRecordingsTests {
                 recordingsDirectory = recordingsDir,
                 recordingsDispatcher = dispatcher,
             )
+            assertEquals(recordingsDir.path, viewModel.recordingsState.value.directoryPath)
+            viewModel.refreshRecordings()
             advanceUntilIdle()
             val state = viewModel.recordingsState.value
             assertEquals(recordingsDir.path, state.directoryPath)
@@ -104,7 +106,6 @@ class SettingsViewModelRecordingsTests {
                 recordingsDirectory = root,
                 recordingsDispatcher = dispatcher,
             )
-            advanceUntilIdle()
 
             assertNull(viewModel.openRecording(bad.path))
             val errorState = viewModel.recordingsState.value
@@ -137,7 +138,6 @@ class SettingsViewModelRecordingsTests {
                 recordingsDirectory = target,
                 recordingsDispatcher = dispatcher,
             )
-            advanceUntilIdle()
             assertFalse(target.exists())
             val ensured = viewModel.ensureRecordingsDirectory()
             assertEquals(target, ensured)

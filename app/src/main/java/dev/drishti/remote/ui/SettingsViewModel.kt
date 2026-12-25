@@ -95,10 +95,6 @@ class SettingsViewModel(
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
-    init {
-        refreshRecordings()
-    }
-
     fun refreshRecordings() {
         viewModelScope.launch { reloadRecordings() }
     }
