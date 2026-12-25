@@ -104,9 +104,9 @@ fun HomeScreen(
         }
 
         item {
-            SectionCard(title = "Foundation preview", icon = Icons.Filled.Star) {
+            SectionCard(title = "Ready to connect", icon = Icons.Filled.Star) {
                 Text(
-                    text = "This build contains the protocol core, theme, and navigation shell. The live viewer, input controls, file transfer, and in-app updater are on the way.",
+                    text = "Live encrypted viewing, touch and trackpad control, keyboard and clipboard, chat, file transfer, and opt-in signed updates are built in.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
