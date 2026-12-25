@@ -123,8 +123,10 @@ Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a
    typed on Connect or stored per saved device).
 6. **LAN route stored alongside Direct**: Android's `ConnectionRoute.Lan` saved rows sort and
    look up like Direct rows; Windows only has relay/direct. No wire impact.
-7. **Viewer top bar crowding**: host info + Keys + Chat + Disconnect can squeeze the host label
-   on narrow phones. Polish later with a compact overflow/menu or icons.
+7. **Viewer top bar crowding (improved)**: host info + Keys + Chat + Disconnect now wraps into a
+   compact two-row layout below 480 dp width with a horizontally scrollable action row, and the
+   host labels ellipsize; panels are width-capped on tablets. A future overflow menu could
+   replace the buttons entirely on phones.
 8. **Transfer notice stream reused for chat**: `SessionViewModel.transferMessages` now emits both
    transfer results, clipboard-file failure notices and "New chat message from ..." notices;
    rename/split to `notices` when touching that code to avoid confusion.
@@ -164,3 +166,13 @@ Tracked from the uncommitted Windows changes as of 2026-12-25 (do not treat as a
   over an older signed release (data preserved), unknown-sources permission guidance, skip version,
   and background auto-download notification (release build only; debug key cannot update a release
   install).
+- Accessibility (TalkBack): headings in screen/section titles, switch rows announced as one
+  toggle control with state, unique saved-PC/LAN/recent action labels, transfer cancel labels,
+  chat/keyboard field labels, stats pill 48 dp target with "Copy diagnostics" action, touch
+  surface input-mode description.
+- Tablet/foldable and large fonts: navigation rail at >= 600 dp, destination content capped at
+  840 dp and centered, viewer panels capped in width, compact top-bar layout on narrow screens,
+  horizontally scrollable chip rows, no clipped controls at 200% font scale.
+- Release (R8) build smoke test: install the signed release APK, then verify saved devices/history
+  load after restart (kotlinx.serialization keep rules), update Check now/download/install
+  (serialization + WorkManager worker keep rules), and one connect/view/input transfer session.

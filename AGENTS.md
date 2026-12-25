@@ -81,7 +81,7 @@ core/src/main/kotlin/dev/drishti/core/
   transfer/   FileTransfer.kt (models, sources, LocalFileReceiveTargets), FileTransferEngine.kt
   transport/  Transport.kt, TcpTransport.kt, RelaySession.kt, LanDiscovery.kt
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
-docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, CONTRIBUTING.md
+docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, PRIVACY.md, CONTRIBUTING.md
 .github/workflows/  ci.yml (push/PR), release.yml (tags v*, workflow_dispatch)
 ```
 
@@ -243,11 +243,28 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Mirrors Windows `7f186a3` (commits `aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`). No protocol
     changes. Manual QA on a real tagged release (including install over older signed release and
     debug-key rejection) is still pending.
-- **Next:** mirror Windows session recording once the uncommitted `.drishtirec` WIP is
-  committed/released upstream, and complete manual QA for Milestones 2, 3, 3.5 and 4. See
-  `docs/PLAN.md`, `docs/UPDATES.md`, and `docs/WINDOWS-PARITY.md`. Re-check the Windows sibling
-  repo each sync (Windows `main` was at `7f186a3`; uncommitted session-recording work there has
-  no wire-protocol delta yet).
+- **Milestone 5 (release hardening) implementation complete; manual QA + `v0.1.0` tag pending.**
+  - R8/minify + resource shrinking enabled for release (`3476b92`, run `51859629214` green):
+    `app/proguard-rules.pro` keeps kotlinx.serialization models/serializers, app/core enum names,
+    WorkManager workers and OkHttp optional TLS provider warnings; CI assembles the unsigned
+    release APK on every push.
+  - Accessibility pass and tablet/foldable layouts (`0b5c7ee`, run `51860320330` green):
+    heading semantics, shared 48 dp `ToggleRow` (single TalkBack toggle control), unique
+    per-device/transfer action labels, field labels, 48 dp stats pill with "Copy diagnostics"
+    action, touch-surface input-mode description, live-region status text, scrollable chip rows;
+    nav rail >= 600 dp, destination content capped at 840 dp and centered, viewer panels capped
+    at 640/720 dp, compact two-row top bar below 480 dp with ellipsized host labels.
+  - Home screen copy refreshed (`7907955`, run `51860875049` green).
+  - Privacy review documented in `docs/PRIVACY.md` (storage/network/logging/permissions/deps
+    audited; no secrets, clipboard, chat, screen or file content logged or persisted; no
+    analytics; `allowBackup=false`).
+  - Manual QA matrix updated in `docs/WINDOWS-PARITY.md` (includes TalkBack, tablet/large font,
+    and R8 release smoke). Baseline profile optional/skipped until a device/emulator is available.
+- **Next:** complete manual QA on a real phone + Windows host and tag `v0.1.0` with release notes;
+  re-check the Windows sibling repo for committed session recording (`.drishtirec`) and mirror it
+  once the format is stable. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
+  `docs/WINDOWS-PARITY.md`. Windows `main` was last checked at `7f186a3` (uncommitted
+  session-recording work-in-progress, no wire-protocol delta yet).
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -255,13 +272,15 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
 ```bash
 ./gradlew :core:test                  # fast pure-JVM tests
 ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+./gradlew :app:assembleRelease        # R8/minify check (unsigned locally)
 gh run list --limit 5                 # CI status
 gh run view <run-id> --log-failed     # failed steps only
 ```
 
 CI runs on every push to `main` and every PR: `:core:test`, `:app:assembleDebug`,
-`:app:testDebugUnitTest`, `:app:lintDebug`, and uploads the debug APK artifact. Release workflow
-runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on tags).
+`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleRelease` (unsigned R8 check), and
+uploads the debug APK artifact. Release workflow runs on tags `v*` and `workflow_dispatch`
+(signed APK artifact, release only on tags).
 
 ## 9. Pitfalls learned
 
@@ -295,6 +314,11 @@ runs on tags `v*` and `workflow_dispatch` (signed APK artifact, release only on 
   file_paths.xml`); keep `AndroidClipboard` image reads/encoding off the main thread.
 - App unit tests for JUnit 4: use `: Unit = runTest { ... }` when the last expression returns a
   value; verify sort expectations carefully (favorites + group ordering tripped one test).
+- Release R8 rules live in `app/proguard-rules.pro`: keep kotlinx.serialization models/enums
+  (`ConnectionRoute`, `SessionOutcome` are persisted JSON strings), app/core enum names,
+  `UpdateCheckWorker`/`UpdateDownloadWorker` constructors (WorkManager instantiates by persisted
+  class name), and `-dontwarn` OkHttp optional TLS providers. CI's `:app:assembleRelease` step
+  catches missing keep rules on every push.
 - Updater quirks: `PackageInstaller` pending-user-action confirmation intent lives in
   `Intent.EXTRA_INTENT` (not `PackageInstaller.EXTRA_INTENT`); the status `PendingIntent` must use
   `FLAG_MUTABLE` on Android 12+ so the system can add extras; below 12 use `FLAG_IMMUTABLE` or no

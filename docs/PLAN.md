@@ -209,14 +209,31 @@ detected by Check now or the opt-in schedule, passes checksum/metadata/signer ve
 installs in place over the previous signed release with data intact; daily/weekly/monthly/custom
 intervals persist and reschedule; debug builds are rejected with the official-release message.
 
-## Milestone 5 - Release hardening
+## Milestone 5 - Release hardening (implementation complete; manual QA + tag pending)
 
-- R8/minify with keep rules; baseline profile (optional).
-- Accessibility pass (content descriptions, touch targets, TalkBack labels), tablet/foldable layouts.
-- Privacy review: no logs of secrets/clipboard/screen content; rotating local diagnostics log.
-- Manual end-to-end test matrix: LAN discovery, direct TCP, relay, unattended password, view-only,
-  multi-monitor, clipboard, both file directions, auto-update.
-- Tag `v0.1.0` and publish release notes.
+- **R8/minify with keep rules** - done (`3476b92`): release build enables `isMinifyEnabled` and
+  `isShrinkResources` with `proguard-android-optimize.txt` + `app/proguard-rules.pro`
+  (kotlinx.serialization models/serializers, app/core enum names, WorkManager worker classes,
+  OkHttp optional TLS provider `-dontwarn`). CI now assembles the unsigned release APK on every
+  push to catch R8 issues before tagging.
+- Baseline profile (optional) - skipped for now; can be added once a device/emulator is available
+  to generate it.
+- **Accessibility pass** - done (`0b5c7ee`): heading semantics on screen/section titles, shared
+  `ToggleRow` (whole row toggleable, single TalkBack control, 48 dp target) used by Connect and
+  Settings, unique content descriptions for saved/LAN/recent PC actions and transfer cancels,
+  chat/keyboard field labels, stats pill 48 dp target with "Copy diagnostics" action, touch
+  surface input-mode description, live-region status announcements, scrollable chip rows.
+- **Tablet/foldable layouts** - done (`0b5c7ee`): navigation rail at >= 600 dp, destination
+  content centered and capped at 840 dp, viewer panels capped at 640/720 dp, compact two-row
+  viewer top bar below 480 dp with scrollable actions and ellipsized host labels.
+- **Privacy review** - done (`docs/PRIVACY.md`): audited storage, network, logging, permissions and
+  dependencies; no secrets/clipboard/chat/screen/file contents are persisted or logged, no
+  analytics; `allowBackup=false`; rotating privacy-safe logs exported only via SAF.
+- **Manual end-to-end test matrix** - checklist updated in `docs/WINDOWS-PARITY.md`; on-device
+  pass (LAN discovery, direct TCP, relay, unattended password, view-only, multi-monitor,
+  clipboard, both file directions, auto-update, TalkBack, tablet/large font, R8 release smoke)
+  still pending on the owner's phone + Windows host.
+- **Tag `v0.1.0` and publish release notes** - pending after manual QA passes.
 
 ## Later / ideas
 
