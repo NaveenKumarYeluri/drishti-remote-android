@@ -128,7 +128,8 @@ class RecordingPlaybackTests {
     @Test
     fun formatTimeRoundsDownAndPadsSeconds(): Unit = withTempDir { _ ->
         assertEquals("0:00", RecordingPlayback.formatTime(0.0))
-        assertEquals("0:09", RecordingPlayback.formatTime(999.0))
+        assertEquals("0:00", RecordingPlayback.formatTime(999.0))
+        assertEquals("0:09", RecordingPlayback.formatTime(9_999.0))
         assertEquals("1:01", RecordingPlayback.formatTime(61_999.0))
         assertEquals("10:00", RecordingPlayback.formatTime(600_000.0))
     }
