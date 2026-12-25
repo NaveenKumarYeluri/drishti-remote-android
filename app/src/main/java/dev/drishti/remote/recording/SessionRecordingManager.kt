@@ -286,7 +286,7 @@ class SessionRecordingManager(
             canRecord = connected && !recordingBusy && !disposed,
             buttonText = if (recordingNow) "Stop recording" else "Record",
             indicatorText = if (recordingNow) {
-                "REC ${formatIndicatorTime(activeRecorder?.elapsedMs ?: 0L)}"
+                "REC ${formatIndicatorTime(activeRecorder.elapsedMs)}"
             } else {
                 ""
             },

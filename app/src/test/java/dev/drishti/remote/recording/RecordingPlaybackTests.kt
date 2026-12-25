@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecordingPlaybackTests {
-    private fun withTempDir(block: (File) -> Unit) {
+    private inline fun withTempDir(block: (File) -> Unit) {
         val root = Files.createTempDirectory("drishti-app-recording-test").toFile()
         try {
             block(root)

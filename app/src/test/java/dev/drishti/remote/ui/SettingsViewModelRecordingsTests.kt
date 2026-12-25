@@ -1,0 +1,150 @@
+package dev.drishti.remote.ui
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import dev.drishti.core.protocol.VideoFramePacket
+import dev.drishti.core.recording.SessionRecorder
+import dev.drishti.remote.data.SettingsStore
+import java.io.File
+import java.nio.file.Files
+import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private class RecordingTestDataStore : DataStore<Preferences> {
+    private val state = MutableStateFlow(emptyPreferences())
+    override val data: Flow<Preferences> = state
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+        val updated = transform(state.value)
+        state.value = updated
+        return updated
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsViewModelRecordingsTests {
+    private fun createSample(directory: File, fileName: String, hostName: String = "Office PC"): String {
+        val recorder = SessionRecorder.start(
+            hostName = hostName,
+            destinationDirectory = directory.path,
+            appVersion = "0.1.0",
+            startedUtcMs = Instant.parse("2026-12-26T10:00:00Z").toEpochMilli(),
+            elapsedMilliseconds = { 500L },
+            filePath = File(directory, fileName).path,
+        )
+        recorder.writeFrame(
+            VideoFramePacket(width = 320, height = 180, data = byteArrayOf(1, 2, 3)),
+        )
+        val result = recorder.stop()
+        assertTrue(result.saved)
+        return result.filePath
+    }
+
+    @Test
+    fun refreshListsValidRecordingsAndClearsStatus(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val root = Files.createTempDirectory("drishti-settings-recordings").toFile()
+        try {
+            val recordingsDir = File(root, "Recordings").apply { mkdirs() }
+            val valid = createSample(recordingsDir, "session-1.drishtirec")
+            File(recordingsDir, "broken.drishtirec").writeText("nope")
+            val viewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = recordingsDir,
+                recordingsDispatcher = dispatcher,
+            )
+            advanceUntilIdle()
+            val state = viewModel.recordingsState.value
+            assertEquals(recordingsDir.path, state.directoryPath)
+            assertEquals(1, state.items.size)
+            assertEquals(valid, state.items.first().filePath)
+            assertTrue(state.items.first().detailText.startsWith("Office PC"))
+            assertFalse(state.hasStatus)
+            assertFalse(state.isStatusError)
+
+            viewModel.reportPlaybackError("The file is not a Drishti Remote recording.")
+            assertEquals("The file is not a Drishti Remote recording.", viewModel.recordingsState.value.statusMessage)
+            assertTrue(viewModel.recordingsState.value.isStatusError)
+
+            viewModel.refreshRecordings()
+            advanceUntilIdle()
+            assertFalse(viewModel.recordingsState.value.hasStatus)
+        } finally {
+            Dispatchers.resetMain()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun openRecordingReportsInvalidFileAndReturnsValidRecording(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val root = Files.createTempDirectory("drishti-settings-open").toFile()
+        try {
+            val bad = File(root, "bad.drishtirec").apply { writeText("NOTREC01broken") }
+            val valid = createSample(root, "good.drishtirec")
+            val viewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = root,
+                recordingsDispatcher = dispatcher,
+            )
+            advanceUntilIdle()
+
+            assertNull(viewModel.openRecording(bad.path))
+            val errorState = viewModel.recordingsState.value
+            assertTrue(errorState.isStatusError)
+            assertEquals("The file is not a Drishti Remote recording.", errorState.statusMessage)
+
+            assertNull(viewModel.openRecording(File(root, "missing.drishtirec").path))
+            assertTrue(viewModel.recordingsState.value.isStatusError)
+            assertEquals("Could not open the recording file.", viewModel.recordingsState.value.statusMessage)
+
+            val opened = viewModel.openRecording(valid)
+            assertNotNull(opened)
+            assertEquals("Office PC", opened?.metadata?.hostName)
+            assertEquals(1, opened?.frames?.size)
+        } finally {
+            Dispatchers.resetMain()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ensureRecordingsDirectoryCreatesFolder(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val root = Files.createTempDirectory("drishti-settings-ensure").toFile()
+        try {
+            val target = File(File(root, "Movies"), "Recordings")
+            val viewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = target,
+                recordingsDispatcher = dispatcher,
+            )
+            advanceUntilIdle()
+            assertFalse(target.exists())
+            val ensured = viewModel.ensureRecordingsDirectory()
+            assertEquals(target, ensured)
+            assertTrue(target.isDirectory)
+        } finally {
+            Dispatchers.resetMain()
+            root.deleteRecursively()
+        }
+    }
+}
