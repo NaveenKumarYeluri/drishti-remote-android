@@ -34,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,6 +46,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,6 +70,7 @@ import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.ui.components.ToggleRow
 import java.text.DateFormat
 import java.util.Date
 
@@ -216,6 +221,7 @@ fun ConnectScreen(
                     text = "Connect",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = "Choose how to reach your PC.",
@@ -234,7 +240,10 @@ fun ConnectScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = connecting.phase.label,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -267,7 +276,10 @@ fun ConnectScreen(
 
         item {
             SectionCard(title = "Route", icon = Icons.Filled.Place) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ConnectionRoute.entries.forEach { option ->
                         FilterChip(
                             selected = option == route,
@@ -415,6 +427,10 @@ fun ConnectScreen(
                                                 directAddress = device.endpointText
                                                 validationError = null
                                             },
+                                            modifier = Modifier.semantics {
+                                                contentDescription =
+                                                    "Use ${device.name} at ${device.endpointText}"
+                                            },
                                         ) {
                                             Text("Use")
                                         }
@@ -445,7 +461,10 @@ fun ConnectScreen(
 
         item {
             SectionCard(title = "Sign in", icon = Icons.Filled.Lock) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
                         selected = authMode == ControlTypes.AUTH_CODE,
                         onClick = {
@@ -637,9 +656,9 @@ fun ConnectScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Star,
                                         contentDescription = if (device.favorite) {
-                                            "Remove favorite"
+                                            "Remove ${device.displayName} from favorites"
                                         } else {
-                                            "Favorite"
+                                            "Add ${device.displayName} to favorites"
                                         },
                                         tint = if (device.favorite) {
                                             MaterialTheme.colorScheme.primary
@@ -654,12 +673,26 @@ fun ConnectScreen(
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                TextButton(onClick = { beginEdit(device) }) { Text("Edit") }
-                                TextButton(onClick = { useSaved(device) }) { Text("Use") }
+                                TextButton(
+                                    onClick = { beginEdit(device) },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Edit ${device.displayName}"
+                                    },
+                                ) {
+                                    Text("Edit")
+                                }
+                                TextButton(
+                                    onClick = { useSaved(device) },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Use ${device.displayName}"
+                                    },
+                                ) {
+                                    Text("Use")
+                                }
                                 IconButton(onClick = { settingsViewModel.removeDevice(device.id) }) {
                                     Icon(
                                         imageVector = Icons.Filled.Delete,
-                                        contentDescription = "Remove saved PC",
+                                        contentDescription = "Remove ${device.displayName}",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -709,6 +742,9 @@ fun ConnectScreen(
                             TextButton(
                                 onClick = { useRecent(record) },
                                 enabled = record.target.isNotBlank(),
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Use ${record.hostName} again"
+                                },
                             ) {
                                 Text("Use")
                             }
@@ -822,37 +858,6 @@ fun ConnectScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun ToggleRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

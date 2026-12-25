@@ -111,7 +111,7 @@ fun KeyboardPanel(
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
                     .onFocusChanged { state -> onTextFieldFocusChanged(state.isFocused) },
-                placeholder = { Text("Type text to send") },
+                label = { Text("Type text to send") },
                 maxLines = 3,
                 textStyle = MaterialTheme.typography.bodyMedium,
             )

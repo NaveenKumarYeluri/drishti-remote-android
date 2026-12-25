@@ -18,8 +18,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -72,6 +74,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -711,73 +716,71 @@ private fun ConnectedOverlay(
             .systemBarsPadding()
             .padding(12.dp),
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .consumeTouches(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Black.copy(alpha = 0.6f),
-                contentColor = Color.White,
-            ) {
+            val compactTopBar = maxWidth < 480.dp
+            val actions: @Composable () -> Unit = {
+                if (!info.viewOnly) {
+                    FilledTonalButton(
+                        onClick = {
+                            controlsOpen = false
+                            chatOpen = false
+                            onToggleKeyboard()
+                        },
+                    ) {
+                        Text(if (keyboardOpen) "Hide keys" else "Keys")
+                    }
+                }
+                FilledTonalButton(
+                    onClick = {
+                        chatOpen = !chatOpen
+                    },
+                ) {
+                    Text(if (!chatOpen && chat.unread > 0) "Chat (${chat.unread})" else "Chat")
+                }
+                Button(onClick = onDisconnect) {
+                    Text("Disconnect")
+                }
+            }
+            if (compactTopBar) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HostHeader(
+                        hostName = info.hostName,
+                        targetLabel = state.targetLabel,
+                        viewOnly = info.viewOnly,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        actions()
+                    }
+                }
+            } else {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = info.hostName,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = state.targetLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFCBD5E1),
-                            maxLines = 1,
-                        )
-                    }
-                    if (info.viewOnly) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.tertiary,
-                            contentColor = MaterialTheme.colorScheme.onTertiary,
-                        ) {
-                            Text(
-                                text = "View only",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
+                    HostHeader(
+                        hostName = info.hostName,
+                        targetLabel = state.targetLabel,
+                        viewOnly = info.viewOnly,
+                        modifier = Modifier.weight(1f),
+                    )
+                    actions()
                 }
-            }
-            if (!info.viewOnly) {
-                FilledTonalButton(
-                    onClick = {
-                        controlsOpen = false
-                        chatOpen = false
-                        onToggleKeyboard()
-                    },
-                ) {
-                    Text(if (keyboardOpen) "Hide keys" else "Keys")
-                }
-            }
-            FilledTonalButton(
-                onClick = {
-                    chatOpen = !chatOpen
-                },
-            ) {
-                Text(if (!chatOpen && chat.unread > 0) "Chat (${chat.unread})" else "Chat")
-            }
-            Button(onClick = onDisconnect) {
-                Text("Disconnect")
             }
         }
 
@@ -861,6 +864,7 @@ private fun ConnectedOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 56.dp)
+                    .widthIn(max = 640.dp)
                     .consumeTouches(),
             )
         } else if (keyboardOpen) {
@@ -873,6 +877,7 @@ private fun ConnectedOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 56.dp)
+                    .widthIn(max = 720.dp)
                     .consumeTouches(),
             )
         } else if (controlsOpen) {
@@ -904,6 +909,7 @@ private fun ConnectedOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 56.dp)
+                    .widthIn(max = 640.dp)
                     .consumeTouches(),
             )
         }
@@ -967,6 +973,11 @@ private fun TransferProgressCard(
                         TextButton(
                             onClick = {
                                 if (sending) onCancelSend() else onCancelReceive()
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = "Cancel " +
+                                    (if (sending) "sending" else "receiving") +
+                                    " ${transfer.fileName}"
                             },
                         ) {
                             Text("Cancel")
@@ -1143,7 +1154,7 @@ private fun ChatPanel(
                     modifier = Modifier
                         .weight(1f)
                         .onFocusChanged { state -> onFocusChanged(state.isFocused) },
-                    placeholder = { Text("Message") },
+                    label = { Text("Message") },
                     maxLines = 3,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
@@ -1398,6 +1409,56 @@ private fun normalizedEquals(a: StreamDefaults, b: StreamDefaults): Boolean =
     a.normalized() == b.normalized()
 
 @Composable
+private fun HostHeader(
+    hostName: String,
+    targetLabel: String,
+    viewOnly: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Black.copy(alpha = 0.6f),
+        contentColor = Color.White,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = hostName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = targetLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFCBD5E1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (viewOnly) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    contentColor = MaterialTheme.colorScheme.onTertiary,
+                ) {
+                    Text(
+                        text = "View only",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatsPill(
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
@@ -1415,18 +1476,28 @@ private fun StatsPill(
         ConnectionQualityRules.classify(latencyMs?.toInt() ?: 0),
     )
     val ping = latencyMs?.let { "$quality \u00B7 $it ms" } ?: "$quality \u00B7 \u2014 ms"
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = Color.Black.copy(alpha = 0.6f),
-        contentColor = Color.White,
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(
+                onClickLabel = "Copy diagnostics",
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Text(
-            text = "$resolution  \u2022  $fps  \u2022  $kbps  \u2022  $ping",
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-        )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.Black.copy(alpha = 0.6f),
+            contentColor = Color.White,
+        ) {
+            Text(
+                text = "$resolution  \u2022  $fps  \u2022  $kbps  \u2022  $ping",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 

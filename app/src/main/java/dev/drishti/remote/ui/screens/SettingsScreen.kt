@@ -27,7 +27,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,9 +36,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,7 @@ import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.ui.components.ToggleRow
 import dev.drishti.remote.update.UpdateRules
 import java.text.DateFormat
 import java.time.LocalDateTime
@@ -120,6 +123,7 @@ fun SettingsScreen(
                 text = "Settings",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() },
             )
         }
 
@@ -130,7 +134,10 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ThemeMode.entries.forEach { mode ->
                         FilterChip(
                             selected = settings.theme == mode,
@@ -139,32 +146,13 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Dynamic color",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Use wallpaper colors on Android 12+.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = settings.dynamicColor,
-                        onCheckedChange = viewModel::setDynamicColor,
-                        enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                    )
-                }
+                ToggleRow(
+                    title = "Dynamic color",
+                    description = "Use wallpaper colors on Android 12+.",
+                    checked = settings.dynamicColor,
+                    onCheckedChange = viewModel::setDynamicColor,
+                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                )
             }
         }
 
@@ -202,7 +190,7 @@ fun SettingsScreen(
                     label = "Last check",
                     value = UpdateRules.formatLastChecked(updates.lastCheckedAt),
                 )
-                SettingsSwitchRow(
+                ToggleRow(
                     title = "Check for updates automatically",
                     description = "Off by default. Checks public GitHub Releases on your chosen schedule; no account or device ID is sent.",
                     checked = updates.autoUpdateEnabled,
@@ -248,19 +236,19 @@ fun SettingsScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                 }
-                SettingsSwitchRow(
+                ToggleRow(
                     title = "Download updates automatically",
                     description = "Downloads and verifies in the background; you still choose when to install.",
                     checked = updates.autoDownload,
                     onCheckedChange = viewModel::setUpdateAutoDownload,
                 )
-                SettingsSwitchRow(
+                ToggleRow(
                     title = "Beta channel (pre-releases)",
                     description = "Include preview and release-candidate builds.",
                     checked = updates.includePrereleases,
                     onCheckedChange = viewModel::setUpdateIncludePrereleases,
                 )
-                SettingsSwitchRow(
+                ToggleRow(
                     title = "Download over metered networks",
                     description = "Off to wait for an unmetered connection before downloading.",
                     checked = updates.allowMeteredDownloads,
@@ -291,6 +279,7 @@ fun SettingsScreen(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 val release = updateState.availableRelease
@@ -396,6 +385,7 @@ fun SettingsScreen(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
@@ -417,39 +407,3 @@ private val LOG_EXPORT_NAME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmms
 /** Default suggested filename for exported logs, matching the Windows export dialog. */
 fun suggestedLogExportName(now: LocalDateTime = LocalDateTime.now()): String =
     "drishti-logs-${LOG_EXPORT_NAME_FORMAT.format(now)}.txt"
-
-@Composable
-private fun SettingsSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-        )
-    }
-}

@@ -11,6 +11,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import dev.drishti.core.input.InputControls
 import dev.drishti.core.input.RemoteKey
@@ -35,9 +37,15 @@ fun TouchSurface(
     modifier: Modifier = Modifier,
 ) {
     val currentOnInput by rememberUpdatedState(onInput)
+    val surfaceDescription = when {
+        !interactive -> "Remote PC screen. View only."
+        mode == InputMode.Trackpad -> "Remote PC screen. Trackpad input mode."
+        else -> "Remote PC screen. Direct touch input mode."
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
+            .semantics { contentDescription = surfaceDescription }
             .pointerInput(interactive, mode, frameWidth, frameHeight) {
                 if (!interactive || frameWidth <= 0 || frameHeight <= 0) {
                     return@pointerInput
