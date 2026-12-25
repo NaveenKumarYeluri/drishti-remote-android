@@ -207,9 +207,9 @@ enum class UpdateFrequency(val label: String) {
     }
 }
 
-/** Update preferences documented in `docs/UPDATES.md`. */
+/** Update preferences documented in `docs/UPDATES.md`. Automatic checks are opt-in. */
 data class UpdatePreferences(
-    val autoUpdateEnabled: Boolean = true,
+    val autoUpdateEnabled: Boolean = false,
     val frequency: UpdateFrequency = UpdateFrequency.Weekly,
     val customDays: Int = UpdateFrequency.DEFAULT_CUSTOM_DAYS,
     val autoDownload: Boolean = false,

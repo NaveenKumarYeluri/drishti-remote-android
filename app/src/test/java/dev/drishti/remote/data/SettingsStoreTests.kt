@@ -41,7 +41,7 @@ class SettingsStoreTests {
         assertFalse(settings.clipboardAutoSync)
         assertTrue(settings.savedDevices.isEmpty())
         assertTrue(settings.sessionHistory.isEmpty())
-        assertTrue(settings.updates.autoUpdateEnabled)
+        assertFalse(settings.updates.autoUpdateEnabled)
         assertEquals(UpdateFrequency.Weekly, settings.updates.frequency)
         assertEquals(UpdateFrequency.DEFAULT_CUSTOM_DAYS, settings.updates.customDays)
         assertFalse(settings.updates.autoDownload)

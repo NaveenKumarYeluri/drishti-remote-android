@@ -150,7 +150,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         scale = this[Keys.STREAM_SCALE] ?: StreamDefaults.DEFAULT_SCALE,
     ).normalized()
     val updates = UpdatePreferences(
-        autoUpdateEnabled = this[Keys.UPDATE_AUTO_CHECK] ?: true,
+        autoUpdateEnabled = this[Keys.UPDATE_AUTO_CHECK] ?: false,
         frequency = UpdateFrequency.fromName(this[Keys.UPDATE_FREQUENCY]),
         customDays = this[Keys.UPDATE_CUSTOM_DAYS] ?: UpdateFrequency.DEFAULT_CUSTOM_DAYS,
         autoDownload = this[Keys.UPDATE_AUTO_DOWNLOAD] ?: false,
