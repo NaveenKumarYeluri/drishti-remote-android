@@ -65,6 +65,9 @@ data class SignalMessage(
     val protocolVersion: Int? = null,
     val onlineHosts: Int? = null,
     val activeSessions: Int? = null,
+    val supportsP2P: Boolean? = null,
+    val p2p: Boolean? = null,
+    val udpPort: Int? = null,
 )
 
 object SignalMessageCodec {
@@ -77,6 +80,7 @@ object SignalMessageCodec {
         "type", "deviceId", "name", "platform", "version", "targetId", "requestId",
         "controllerName", "sessionId", "hostName", "data", "from", "reason", "code",
         "message", "serverName", "protocolVersion", "onlineHosts", "activeSessions",
+        "supportsP2P", "p2p", "udpPort",
     ).associateBy { it.lowercase() }
 
     fun serialize(message: SignalMessage): String =

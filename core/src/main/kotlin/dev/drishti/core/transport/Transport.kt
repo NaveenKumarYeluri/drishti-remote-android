@@ -5,6 +5,7 @@ import java.io.IOException
 enum class TransportKind {
     DirectTcp,
     Relay,
+    DirectUdp,
 }
 
 sealed interface TransportFrame {
