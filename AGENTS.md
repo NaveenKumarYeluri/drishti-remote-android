@@ -326,11 +326,30 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Manual QA on a real phone + Windows host for audio (host opt-in off/on, audible playback,
     Mute/Unmute, view-only, reconnect/close stops audio, unavailable notice on emulator/no-audio
     device, no audio in recordings) is still pending.
-- **Next:** complete manual QA on a real phone + Windows host (Milestones 2-7) and tag `v0.1.0`
-  with release notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
-  `docs/WINDOWS-PARITY.md`. Windows `main` was last checked at `fd403d9` (opt-in host system
-  audio `fa63138`/`490fa2f` mirrored in Milestone 7; UDP reflection + P2P capability signaling
-  `80d9fd5`/`fd403d9` has uncommitted Windows WIP and is not started on Android).
+- **Milestone 8 (controller release readiness / polish) implementation complete; manual QA + tag pending.**
+  - Recordings delete (`acd6970`): Settings Recordings rows have **Delete** with confirmation
+    dialog, `SettingsViewModel.deleteRecording` validates canonical path inside the recordings
+    folder, deletes off-main, logs generic metadata only, reloads, and reports "Recording deleted."
+    / "Could not delete the recording."; tests cover delete, outside-path rejection and missing file.
+  - Stable saved-device ids (`1216435`): `ConnectRules.savedDeviceId` keys relay rows as
+    `relay:<deviceId>` (no relay URL) and direct/LAN as `direct:<host>:<port>`;
+    `normalizeSavedDevices` migrates legacy ids and merges duplicates (newest connection route,
+    favorite OR, non-blank name/group/relay URL); tests cover legacy merge and relay-URL edit.
+  - Large-file preparing notice (`1cbb45c`): single sends >= 8 MiB emit "Preparing <name>..."
+    before hashing/computeResumeKey; full resumable final-copy progress/cancellation remains
+    tracked in `docs/WINDOWS-PARITY.md`.
+  - Docs: README status/features refreshed from Milestone 0 to current controller;
+    `docs/PLAN.md` adds Milestone 8 and defers P2P to after release; `docs/WINDOWS-PARITY.md`
+    records Windows `42ed555` as sync point, P2P deferred (Android omits `supportsP2P`, relay
+    fallback works), updated known limitations/QA checklist.
+  - Green CI run `51907231047` on `1cbb45c` (core tests, debug APK, app unit tests, lint, unsigned
+    release R8 check).
+- **Next:** run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone + Windows host
+  and R8 release smoke, then tag `v0.1.0` with release notes. See `docs/PLAN.md`,
+  `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`. Windows `main` is at
+  `42ed555`: recording and host system audio are mirrored on Android; Direct P2P UDP hole punching
+  (`80d9fd5`/`fd403d9`/`86ccdf2`) is implemented on Windows and intentionally deferred on Android
+  until after the controller release polish. After release, port P2P to Android.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

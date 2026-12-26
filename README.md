@@ -9,14 +9,16 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** foundation (Milestone 0) with the first preview build. The repository contains the
-> build system, CI, signed release pipeline, the Android protocol/crypto core library with JVM
-> tests, and the Material 3 app shell. The connect flow and remote viewer arrive in Milestone 1.
+> **Status:** Android controller feature-complete for v1 (Milestones 1-7 implemented and covered
+> by JVM tests plus CI build/lint/R8 checks). The latest Windows controller-visible features
+> through host-to-controller system audio (`fa63138`) are mirrored; manual QA on a real phone +
+> Windows host and the `v0.1.0` tag are the remaining release steps. Windows Direct P2P UDP hole
+> punching (`86ccdf2`) is intentionally deferred until after the Android controller release polish.
 > A signed preview APK is available on the
 > [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
 > (`v0.1.0-preview.1`, pre-release).
 
-## What the app will do
+## What the app does
 
 - **Controller for Drishti Remote hosts** (Windows today, Linux when available). Android-as-host is
   a later milestone.
@@ -28,11 +30,22 @@ the clipboard, and transfer files, with end-to-end encryption.
   or unattended password, then AES-256-GCM session packets with directional keys and counter
   nonces. The relay only forwards ciphertext.
 - **Modern Compose UI** - Material 3 with dynamic color, dark/light/system theme, adaptive
-  navigation bar/rail for phones and tablets.
-- **Viewer** - live JPEG stream, view-only mode, direct-touch and trackpad gestures, on-screen
-  keyboard and clipboard, multi-monitor switching, quality presets, connection stats.
-- **File transfer both ways** - 2 GiB limit, 64 KiB chunks, progress and cancel, safe file names.
-- **Saved devices and session history** stored only on the device.
+  navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
+- **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,
+  keyboard/IME text and sticky modifiers, multi-monitor switching, quality presets, connection
+  quality labels and copyable diagnostics.
+- **Clipboard and chat** - clipboard text, PNG images and copied-file batches with optional
+  auto-sync and echo suppression; encrypted in-session chat with unread badge and focus isolation.
+- **File transfer both ways** - 2 GiB limit, 64 KiB chunks, progress and cancel, safe file names,
+  resumable transfers with staged partials, and clipboard copied-file batches.
+- **Session recording and playback** - local video-only `.drishtirec` recordings with REC
+  indicator, auto-save, Settings list, in-app player and FileProvider sharing.
+- **Host system audio playback** - optional host **Share system audio**; 48 kHz stereo PCM over
+  packet kind 6, Mute/Unmute in the viewer, view-only allowed, never recorded.
+- **Address book and history** - saved PCs with names, groups, favorites, search/filter, inline
+  editing, per-device relay URL overrides, stable target ids, and session history.
+- **Diagnostics** - rotating privacy-safe logs with SAF export; no secrets, clipboard, chat, screen
+  or file contents logged.
 - **Auto-update from GitHub Releases** - optional, with daily, weekly (default), monthly, or custom
   every-N-days checks; SHA-256 verified APK; in-place updates with no package conflicts.
 

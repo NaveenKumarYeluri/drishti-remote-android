@@ -5,11 +5,12 @@ The Windows repository (`NaveenKumarYeluri/drishti-remote`, local sibling checko
 Windows features are already mirrored in the Android controller, what is still missing, and known
 Android bugs/limitations so the next session can pick up without re-reading the whole Windows app.
 
-Last synced: **2026-12-26**, Windows `main` at `fd403d9` (opt-in host system audio `fa63138`,
-docs `fa63138`/`490fa2f`; UDP reflection + P2P capability signaling `80d9fd5`/`fd403d9` has
-uncommitted Windows WIP and is not mirrored on Android yet; local session recording `2b59a51` /
-`81a9b00` already mirrored). Android `main` includes the follow-up commits listed below; verify the
-latest CI run with `gh run list --limit 5`.
+Last synced: **2026-12-26**, Windows `main` at `42ed555` (local session recording `2b59a51` /
+`81a9b00`, opt-in host system audio `fa63138` / `490fa2f`, and Direct P2P UDP hole punching
+`80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`). Recording and host audio are mirrored on
+Android; Direct P2P is intentionally deferred until after the Android controller release polish
+(Milestone 8 in `docs/PLAN.md`). Android `main` includes the Milestone 8 polish commits listed
+below; verify the latest CI run with `gh run list --limit 5`.
 
 ## How to sync again
 
@@ -40,6 +41,7 @@ latest CI run with `gh run list --limit 5`.
 | Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
 | Host-to-controller system audio (`fa63138`, docs `490fa2f`) | Done (manual QA pending) | Controller only (Android is not a host). Core `f463b80`: `AudioRules`, packet kind 6 PCM decode validation/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. See details/deviations below. |
+| Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Deferred (after release polish) | Windows relay/capability signaling is backward compatible: Android does not send `connect.supportsP2P`, so relays advertise no P2P and Android sessions stay on the relay. Porting work: core `UdpReflection`/`UdpTransport`/`P2PNegotiator`, `SignalMessage` P2P fields, `RelaySession`/`ControllerSession` upgrade/fallback, Direct P2P labels/history, JVM transport/negotiator/fallback tests. See Milestone 8 in `docs/PLAN.md`. |
 
 ## Feature details and follow-ups
 
@@ -152,9 +154,18 @@ latest CI run with `gh run list --limit 5`.
   them on the next sync for new viewer behavior or clipboard edge cases. Windows `fa63138`
   additionally makes audio playback injectable (`IAudioPlayback`) and adds host audio capture; the
   controller side is mirrored in Milestone 7.
-- Windows `80d9fd5` / `fd403d9` (UDP reflection endpoint + P2P capability signaling) are newer
-  than the last Android sync and have uncommitted Windows WIP; assess P2P on a later milestone
-  once the Windows side is complete and documented.
+- Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555` (Direct P2P UDP hole punching + server
+  UDP reflection) are complete and documented on Windows; Android deliberately defers P2P until
+  after the controller release polish. No compatibility work is required now because capability
+  fields are optional and Android stays on the relay.
+- Android Milestone 8 polish (after the last Windows sync, Android-only):
+  - `acd6970`: Settings Recordings **Delete** action with confirmation dialog, canonical
+    recordings-folder path check, "Recording deleted." / "Could not delete the recording." status,
+    and tests.
+  - `1216435`: saved-device ids no longer include the relay URL (`relay:<deviceId>`,
+    `direct:<host>:<port>`); legacy ids migrate and duplicate rows merge when settings load.
+  - `1cbb45c`: sending files of 8 MiB or more shows a "Preparing <name>..." notice while the
+    resume hash is computed.
 
 ## Known Android bugs / limitations
 
@@ -164,11 +175,11 @@ latest CI run with `gh run list --limit 5`.
    during that copy and need temporary space for both copies. Future: report a "Finishing"
    phase, check cancellation, or use MediaStore pending entries as the staging destination where
    possible.
-2. **Resume hashing delays the offer**: `FileTransferSource.computeResumeKey()` reads the entire
-   source once before `file_start`; large SAF files pause with no "Preparing" progress and
-   streams must be re-openable. `ContentUriFileSource` opens a fresh stream for hashing and
-   sending. Future: cache the key per URI + size/mtime (when available), and expose a
-   preparing/hashing state in the UI.
+2. **Resume hashing has no per-byte progress or cache**: `FileTransferSource.computeResumeKey()`
+   reads the entire source once before `file_start`; large SAF files pause while hashing and
+   streams must be re-openable. Milestone 8 (`1cbb45c`) added a "Preparing <name>..." notice for
+   files >= 8 MiB, but there is still no percentage/cancel for hashing. Future: cache the key per
+   URI + size/mtime (when available) and expose a preparing state in the active-transfer panel.
 3. **Clipboard file copy URI grants**: clipboard copied files received from the host are published
    back with their saved MediaStore download URIs (API 29+) or external-storage FileProvider URIs
    (API 26-28, requires `file_paths.xml` `<external-path name="downloads" path="Download/DrishtiRemote/">`).
@@ -180,32 +191,27 @@ latest CI run with `gh run list --limit 5`.
    accept time; denial leaves the offer unaccepted (timeout/decline). Consider an app-specific
    Downloads fallback or a clearer error if permission is permanently denied. API 29+ needs no
    storage permission.
-5. **Saved device identity includes relay URL**: `SavedDevice.id` is
-   `relay:<deviceId>@<relayUrl>` (or `direct:<host>:<port>`), while Windows keys saved devices by
-   mode + target. Connects now look up existing rows by target so custom name/group/favorite and
-   relay override survive reconnects, but changing a saved relay URL keeps the old id. Consider a
-   migration to stable target-based ids and a global default relay URL setting if Android adds
-   one (Windows uses `ws://127.0.0.1:47800` as default; Android currently relies on the relay URL
-   typed on Connect or stored per saved device).
-6. **LAN route stored alongside Direct**: Android's `ConnectionRoute.Lan` saved rows sort and
-   look up like Direct rows; Windows only has relay/direct. No wire impact.
-7. **Viewer top bar crowding (improved)**: host info + Keys + Chat + Disconnect now wraps into a
+5. **LAN route stored alongside Direct**: Android's `ConnectionRoute.Lan` saved rows sort and
+   look up like Direct rows; Windows only has relay/direct. Milestone 8 canonicalizes saved-device
+   ids to `direct:<host>:<port>` for both routes and merges duplicates, so editing/reconnecting
+   no longer creates parallel rows.
+6. **Viewer top bar crowding (improved)**: host info + Keys + Chat + Disconnect now wraps into a
    compact two-row layout below 480 dp width with a horizontally scrollable action row, and the
    host labels ellipsize; panels are width-capped on tablets. A future overflow menu could
    replace the buttons entirely on phones.
-8. **Transfer notice stream reused for chat**: `SessionViewModel.transferMessages` now emits both
+7. **Transfer notice stream reused for chat**: `SessionViewModel.transferMessages` now emits both
    transfer results, clipboard-file failure notices and "New chat message from ..." notices;
    rename/split to `notices` when touching that code to avoid confusion.
-9. **Clipboard auto-sync relies on foreground clipboard access**: Android 10+ restricts
+8. **Clipboard auto-sync relies on foreground clipboard access**: Android 10+ restricts
    background clipboard reads; the listener only works while the viewer is active, which matches
    the app's foreground-only session model. File snapshots and image reading/PNG re-encoding run
    on `Dispatchers.IO`; very large source images (>64 MiB) or batches outside clipboard limits are
    skipped (and fall through to image/text like Windows).
-10. **No lint/test coverage for AndroidReceiveTargets / AndroidClipboard**: these depend on
-    Android framework APIs (MediaStore, FileProvider, Bitmap). Pure helpers
-    (`TransferFileNames`, `ClipboardRules`, `ChatRules`, `AddressBookRules`, engine, protocol) are
-    JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths,
-    FileProvider URI grants and clipboard images/files.
+9. **No lint/test coverage for AndroidReceiveTargets / AndroidClipboard**: these depend on
+   Android framework APIs (MediaStore, FileProvider, Bitmap). Pure helpers
+   (`TransferFileNames`, `ClipboardRules`, `ChatRules`, `AddressBookRules`, engine, protocol) are
+   JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths,
+   FileProvider URI grants and clipboard images/files.
 
 ### Audio limitations (Android)
 
@@ -223,7 +229,8 @@ latest CI run with `gh run list --limit 5`.
 
 - Recordings are unencrypted local `.drishtirec` video-only files in app-specific external
   storage; they are removed on uninstall, cannot be opened in a file manager without Share, and
-  have no in-app delete action yet.
+  can be played, shared or deleted (with confirmation) from Settings. There is still no
+  open-folder action or MP4 export.
 - Only host video frames with JPEG format are recorded (the Windows host sends JPEG frames);
   audio is not captured and there is no MP4 export. Recording finalization on process death
   (`onCleared` is best-effort) can leave an orphaned `.part` file, matching Windows crash behavior.
@@ -266,9 +273,10 @@ latest CI run with `gh run list --limit 5`.
   the host header), verify "Recording started/saved" notices, record in view-only and confirm input
   stays blocked, stop with Stop recording, confirm auto-save on Disconnect, confirm no-frame stop
   deletes the partial, verify the Settings Recordings list (newest first, Refresh), Play with
-  play/pause/seek/end-restart/restart button, Share a file, and corrupt/missing recording errors.
-  Verify the saved file appears under `Android/data/dev.drishti.remote/files/Movies/DrishtiRemote/
-  Recordings` and opens in the Windows app.
+  play/pause/seek/end-restart/restart button, Share a file, Delete a recording (confirm and cancel
+  paths, outside-folder rejection), and corrupt/missing recording errors. Verify the saved file
+  appears under `Android/data/dev.drishti.remote/files/Movies/DrishtiRemote/Recordings` and opens
+  in the Windows app.
 - Host system audio: with Windows **Share system audio** off, confirm no Mute/Unmute button and no
   audio; enable it and connect (also view-only), verify audible phone playback, Mute silences and
   Unmute restores, mute-before-first-sound stays silent until unmuted, Disconnect/reconnect stops

@@ -282,15 +282,42 @@ system audio**, off by default; Android is playback-only and never captures phon
   Mute/Unmute, view-only, close/reconnect stops audio, unavailable notice, recordings remain
   audio-free).
 
+## Milestone 8 - Controller release readiness / polish (implementation complete; manual QA + tag pending)
+
+Focused pass to make the Android controller feel finished before porting Windows Direct P2P and
+before tagging a release.
+
+- **Recording deletion** (`acd6970`): Settings Recordings rows add **Delete**, with a confirmation
+  dialog; `SettingsViewModel.deleteRecording` only deletes regular files inside the recordings
+  folder (canonical path check), logs only generic metadata, refreshes the list, reports
+  "Recording deleted." or "Could not delete the recording.", and tests cover deletion, outside-path
+  rejection and already-missing files.
+- **Stable saved-device ids** (`1216435`): relay saved devices are keyed by `relay:<deviceId>`
+  instead of including the relay URL; direct/LAN rows canonicalize to `direct:<host>:<port>`.
+  `normalizeSavedDevices` migrates legacy ids and merges duplicates (keeping newest connection
+  route/metadata, favorite, group, non-blank name and relay URL), so editing a saved relay URL
+  keeps the same address-book entry. Tests cover legacy relay merge/editing and direct/LAN
+  canonicalization.
+- **Large-file preparing notice** (`1cbb45c`): sending a file of 8 MiB or more emits a "Preparing
+  <name>..." notice while the resume hash is computed before the offer, so large SAF files no
+  longer pause with no feedback. Full resumable-final-copy progress/cancellation remains tracked.
+- **Documentation refresh**: README status/features now describe the implemented controller instead
+  of Milestone 0; `docs/WINDOWS-PARITY.md` records Windows `42ed555` as the sync point, notes P2P
+  is deferred until after release polish, and updates the known-limitations/QA checklist.
+- **Release gate**: run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone +
+  Windows host, do the R8 release APK smoke test, then tag `v0.1.0`.
+- **Next feature after release**: port Windows Direct P2P UDP hole punching (`UdpReflection`,
+  `UdpTransport`, `P2PNegotiator`, relay signaling) to the Android controller.
+
 ## Later / ideas
 
 - Android as a host (MediaProjection + Accessibility input + foreground service, including optional
   host audio capture).
-- UDP hole punching for server-less P2P (shared with the Windows roadmap; Windows WIP not yet
-  mirrored).
+- Direct P2P UDP hole punching parity with Windows `80d9fd5` / `fd403d9` / `86ccdf2` (capability
+  fields are optional, so the controller works through the relay until then).
 - Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
   device/focus controls.
 - QR-code pairing from the host screen.
-- Android in-app delete/open-folder for recordings and MP4 export; recording on Android-as-host
-  once host mode exists.
+- Resumable final-copy progress/cancellation (MediaStore staging), MP4 recording export, and
+  Android-as-host recording once host mode exists.
 - Linux host support in the Windows/Linux repo.
