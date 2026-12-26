@@ -33,9 +33,12 @@ import dev.drishti.core.transfer.FileTransferSource
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.TransportKind
 import dev.drishti.remote.BuildConfig
+import dev.drishti.remote.audio.AudioFocusManager
 import dev.drishti.remote.audio.AudioPlayback
+import dev.drishti.remote.audio.AndroidAudioFocusManager
 import dev.drishti.remote.audio.AndroidAudioPlayback
 import dev.drishti.remote.audio.AudioUiState
+import dev.drishti.remote.audio.NoOpAudioFocusManager
 import dev.drishti.remote.audio.SessionAudioController
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.ConnectErrors
@@ -169,10 +172,18 @@ class SessionViewModel(
     appContext: Context,
     recordingsDirectory: File = AppRecordings.defaultDirectory(appContext),
     audioPlayback: AudioPlayback? = null,
+    audioFocus: AudioFocusManager? = null,
 ) : ViewModel() {
     private val appContext: Context = appContext.applicationContext
     private val recordingManager = SessionRecordingManager(recordingsDirectory)
-    private val audioController = SessionAudioController(audioPlayback ?: AndroidAudioPlayback())
+    private val audioController = SessionAudioController(
+        playback = audioPlayback ?: AndroidAudioPlayback(),
+        audioFocus = audioFocus ?: if (audioPlayback == null) {
+            AndroidAudioFocusManager(appContext)
+        } else {
+            NoOpAudioFocusManager()
+        },
+    )
 
     val recordingState: StateFlow<RecordingUiState> = recordingManager.state
     val recordingMessages: SharedFlow<String> = recordingManager.messages

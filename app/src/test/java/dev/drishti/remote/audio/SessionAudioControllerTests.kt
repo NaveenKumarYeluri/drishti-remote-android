@@ -51,6 +51,32 @@ private class FakeAudioPlayback : AudioPlayback {
     }
 }
 
+private class FakeAudioFocusManager : AudioFocusManager {
+    var grantFocus: Boolean = true
+    var requestCalls: Int = 0
+    var abandonCalls: Int = 0
+    private var listener: ((AudioFocusChange) -> Unit)? = null
+
+    override fun requestFocus(onChange: (AudioFocusChange) -> Unit): Boolean {
+        requestCalls += 1
+        if (!grantFocus) {
+            return false
+        }
+        listener = onChange
+        return true
+    }
+
+    override fun abandonFocus() {
+        abandonCalls += 1
+        listener = null
+    }
+
+    fun emit(change: AudioFocusChange) {
+        val current = listener ?: return
+        current(change)
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionAudioControllerTests {
     private fun chunk(marker: Int, size: Int = AudioRules.CHUNK_BYTES): ByteArray =
@@ -204,6 +230,125 @@ class SessionAudioControllerTests {
         controller.onAudio(chunk(0x6B))
         assertTrue(playback.isRunning)
         assertEquals(2, playback.startCalls)
+    }
+
+    @Test
+    fun requestsFocusBeforePlaybackAndHandlesTransientLossDuckAndGain() {
+        val playback = FakeAudioPlayback()
+        val focus = FakeAudioFocusManager()
+        val controller = SessionAudioController(playback, focus)
+        controller.onConnected(supportsAudio = true)
+
+        controller.onAudio(chunk(0x11))
+        assertEquals(1, focus.requestCalls)
+        assertTrue(playback.isRunning)
+        assertEquals(AudioRules.DEFAULT_VOLUME, playback.volume)
+
+        focus.emit(AudioFocusChange.LossTransientCanDuck)
+        assertEquals(SessionAudioController.DUCK_VOLUME, playback.volume)
+        assertTrue(playback.isRunning)
+        focus.emit(AudioFocusChange.Gain)
+        assertEquals(AudioRules.DEFAULT_VOLUME, playback.volume)
+
+        focus.emit(AudioFocusChange.LossTransient)
+        assertFalse(playback.isRunning)
+        assertEquals(AudioRules.MIN_VOLUME, playback.volume)
+        assertEquals(1, playback.stopCalls)
+        val addsBeforePause = playback.addCalls
+        controller.onAudio(chunk(0x22))
+        assertEquals(addsBeforePause, playback.addCalls)
+        assertEquals(1, playback.startCalls)
+
+        focus.emit(AudioFocusChange.Gain)
+        assertEquals(AudioRules.DEFAULT_VOLUME, playback.volume)
+        controller.onAudio(chunk(0x33))
+        assertEquals(2, playback.startCalls)
+        assertEquals(addsBeforePause + 1, playback.addCalls)
+
+        controller.dispose()
+        assertTrue(focus.abandonCalls >= 1)
+        assertFalse(playback.isRunning)
+    }
+
+    @Test
+    fun muteAbandonsFocusAndUnmuteRequestsItAgain() {
+        val playback = FakeAudioPlayback()
+        val focus = FakeAudioFocusManager()
+        val controller = SessionAudioController(playback, focus)
+        controller.onConnected(supportsAudio = true)
+
+        controller.onAudio(chunk(0x11))
+        assertEquals(1, focus.requestCalls)
+        val abandonBeforeMute = focus.abandonCalls
+
+        controller.toggleMute()
+        assertEquals(1, focus.abandonCalls - abandonBeforeMute)
+        assertEquals(AudioRules.MIN_VOLUME, playback.volume)
+        controller.onAudio(chunk(0x22))
+        assertEquals(1, playback.addCalls)
+
+        controller.toggleMute()
+        assertEquals(2, focus.requestCalls)
+        assertEquals(AudioRules.DEFAULT_VOLUME, playback.volume)
+        controller.onAudio(chunk(0x33))
+        assertEquals(2, playback.addCalls)
+        assertEquals(1, playback.startCalls)
+
+        controller.dispose()
+    }
+
+    @Test
+    fun permanentFocusLossPausesUntilUserUnmutes() {
+        val playback = FakeAudioPlayback()
+        val focus = FakeAudioFocusManager()
+        val controller = SessionAudioController(playback, focus)
+        controller.onConnected(supportsAudio = true)
+        controller.onAudio(chunk(0x11))
+        assertEquals(1, focus.requestCalls)
+
+        focus.emit(AudioFocusChange.Loss)
+        assertFalse(playback.isRunning)
+        assertEquals(AudioRules.MIN_VOLUME, playback.volume)
+        focus.emit(AudioFocusChange.Gain)
+        controller.onAudio(chunk(0x22))
+        assertEquals(1, playback.addCalls)
+        assertEquals(1, playback.startCalls)
+
+        controller.toggleMute()
+        assertEquals(AudioRules.MIN_VOLUME, playback.volume)
+        controller.toggleMute()
+        assertEquals(2, focus.requestCalls)
+        assertEquals(AudioRules.DEFAULT_VOLUME, playback.volume)
+        controller.onAudio(chunk(0x33))
+        assertEquals(2, playback.startCalls)
+        assertEquals(2, playback.addCalls)
+
+        controller.dispose()
+    }
+
+    @Test
+    fun deniedFocusDropsChunksWithoutHammeringAndRetriesAfterUserUnmute() {
+        val playback = FakeAudioPlayback()
+        val focus = FakeAudioFocusManager().apply { grantFocus = false }
+        val controller = SessionAudioController(playback, focus)
+        controller.onConnected(supportsAudio = true)
+
+        controller.onAudio(chunk(0x11))
+        controller.onAudio(chunk(0x22))
+        assertEquals(1, focus.requestCalls)
+        assertEquals(0, playback.startCalls)
+        assertEquals(0, playback.addCalls)
+
+        focus.grantFocus = true
+        controller.toggleMute()
+        controller.toggleMute()
+        assertEquals(2, focus.requestCalls)
+        assertEquals(AudioRules.DEFAULT_VOLUME, playback.volume)
+        controller.onAudio(chunk(0x33))
+        assertEquals(1, playback.startCalls)
+        assertEquals(1, playback.addCalls)
+
+        controller.dispose()
     }
 
     @Test
