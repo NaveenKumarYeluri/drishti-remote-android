@@ -1,0 +1,353 @@
+package dev.drishti.core.session
+
+import dev.drishti.core.protocol.ControlMessage
+import dev.drishti.core.protocol.ControlTypes
+import dev.drishti.core.protocol.DisplayInfo
+import dev.drishti.core.protocol.VideoFramePacket
+import dev.drishti.core.transport.HostTcpServer
+import dev.drishti.core.transport.TcpTransport
+import dev.drishti.core.transport.Transport
+import dev.drishti.core.transport.TransportKind
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+class HostIntegrationTests {
+    private val code = "ABCD2345"
+    private val displays = listOf(
+        DisplayInfo(index = 0, name = "Android screen", x = 0, y = 0, width = 1080, height = 2400, primary = true),
+    )
+
+    private class RecordingInput : HostInputSink {
+        val events = CopyOnWriteArrayList<String>()
+        override fun onMouseMove(nx: Double, ny: Double) {
+            events += "move:$nx:$ny"
+        }
+
+        override fun onMouseButton(button: String, down: Boolean, nx: Double?, ny: Double?) {
+            events += "button:$button:$down:$nx:$ny"
+        }
+
+        override fun onMouseWheel(delta: Int) {
+            events += "wheel:$delta"
+        }
+
+        override fun onKey(vk: Int, down: Boolean, extended: Boolean) {
+            events += "key:$vk:$down:$extended"
+        }
+
+        override fun onText(text: String) {
+            events += "text:$text"
+        }
+    }
+
+    private data class HostFixture(
+        val server: HostTcpServer,
+        val scope: CoroutineScope,
+        val consentRequests: CopyOnWriteArrayList<HostConsentRequest>,
+        val input: RecordingInput,
+        val chats: CopyOnWriteArrayList<String>,
+        val hostSession: CompletableDeferred<HostSession>,
+        val hostEnd: CompletableDeferred<HostSessionEnd>,
+        val hostHandshake: CompletableDeferred<HostHandshakeResult>,
+    ) : AutoCloseable {
+        override fun close() {
+            server.close()
+            scope.cancel()
+        }
+    }
+
+    private fun startHost(
+        approve: suspend (HostConsentRequest) -> Boolean = { true },
+    ): HostFixture = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
+        val input = RecordingInput()
+        val chats = CopyOnWriteArrayList<String>()
+        val hostSession = CompletableDeferred<HostSession>()
+        val hostEnd = CompletableDeferred<HostSessionEnd>()
+        val hostHandshake = CompletableDeferred<HostHandshakeResult>()
+        val server = HostTcpServer(0, scope) { transport: Transport ->
+            val result = HostHandshake.accept(
+                transport = transport,
+                oneTimeCode = code,
+                approve = { request ->
+                    consentRequests += request
+                    approve(request)
+                },
+            )
+            hostHandshake.complete(result)
+            if (result.success) {
+                val session = HostSession(
+                    secure = result.session!!,
+                    controllerName = result.controllerName,
+                    viewOnly = result.viewOnly,
+                    hostName = "Android Phone",
+                    displays = displays,
+                    input = input,
+                    onChat = { chats += it },
+                )
+                hostSession.complete(session)
+                hostEnd.complete(session.run())
+            }
+        }
+        server.start()
+        HostFixture(server, scope, consentRequests, input, chats, hostSession, hostEnd, hostHandshake)
+    }
+
+    private suspend fun connect(fixture: HostFixture, viewOnly: Boolean = false): ControllerSessionResult {
+        val transport = TcpTransport.connect("127.0.0.1", fixture.server.localPort)
+        return withTimeout(8_000) {
+            ControllerSession.connect(
+                transport = transport,
+                secret = code,
+                authMode = ControlTypes.AUTH_CODE,
+                controllerName = "Pixel",
+                viewOnly = viewOnly,
+                platform = "android",
+                appVersion = "9.9.9",
+            )
+        }
+    }
+
+    @Test
+    fun hostAndControllerCompleteDirectSessionWithVideoPingInputAndChat() = runBlocking {
+        val fixture = startHost()
+        try {
+            val result = connect(fixture)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            val hostSession = withTimeout(5_000) { fixture.hostSession.await() }
+
+            assertEquals("Android Phone", session.info.hostName)
+            assertEquals("android", session.info.platform)
+            assertEquals(displays, session.info.displays)
+            assertFalse(session.info.viewOnly)
+            assertFalse(session.info.supportsClipboard)
+            assertFalse(session.info.supportsFileTransfer)
+            assertFalse(session.info.supportsAudio)
+            assertEquals(TransportKind.DirectTcp, session.transportKind)
+
+            val consent = fixture.consentRequests.single()
+            assertEquals("Pixel", consent.controllerName)
+            assertFalse(consent.viewOnly)
+            assertEquals(ControlTypes.AUTH_CODE, consent.authMode)
+            assertEquals(TransportKind.DirectTcp, consent.transportKind)
+
+            val frame = VideoFramePacket(
+                width = 2,
+                height = 2,
+                frameId = 7,
+                timestampMs = 1234L,
+                data = byteArrayOf(1, 2, 3, 4),
+            )
+            hostSession.sendVideoFrame(frame)
+            val receivedFrame = withTimeout(5_000) { session.videoFrames.first() }
+            assertEquals(2, receivedFrame.width)
+            assertEquals(2, receivedFrame.height)
+            assertEquals(7, receivedFrame.frameId)
+            assertTrue(receivedFrame.data.contentEquals(frame.data))
+
+            val latencyJob = launch { session.latencyMs.collect { } }
+            val latency = withTimeout(5_000) {
+                session.latencyMs.filterNotNullValue()
+            }
+            latencyJob.cancel()
+            assertTrue(latency >= 0L)
+
+            session.sendControl(ControlMessage(type = ControlTypes.MOUSE_MOVE, nx = 0.25, ny = 0.75))
+            session.sendControl(
+                ControlMessage(type = ControlTypes.MOUSE_BUTTON, button = "left", down = true, nx = 0.5, ny = 0.5),
+            )
+            session.sendControl(ControlMessage(type = ControlTypes.MOUSE_WHEEL, delta = -120))
+            session.sendControl(ControlMessage(type = ControlTypes.KEY, vk = 0x0D, down = true, extended = false))
+            session.sendControl(ControlMessage(type = ControlTypes.TEXT, text = "hello"))
+            session.sendControl(ControlMessage(type = ControlTypes.CHAT, chatText = "  hi   host  "))
+            session.sendControl(
+                ControlMessage(
+                    type = ControlTypes.SET_STREAM,
+                    quality = 60,
+                    maxFps = 12,
+                    scale = 0.5,
+                    paused = true,
+                ),
+            )
+
+            val config = withTimeout(5_000) {
+                hostSession.streamConfig.first { it.quality == 60 }
+            }
+            assertEquals(12, config.maxFps)
+            assertEquals(0.5, config.scale)
+            assertTrue(config.paused)
+            assertTrue(fixture.input.events.any { it == "move:0.25:0.75" })
+            assertTrue(fixture.input.events.any { it.startsWith("button:left:true:") })
+            assertTrue(fixture.input.events.any { it == "wheel:-120" })
+            assertTrue(fixture.input.events.any { it == "key:13:true:false" })
+            assertTrue(fixture.input.events.any { it == "text:hello" })
+            assertEquals(listOf("hi   host".trim()), fixture.chats.toList())
+
+            val controls = CopyOnWriteArrayList<ControlMessage>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch {
+                session.controlMessages.collect { controls += it }
+            }
+            delay(100)
+            session.sendControl(
+                ControlMessage(
+                    type = ControlTypes.FILE_START,
+                    transferId = "00000000-0000-0000-0000-000000000001",
+                    fileName = "x.txt",
+                    fileSize = 1L,
+                ),
+            )
+            withTimeout(5_000) {
+                while (controls.none { it.type == ControlTypes.FILE_ERROR }) {
+                    delay(20)
+                }
+            }
+            val fileError = controls.first { it.type == ControlTypes.FILE_ERROR }
+            assertEquals("File transfer is not available on this Android host.", fileError.message)
+            collector.cancel()
+            collectorScope.cancel()
+
+            session.disconnect()
+            val end = withTimeout(5_000) { fixture.hostEnd.await() }
+            assertEquals("disconnected", end.reason)
+            val handshake = fixture.hostHandshake.await()
+            assertTrue(handshake.success)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.StateFlow<Long?>.filterNotNullValue(): Long {
+        while (true) {
+            val value = value
+            if (value != null) {
+                return value
+            }
+            delay(20)
+        }
+    }
+
+    @Test
+    fun viewOnlyHostSessionAcceptsHandshakeButBlocksInput() = runBlocking {
+        val fixture = startHost()
+        try {
+            val result = connect(fixture, viewOnly = true)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            val hostSession = withTimeout(5_000) { fixture.hostSession.await() }
+            assertTrue(session.info.viewOnly)
+            assertTrue(session.info.viewOnly)
+            assertTrue(fixture.consentRequests.single().viewOnly)
+
+            session.sendControl(ControlMessage(type = ControlTypes.MOUSE_MOVE, nx = 0.1, ny = 0.2))
+            session.sendControl(ControlMessage(type = ControlTypes.MOUSE_BUTTON, button = "left", down = true))
+            session.sendControl(ControlMessage(type = ControlTypes.MOUSE_WHEEL, delta = 120))
+            session.sendControl(ControlMessage(type = ControlTypes.KEY, vk = 4, down = true))
+            session.sendControl(ControlMessage(type = ControlTypes.TEXT, text = "blocked"))
+            session.sendControl(ControlMessage(type = ControlTypes.SET_STREAM, quality = 55))
+            withTimeout(5_000) {
+                hostSession.streamConfig.first { it.quality == 55 }
+            }
+            assertTrue(fixture.input.events.isEmpty(), "View-only must not deliver input: ${fixture.input.events}")
+            session.disconnect()
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun hostHandshakeRejectsWrongCodeAndDeclinedApproval() = runBlocking {
+        val wrongFixture = startHost()
+        try {
+            val transport = TcpTransport.connect("127.0.0.1", wrongFixture.server.localPort)
+            val result = withTimeout(8_000) {
+                ControllerSession.connect(
+                    transport = transport,
+                    secret = "WXYZ6789",
+                    authMode = ControlTypes.AUTH_CODE,
+                    controllerName = "Pixel",
+                )
+            }
+            assertFalse(result.success)
+            assertEquals(HandshakeErrors.AUTH_FAILED, result.errorCode)
+            val hostResult = withTimeout(5_000) { wrongFixture.hostHandshake.await() }
+            assertFalse(hostResult.success)
+            assertEquals(HandshakeErrors.AUTH_FAILED, hostResult.errorCode)
+        } finally {
+            wrongFixture.close()
+        }
+
+        val declinedFixture = startHost(approve = { false })
+        try {
+            val transport = TcpTransport.connect("127.0.0.1", declinedFixture.server.localPort)
+            val result = withTimeout(8_000) {
+                ControllerSession.connect(
+                    transport = transport,
+                    secret = code,
+                    authMode = ControlTypes.AUTH_CODE,
+                    controllerName = "Pixel",
+                )
+            }
+            assertFalse(result.success)
+            assertEquals(HandshakeErrors.REJECTED, result.errorCode)
+            val hostResult = withTimeout(5_000) { declinedFixture.hostHandshake.await() }
+            assertFalse(hostResult.success)
+            assertEquals(HandshakeErrors.REJECTED, hostResult.errorCode)
+            assertEquals("Pixel", hostResult.controllerName)
+        } finally {
+            declinedFixture.close()
+        }
+    }
+
+    @Test
+    fun hostHandshakeRejectsUnattendedPassword() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val transport = MemoryTransport()
+        val clientTransport = MemoryTransport().also { it.link(transport) }
+        val hostResult = CompletableDeferred<HostHandshakeResult>()
+        try {
+            val hostJob = scope.launch {
+                hostResult.complete(
+                    HostHandshake.accept(
+                        transport = transport,
+                        oneTimeCode = code,
+                        approve = { true },
+                    ),
+                )
+            }
+            val controllerTransport = clientTransport
+            val controller = withTimeout(5_000) {
+                ControllerHandshake.connect(
+                    transport = controllerTransport,
+                    secret = "password123",
+                    authMode = ControlTypes.AUTH_PASSWORD,
+                    controllerName = "Pixel",
+                )
+            }
+            assertFalse(controller.success)
+            assertEquals(HandshakeErrors.UNATTENDED_DISABLED, controller.errorCode)
+            val host = withTimeout(5_000) { hostResult.await() }
+            assertFalse(host.success)
+            assertEquals(HandshakeErrors.UNATTENDED_DISABLED, host.errorCode)
+            hostJob.join()
+        } finally {
+            scope.cancel()
+        }
+    }
+}
