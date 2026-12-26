@@ -9,11 +9,12 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android controller feature-complete for v1 (Milestones 1-10 implemented and covered
+> **Status:** Android controller feature-complete for v1 (Milestones 1-11 implemented and covered
 > by JVM tests plus CI build/lint/R8 checks). The latest Windows controller-visible features
 > through Direct P2P UDP hole punching (`86ccdf2`) are mirrored, plus Android release polish
-> (resumable final-copy progress/cancellation); manual QA on a real phone + Windows host and the
-> `v0.1.0` tag are the remaining release steps. A signed preview APK is available on the
+> (cancellable resume-hash progress with an in-memory key cache, and cancellable final-copy
+> progress); manual QA on a real phone + Windows host and the `v0.1.0` tag are the remaining
+> release steps. A signed preview APK is available on the
 > [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
 > (`v0.1.0-preview.1`, pre-release).
 
@@ -40,8 +41,9 @@ the clipboard, and transfer files, with end-to-end encryption.
 - **Clipboard and chat** - clipboard text, PNG images and copied-file batches with optional
   auto-sync and echo suppression; encrypted in-session chat with unread badge and focus isolation.
 - **File transfer both ways** - 2 GiB limit, 64 KiB chunks, progress and cancel, safe file names,
-  resumable transfers with staged partials and a cancellable "Finishing" final-copy progress
-  stage for large saves, and clipboard copied-file batches.
+  resumable transfers with staged partials, cancellable "Preparing" resume-hash progress with an
+  in-memory per-file key cache, a cancellable "Finishing" final-copy progress stage for large
+  saves, and clipboard copied-file batches.
 - **Session recording and playback** - local video-only `.drishtirec` recordings with REC
   indicator, auto-save, Settings list, in-app player and FileProvider sharing.
 - **Host system audio playback** - optional host **Share system audio**; 48 kHz stereo PCM over

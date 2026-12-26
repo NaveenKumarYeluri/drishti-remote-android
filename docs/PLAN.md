@@ -383,6 +383,43 @@ that final copy can now be canceled from the viewer or the transfer notification
   removed, the resumable partial remains, a retry resumes and finishes, and the saved file appears
   in `Downloads/DrishtiRemote`.
 
+## Milestone 11 - Per-byte resume-hash progress and cache (implementation complete; manual QA pending)
+
+Addresses known Android limitation #2 in `docs/WINDOWS-PARITY.md`: large outgoing files no longer
+pause silently while their SHA-256 resume key is computed, hashing can be canceled, and unchanged
+SAF files reuse a cached key instead of being re-read before every offer.
+
+- **Core hash/progress/cache** (`bd9b31e`, fix `cfb9589`, green run `51923546388`):
+  `FileTransferProgress.preparing` marks the pre-offer hashing stage; new
+  `FileTransferHash.computeResumeKey(input, totalBytes, onProgress, isCanceled)` hashes in 64 KiB
+  chunks with bounded progress (~1% steps, min 64 KiB, start/end) and checks cancellation between
+  chunks, producing the same SHA-256 as `FileTransferRules.computeResumeKey`; new
+  `ResumeKeyCache` is a thread-safe 32-entry in-memory LRU keyed by source id + size + positive
+  last-modified timestamp (invalid keys/entries without a timestamp are ignored, keys normalized
+  to lowercase hex); `FileTransferSource.computeResumeKeyWithProgress` is the new overridable
+  entry point (the existing `computeResumeKey()` delegates to it).
+  `FileTransferEngine.executeSend` reports preparing progress (`Progress` events + active
+  transfers) before `file_start`, polls cancellation while hashing (`cancelSend` sets an immediate
+  flag and cancels the job), and returns a canceled outcome with no `file_start`/`file_cancel`
+  sent when canceled during hashing. Tests: `FileTransferHashTests` (3), `ResumeKeyCacheTests`
+  (2), and `FileTransferEngineTests` covering preparing progress events and cancel-during-hash.
+- **App SAF source and UI** (`f45c3bb`, green run `51923963437`):
+  `ContentUriFileSource` implements `computeResumeKeyWithProgress` with a process-wide
+  `ResumeKeyCache` (cached hit emits start/end progress without reopening the stream; new hashes
+  are cached after completion), reads last-modified from `DocumentsContract.Document` with a
+  MediaStore `DATE_MODIFIED` fallback, and rehashes when the timestamp/size changes or is
+  unavailable. Viewer progress card shows **Preparing** with a "Cancel preparing <file>"
+  description; transfer notification titles the stage "Preparing to send". Cancel from the viewer
+  or notification works while hashing; the existing >= 8 MiB "Preparing <name>..." toast remains.
+- **Limits**: hashing still reads the source once before the offer (now with progress/cancel);
+  caching is memory-only for the current process and requires a positive last-modified timestamp
+  (providers without one re-hash); the cache is keyed by URI + size + timestamp, not content.
+- **Manual QA** - pending on a real phone + Windows host: send a large SAF file and verify the
+  Preparing progress in the viewer card/notification, cancel mid-hash (no offer reaches the host)
+  and confirm "Transfer canceled.", then resend the unchanged file and confirm the cached key
+  offers immediately without re-reading; verify a modified file (different size/timestamp)
+  re-hashes and still resumes correctly.
+
 ## Later / ideas
 
 - Android as a host (MediaProjection + Accessibility input + foreground service, including optional
@@ -392,6 +429,6 @@ that final copy can now be canceled from the viewer or the transfer notification
 - Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
   device/focus controls.
 - QR-code pairing from the host screen.
-- Resumable final-copy progress/cancellation (MediaStore staging), MP4 recording export, and
-  Android-as-host recording once host mode exists.
+- MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
+  recording export, and Android-as-host recording once host mode exists.
 - Linux host support in the Windows/Linux repo.

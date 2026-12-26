@@ -28,7 +28,7 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
 | Windows feature (commit) | Android status | Android commits / notes |
 |---|---|---|
 | View-only sessions (request, host/controller enforcement, UI badges) | Done | Milestones 2 + 3; chat allowed, input/clipboard text+image/files/transfer blocked in view-only. |
-| Resumable file transfers both directions (`7a676fc`) | Done | `853788a`, fixes `5788e76`. `resumeKey` SHA-256 hex, `resumeOffset` seeking, `.drishti-partials` core targets, app-private `filesDir/transfer-partials` Android staging, final unique naming at commit, 14-day pruning, preserve on cancel/teardown, delete on protocol/write errors, viewer resume percentage/toasts. Milestone 10 adds final-copy progress/cancellation (`33e2046` core, `9129751` app). Pending manual QA. |
+| Resumable file transfers both directions (`7a676fc`) | Done | `853788a`, fixes `5788e76`. `resumeKey` SHA-256 hex, `resumeOffset` seeking, `.drishti-partials` core targets, app-private `filesDir/transfer-partials` Android staging, final unique naming at commit, 14-day pruning, preserve on cancel/teardown, delete on protocol/write errors, viewer resume percentage/toasts. Milestone 10 adds final-copy progress/cancellation (`33e2046` core, `9129751` app); Milestone 11 adds resume-hash progress/cancel and in-memory SAF key cache (`bd9b31e`/`cfb9589` core, `f45c3bb` app). Pending manual QA. |
 | Clipboard PNG images (`a7675b5`, part 1) | Done | Core packet kind 5 + `ClipboardRules` (`579feaa`); app read/write PNG <= 12 MiB via cache FileProvider URI, explicit Send phone image / Copy image to phone, auto-sync signature echo suppression (`a2ce60e`). Pending manual QA. |
 | Clipboard copied-file batches (`a7675b5`, part 2) | Done (manual QA pending) | Core `820be98`: `FileTransferEngine.send(..., clipboardGroup, clipboardLast)` enforces clipboard limits, host `host_file_start` batches auto-accept without prompts, track 8-file/32 MiB group limits, suppress per-file progress/events and emit `ClipboardFilesReceived` after the last file commits; JVM tests mirror Windows `ClipboardSyncIntegrationTests`. App `cfb0234`, fix `9c3ee4e`: `AndroidClipboard.readFileBatch`/`writeUris` URI-list clipboard support, serialized send queue batches, saved MediaStore/FileProvider locations reported by receive targets, remote clipboard state + "Copy files to phone", auto-sync listener files -> image -> text with `filesSignature` echo suppression, explicit "Send phone clipboard" files-first without coercing file URIs to text, view-only blocking. File names/size limits match Windows; pending manual QA. Green CI run `51725695516` (`7446279`, includes `9c3ee4e`). |
 | Encrypted in-session chat (`3d8af09`) | Done | Core `ChatRules` + `chat`/`chatText` + validated `ControllerSession.chatMessages`/`sendChat` (`579feaa`); app ephemeral transcript (max 200, never persisted), unread badge/toast, viewer panel with focus isolation, allowed in view-only (`a8ace0f`). Pending manual QA. |
@@ -173,6 +173,13 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
     `51916989154`) wires the Android receive target copy, viewer "Finishing" card and notification
     title through `FileTransferCopy`. Residual temporary disk duplication and MediaStore staging
     remain tracked in known limitation #1.
+  - Milestone 11 resume-hash progress/cancellation/cache: core `bd9b31e` + fix `cfb9589` (run
+    `51923546388`) adds `FileTransferProgress.preparing`, `FileTransferHash.computeResumeKey`,
+    `ResumeKeyCache`, `FileTransferSource.computeResumeKeyWithProgress`, and preparing
+    progress/cancel handling in `FileTransferEngine.send`; app `f45c3bb` (run `51923963437`)
+    wires `ContentUriFileSource` (progress, cancellation, memory LRU cache keyed by URI + size +
+    last-modified) and viewer/notification "Preparing" states. Providers without a positive
+    timestamp and process-restart persistence remain tracked in known limitation #2.
 
 ### Direct P2P implementation notes (Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`)
 
@@ -219,16 +226,21 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
    MediaStore/Downloads (or the legacy file) in 64 KiB chunks, reports `finalizing` progress
    ("Finishing" in the viewer card and "Finishing download" in the notification) and polls
    cancellation between chunks; cancel/error aborts the pending destination while preserving a
-   resumable partial. The copy still needs temporary space for both the partial and final file,
-   and MediaStore pending entries are not yet used as the staging destination itself. Future:
-   stream network chunks into the MediaStore pending entry while mirroring the resumable partial,
-   or rename/reuse where the platform allows; also verify very large copies against the Windows
+   resumable partial. Milestone 11 added resume-hash progress/cancel and caching for sending.
+   The copy still needs temporary space for both the partial and final file, and MediaStore
+   pending entries are not yet used as the staging destination itself. Future: stream network
+   chunks into the MediaStore pending entry while mirroring the resumable partial, or
+   rename/reuse where the platform allows; also verify very large copies against the Windows
    host's 30 s `host_file_done` wait.
-2. **Resume hashing has no per-byte progress or cache**: `FileTransferSource.computeResumeKey()`
-   reads the entire source once before `file_start`; large SAF files pause while hashing and
-   streams must be re-openable. Milestone 8 (`1cbb45c`) added a "Preparing <name>..." notice for
-   files >= 8 MiB, but there is still no percentage/cancel for hashing. Future: cache the key per
-   URI + size/mtime (when available) and expose a preparing state in the active-transfer panel.
+2. **Resume hashing requires a full pre-offer read (progress/cancel/cache added in Milestone 11)**:
+   `FileTransferSource.computeResumeKeyWithProgress` now hashes in 64 KiB chunks with bounded
+   progress ("Preparing" in the viewer card/notification, or the >= 8 MiB toast), can be canceled
+   from the viewer or notification before `file_start` is sent, and `ContentUriFileSource` caches
+   the SHA-256 key in a process-wide 32-entry in-memory LRU keyed by URI + size + last-modified
+   timestamp. The source is still read once before the first offer; providers that do not expose
+   a positive last-modified timestamp always re-hash, and the cache does not persist across
+   process restarts. Future: persist hashes safely keyed by document metadata if a provider offers
+   a stable revision.
 3. **Clipboard file copy URI grants**: clipboard copied files received from the host are published
    back with their saved MediaStore download URIs (API 29+) or external-storage FileProvider URIs
    (API 26-28, requires `file_paths.xml` `<external-path name="downloads" path="Download/DrishtiRemote/">`).
@@ -303,6 +315,13 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
   download is removed, the partial remains, a retry resumes and finishes, and the final file
   appears in Downloads/DrishtiRemote. Also verify a non-canceled large file completes and observe
   whether the host 30 s completion wait is a problem for very large copies.
+- Resume hashing (Milestone 11): send a large SAF file and verify "Preparing" percent advances in
+  the viewer card and "Preparing to send" appears in the notification; cancel mid-hash from the
+  viewer and notification, confirm "Transfer canceled." and that no offer reaches the host; resend
+  the unchanged file in the same process and verify the cached hash skips the re-read (offer
+  appears immediately); then modify the file (different size/timestamp) and confirm it re-hashes
+  and resumes correctly; test a provider without last-modified metadata to confirm it re-hashes
+  (still with progress/cancel).
 - Resumable partial cleanup: protocol errors/cancel/session close, and confirm partials older
   than 14 days are pruned.
 - Clipboard text and PNG images both directions (explicit and auto-sync), echo suppression, and

@@ -17,6 +17,7 @@ before the `v0.1.0` release.
 | Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), removed on uninstall; no in-app delete yet. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
 | Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; never written to disk, recordings, clipboard or logs. No microphone access or recording permission. |
+| File-transfer resume-key cache | Memory only (LRU, max 32 entries) | SHA-256 resume hashes keyed by SAF URI + file size + positive last-modified timestamp; never persisted or logged; cleared when the process ends or entries are evicted. |
 | Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; cleared on disconnect/dismiss. Never logged or written to disk. |
 
 `android:allowBackup="false"` and `android:fullBackupContent="false"` keep app data out of Android

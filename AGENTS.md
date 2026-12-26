@@ -71,8 +71,9 @@ Bumping a version: change only the catalog (and `docs` if needed), let CI prove 
 ```
 app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and navigation shell
   data/       DataStore settings/history models, AddressBook rules, ConnectRules
-  transfer/   ContentUriFileSource, AndroidReceiveTargets (MediaStore/legacy + resumable partials
-              with cancellable finalizing copy), TransferFileNames, notifications
+  transfer/   ContentUriFileSource (progress/cancel + cached resume keys),
+              AndroidReceiveTargets (MediaStore/legacy + resumable partials with cancellable
+              finalizing copy), TransferFileNames, notifications
   recording/  AppRecordings (folder/list rules), SessionRecordingManager (viewer recorder state),
               RecordingPlayback (pure timing/frame index), RecordingPlayerController (ticker/decode)
   audio/      AudioPlayback (interface), AndroidAudioPlayback (AudioTrack 48 kHz PCM16 stereo),
@@ -86,7 +87,8 @@ core/src/main/kotlin/dev/drishti/core/
               FileSessionEvent.kt, FileTransferRules.kt, Signaling.kt, UdpReflection.kt, UuidWire.kt
   session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
               SecureSession.kt
-  transfer/   FileTransfer.kt (models, sources, targets, FileTransferCopy), FileTransferEngine.kt
+  transfer/   FileTransfer.kt (models, sources, targets, FileTransferCopy, FileTransferHash,
+              ResumeKeyCache), FileTransferEngine.kt
   recording/  SessionRecording.kt (.drishtirec writer/reader, limits, corruption checks)
   transport/  Transport.kt (+ P2PRelayEndpoint), TcpTransport.kt, RelaySession.kt, LanDiscovery.kt,
               UdpTransport.kt (reliable DRU1), P2PNegotiator.kt (drishti-p2p:/DRP1 + ReplayTransport)
@@ -347,7 +349,7 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     favorite OR, non-blank name/group/relay URL); tests cover legacy merge and relay-URL edit.
   - Large-file preparing notice (`1cbb45c`): single sends >= 8 MiB emit "Preparing <name>..."
     before hashing/computeResumeKey; final-copy progress/cancellation was completed in Milestone 10
-    below; per-byte hash progress/cache remains tracked in `docs/WINDOWS-PARITY.md`.
+    and resume-hash progress/cancel/cache in Milestone 11.
   - Docs: README status/features refreshed from Milestone 0 to current controller;
     `docs/PLAN.md` adds Milestone 8 and defers P2P to after release; `docs/WINDOWS-PARITY.md`
     records Windows `42ed555` as sync point, P2P deferred (Android omits `supportsP2P`, relay
@@ -406,15 +408,41 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Docs: README, `docs/PLAN.md` (Milestone 10), `docs/ARCHITECTURE.md`,
     `docs/WINDOWS-PARITY.md` (matrix, limitation #1 rewrite, Milestone 10 bullets, QA checklist),
     AGENTS.md.
+- **Milestone 11 (per-byte resume-hash progress and cache) implementation complete; manual QA pending.**
+  - Core (`bd9b31e`, fix `cfb9589`, green run `51923546388`): `FileTransferProgress.preparing`;
+    `FileTransferHash.computeResumeKey(input, totalBytes, onProgress, isCanceled)` hashes in
+    64 KiB chunks with bounded progress (~1% steps, min 64 KiB, start/end), cancellation between
+    chunks and identical SHA-256 output (`FileTransferRules.hexLower` made internal);
+    `ResumeKeyCache` thread-safe 32-entry in-memory LRU keyed by id + size + positive
+    last-modified timestamp (validates/normalizes keys, ignores untimestamped entries, memory
+    only); `FileTransferSource.computeResumeKeyWithProgress` new overridable default (existing
+    `computeResumeKey()` delegates); `FileTransferEngine.executeSend` reports preparing progress
+    (`Progress` events + activeTransfers) before `file_start`, `cancelSend` sets an immediate
+    flag in addition to cancelling the job, and cancel during hashing returns a canceled outcome
+    without sending `file_start`/`file_cancel`. Tests: `FileTransferHashTests` (3),
+    `ResumeKeyCacheTests` (2), plus `FileTransferEngineTests` preparing-progress and
+    cancel-during-preparing tests.
+  - App (`f45c3bb`, green run `51923963437`): `ContentUriFileSource.computeResumeKeyWithProgress`
+    uses a process-wide `ResumeKeyCache`, queries last-modified via
+    `DocumentsContract.Document.COLUMN_LAST_MODIFIED` with `MediaStore.MediaColumns.DATE_MODIFIED`
+    fallback, serves cache hits with start/end progress without reopening, caches new keys on
+    completion, and rehashes when size/timestamp changes or is unavailable; viewer card verb
+    "Preparing" with "Cancel preparing <file>" semantics; notification title "Preparing to send".
+    Existing >= 8 MiB "Preparing <name>..." toast kept.
+  - Residual: hashing still reads the source once before the first offer (now with progress and
+    cancel); cache requires a positive last-modified timestamp, is memory-only for the process
+    and keyed by URI + size + timestamp. Manual QA pending on a real phone.
+  - Docs: README, `docs/PLAN.md` (Milestone 11), `docs/ARCHITECTURE.md`, `docs/PRIVACY.md`
+    (memory-only resume-key cache row), `docs/WINDOWS-PARITY.md` (matrix, limitation #2 rewrite,
+    Milestone 11 bullet, QA checklist), AGENTS.md.
 - **Next:** run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone + Windows host
-  (including Direct P2P cross-network/fallback and large resumable final-copy progress/cancel)
-  and R8 release smoke, then tag `v0.1.0` with release notes. See `docs/PLAN.md`,
-  `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`. Windows `main` is at
-  `42ed555`: recording, host system audio and Direct P2P UDP hole punching
+  (including Direct P2P cross-network/fallback, large resumable final-copy progress/cancel, and
+  resume-hash progress/cancel/cache) and R8 release smoke, then tag `v0.1.0` with release notes.
+  See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`.
+  Windows `main` is at `42ed555`: recording, host system audio and Direct P2P UDP hole punching
   (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. Remaining Android polish candidates:
-  per-byte resume-hash progress/cache, audio-focus handling, and device-level clipboard/MediaStore
-  QA; next possible feature work: NAT refinements (IPv6 UDP, port prediction, mid-session fallback)
-  or Android release QA/tag.
+  audio-focus handling and device-level clipboard/MediaStore QA; next possible feature work:
+  NAT refinements (IPv6 UDP, port prediction, mid-session fallback) or Android release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
