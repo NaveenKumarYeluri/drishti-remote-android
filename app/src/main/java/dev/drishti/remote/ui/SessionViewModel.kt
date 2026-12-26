@@ -31,6 +31,7 @@ import dev.drishti.core.transfer.FileTransferOffer
 import dev.drishti.core.transfer.FileTransferProgress
 import dev.drishti.core.transfer.FileTransferSource
 import dev.drishti.core.transport.Transport
+import dev.drishti.core.transport.TransportKind
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.audio.AudioPlayback
 import dev.drishti.remote.audio.AndroidAudioPlayback
@@ -150,12 +151,14 @@ sealed interface SessionUiState {
         val route: ConnectionRoute,
         val targetLabel: String,
         val startedAt: Long,
+        val transportKind: TransportKind = TransportKind.DirectTcp,
     ) : SessionUiState
     data class Closed(
         val info: ControllerSessionInfo,
         val route: ConnectionRoute,
         val targetLabel: String,
         val reason: String,
+        val transportKind: TransportKind = TransportKind.DirectTcp,
     ) : SessionUiState
     data class Failed(val code: String?, val message: String) : SessionUiState
 }
@@ -813,18 +816,27 @@ class SessionViewModel(
         }
 
         val info = session.info
+        val transportKind = session.transportKind
+        val isP2P = transportKind == TransportKind.DirectUdp
+        val connectedLabel = if (isP2P) "Direct P2P \u2022 ${request.targetText}" else label
         val startedAt = System.currentTimeMillis()
-        active = ActiveConnection(session, request, info, startedAt, label)
+        active = ActiveConnection(session, request, info, startedAt, connectedLabel, transportKind)
         streamStats = StreamStats()
         framesReceived = 0L
         bytesReceived = 0L
         clearMedia()
         _activeSession.value = session
         audioController.onConnected(info.supportsAudio)
-        _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
+        _uiState.value = SessionUiState.Connected(
+            info = info,
+            route = request.route,
+            targetLabel = connectedLabel,
+            startedAt = startedAt,
+            transportKind = transportKind,
+        )
         AppLog.info(
             "Session",
-            "Connected via ${request.route.label} (auth=${request.authMode}, viewOnly=${info.viewOnly}).",
+            "Connected via ${if (isP2P) "Direct P2P" else request.route.label} (auth=${request.authMode}, viewOnly=${info.viewOnly}).",
         )
         recordingManager.onConnected(info.hostName)
         startInputSender(session)
@@ -1045,10 +1057,12 @@ class SessionViewModel(
             ?: (state as? SessionUiState.Closed)?.info?.hostName
             ?: "unknown"
         val route = current?.request?.route ?: (state as? SessionUiState.Closed)?.route
-        val transport = when (route) {
-            ConnectionRoute.Relay -> "Relay connection"
-            ConnectionRoute.Direct, ConnectionRoute.Lan -> "Direct connection"
-            null -> "unknown"
+        val transportKind = current?.transportKind ?: (state as? SessionUiState.Closed)?.transportKind
+        val transport = when {
+            transportKind == TransportKind.DirectUdp -> "Direct P2P connection"
+            route == ConnectionRoute.Relay -> "Relay connection"
+            route == ConnectionRoute.Direct || route == ConnectionRoute.Lan -> "Direct connection"
+            else -> "unknown"
         }
         val authentication = when (current?.request?.authMode) {
             ControlTypes.AUTH_PASSWORD -> "Unattended password"
@@ -1112,6 +1126,7 @@ class SessionViewModel(
             } else {
                 ""
             },
+            p2p = current.transportKind == TransportKind.DirectUdp,
         )
         try {
             store.addSessionRecord(record)
@@ -1128,6 +1143,7 @@ class SessionViewModel(
                 route = current.request.route,
                 targetLabel = current.targetLabel,
                 reason = reason,
+                transportKind = current.transportKind,
             )
         }
         session.close()
@@ -1154,6 +1170,7 @@ class SessionViewModel(
         val info: ControllerSessionInfo,
         val startedAt: Long,
         val targetLabel: String,
+        val transportKind: TransportKind,
     )
 
     private sealed interface SendQueueItem {

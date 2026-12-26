@@ -16,6 +16,14 @@ class SessionFormatTests {
     }
 
     @Test
+    fun routeLabelsShowDirectP2PForHolePunchedSessions() {
+        assertEquals("Relay", SessionFormat.routeLabel(ConnectionRoute.Relay))
+        assertEquals("Direct TCP", SessionFormat.routeLabel(ConnectionRoute.Direct))
+        assertEquals("LAN", SessionFormat.routeLabel(ConnectionRoute.Lan))
+        assertEquals("Direct P2P", SessionFormat.routeLabel(ConnectionRoute.Relay, p2p = true))
+    }
+
+    @Test
     fun byteCountsScaleFromBytesToGigabytes(): Unit {
         assertEquals("0 B", SessionFormat.bytes(0L))
         assertEquals("0 B", SessionFormat.bytes(-10L))

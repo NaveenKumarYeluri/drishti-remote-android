@@ -182,7 +182,7 @@ private fun SessionHistoryRow(
         }
 
         Text(
-            text = "${record.route.label} \u2022 ${dateFormat.format(Date(record.startedAt))}",
+            text = "${SessionFormat.routeLabel(record.route, record.p2p)} \u2022 ${dateFormat.format(Date(record.startedAt))}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

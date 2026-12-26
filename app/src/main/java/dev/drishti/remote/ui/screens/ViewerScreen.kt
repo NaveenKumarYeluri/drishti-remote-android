@@ -98,6 +98,7 @@ import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.transfer.FileTransferDirection
 import dev.drishti.core.transfer.FileTransferOffer
 import dev.drishti.core.transfer.FileTransferProgress
+import dev.drishti.core.transport.TransportKind
 import dev.drishti.remote.audio.AudioUiState
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SessionFormat
@@ -1619,11 +1620,7 @@ private fun ClosedOverlay(
             )
             InfoRow(
                 label = "Route",
-                value = when (state.route) {
-                    ConnectionRoute.Relay -> "Relay"
-                    ConnectionRoute.Direct -> "Direct TCP"
-                    ConnectionRoute.Lan -> "Local network"
-                },
+                value = connectionRouteLabel(state.route, state.transportKind),
             )
             Button(
                 onClick = onReconnect,
@@ -1639,6 +1636,14 @@ private fun ClosedOverlay(
             }
         }
     }
+}
+
+private fun connectionRouteLabel(route: ConnectionRoute, transportKind: TransportKind): String = when {
+    transportKind == TransportKind.DirectUdp -> "Direct P2P"
+    route == ConnectionRoute.Relay -> "Relay"
+    route == ConnectionRoute.Direct -> "Direct TCP"
+    route == ConnectionRoute.Lan -> "Local network"
+    else -> route.label
 }
 
 private class ClipboardSyncState {

@@ -213,6 +213,8 @@ data class SessionRecord(
     val target: String = "",
     /** Relay base URL for relay sessions; empty for direct/LAN sessions. */
     val relayUrl: String = "",
+    /** True when a relayed session was upgraded to direct UDP hole punching. */
+    val p2p: Boolean = false,
 ) {
     val durationMs: Long
         get() = if (endedAt > startedAt) endedAt - startedAt else 0L

@@ -4,6 +4,10 @@ import java.util.Locale
 
 /** Human-readable formatting for session history values. */
 object SessionFormat {
+    /** History route label; a relay session upgraded to direct UDP is shown as Direct P2P. */
+    fun routeLabel(route: ConnectionRoute, p2p: Boolean = false): String =
+        if (p2p) "Direct P2P" else route.label
+
     fun duration(durationMs: Long): String {
         val totalSeconds = (durationMs / 1_000L).coerceAtLeast(0L)
         val hours = totalSeconds / 3_600L
