@@ -5,9 +5,11 @@ The Windows repository (`NaveenKumarYeluri/drishti-remote`, local sibling checko
 Windows features are already mirrored in the Android controller, what is still missing, and known
 Android bugs/limitations so the next session can pick up without re-reading the whole Windows app.
 
-Last synced: **2026-12-26**, Windows `main` at `81a9b00` (local session recording + playback
-committed in `2b59a51`, docs `81a9b00`; no wire-protocol delta). Android `main` includes the
-follow-up commits listed below; verify the latest CI run with `gh run list --limit 5`.
+Last synced: **2026-12-26**, Windows `main` at `fd403d9` (opt-in host system audio `fa63138`,
+docs `fa63138`/`490fa2f`; UDP reflection + P2P capability signaling `80d9fd5`/`fd403d9` has
+uncommitted Windows WIP and is not mirrored on Android yet; local session recording `2b59a51` /
+`81a9b00` already mirrored). Android `main` includes the follow-up commits listed below; verify the
+latest CI run with `gh run list --limit 5`.
 
 ## How to sync again
 
@@ -37,6 +39,7 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
 | Rotating privacy-safe app logs / export | Done | `93ea1d2`, fix `1c703fc` (run `51724211965`). App-private `filesDir/logs`, 5 files x 512 KB, timestamped single-line UTF-8 entries with control-char flattening and message caps; `AppLog` used for session connect/failure/ended metadata, startup and update lifecycle events; never logs passwords, one-time codes, SRP material, clipboard/chat contents, screen content or file bytes. Settings "Diagnostics & logs" card shows the folder path and exports via SAF `CreateDocument("text/plain")` as `drishti-logs-yyyyMMdd-HHmmss.txt`. |
 | Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
+| Host-to-controller system audio (`fa63138`, docs `490fa2f`) | Done (manual QA pending) | Controller only (Android is not a host). Core `f463b80`: `AudioRules`, packet kind 6 PCM decode validation/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. See details/deviations below. |
 
 ## Feature details and follow-ups
 
@@ -105,6 +108,37 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
   remove files from the folder via the system Files app or uninstall. Playback is an in-app dialog
   rather than a separate Windows window; errors report the same friendly messages.
 
+### Host system audio implementation notes (Windows `fa63138` / `490fa2f`)
+
+- Wire format: packet kind 6, raw PCM 48 kHz, 16-bit signed little-endian stereo (`FrameBytes` = 4),
+  20 ms `ChunkBytes` = 3840, `MaxChunkBytes` = 16 KiB, volume 0..100 default 80; no
+  controller -> host audio. `AudioRules.isValidChunk`/`SessionPacketCodec` drop empty, misaligned
+  and oversized packets without failing the session. `session_info.supportsAudio` is absent/false
+  unless the Windows host enabled **Share system audio** and capture started; legacy hosts stay
+  silent. View-only does not disable audio (`supportsAudio = sessionInfo.supportsAudio ?: false`).
+- Core (`f463b80`): `ControllerSession.audioChunks` is a `MutableSharedFlow(extraBufferCapacity = 64,
+  DROP_OLDEST)` emitted only when `info.supportsAudio`; tests cover delivery in view-only and
+  ignoring chunks when unadvertised.
+- App (`747587d`, `ae981d6`): `AndroidAudioPlayback` builds a streaming `AudioTrack`
+  (`USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`, `CHANNEL_OUT_STEREO`, `ENCODING_PCM_16BIT`, buffer
+  `max(minBufferSize, 500 ms)`, `WRITE_NON_BLOCKING`, volume `clamped / 100f`, best-effort
+  exception handling). `SessionAudioController` mirrors Windows viewer behavior: playback starts
+  lazily on the first valid chunk at volume 80, starts only when unmuted, Mute sets volume 0 and
+  drops chunks, Unmute restores 80, invalid chunks are ignored, a failed start emits
+  `Audio playback is unavailable on this PC.` once and ignores later chunks for that session, and
+  playback stops on session close and disposes once in `onCleared`.
+- UI: viewer top bar shows `Mute`/`Unmute` only when `audioState.isSupported`, with TalkBack
+  descriptions `Mute/Unmute the remote PC's system audio`; button is present in view-only sessions.
+  Notices use the existing Toast stream (`audioMessages`).
+- Privacy: PCM exists only in memory; audio is never written to `.drishtirec` recordings, logs,
+  clipboard or diagnostics, and no microphone permission was added.
+- Parity differences: Android uses `AudioTrack` with `USAGE_MEDIA` (the OS media volume and audio
+  routing apply); there is no in-app volume slider (same 0/80 toggle as Windows), no audio-focus
+  ducking/pause handling or output-device picker yet, and hardware playback is not JVM-tested
+  (`AndroidAudioPlayback` needs on-device QA; controller logic is covered by
+  `SessionAudioControllerTests`). Windows' host capture/converter (NAudio/WASAPI) is host-only and
+  not applicable to the Android controller.
+
 ### Other follow-ups from Windows
 
 - Host chat has an unread count and ephemeral transcript; Android matches the controller side.
@@ -115,7 +149,12 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
   auto checks are off (Android currently follows Windows: no background check when opt-in off).
 - Windows changes through `81a9b00` make `ViewerViewModel` clipboard access injectable and add UI
   dispatcher/view-model test harness files plus the session-recording/playback view models; re-check
-  them on the next sync for new viewer behavior or clipboard edge cases.
+  them on the next sync for new viewer behavior or clipboard edge cases. Windows `fa63138`
+  additionally makes audio playback injectable (`IAudioPlayback`) and adds host audio capture; the
+  controller side is mirrored in Milestone 7.
+- Windows `80d9fd5` / `fd403d9` (UDP reflection endpoint + P2P capability signaling) are newer
+  than the last Android sync and have uncommitted Windows WIP; assess P2P on a later milestone
+  once the Windows side is complete and documented.
 
 ## Known Android bugs / limitations
 
@@ -168,6 +207,18 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
     JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths,
     FileProvider URI grants and clipboard images/files.
 
+### Audio limitations (Android)
+
+- Host-to-controller only and host opt-in: audio plays only when a Windows host built with system
+  audio sharing advertises `supportsAudio`. Android never captures or sends audio. Microphone
+  capture, compressed codecs, controller -> host audio and device selection are not implemented.
+- Playback uses `AudioTrack` `USAGE_MEDIA` with a 500 ms buffer and non-blocking writes; underruns
+  or bursts drop/skip silently. No audio-focus handling (incoming calls/other media may duck or
+  pause output per OS behavior) and no volume slider beyond Mute/Unmute (0/80, matching Windows).
+- `AndroidAudioPlayback` depends on Android framework APIs and is covered only by build/lint plus
+  controller JVM tests; on-device audio output and the one-time unavailable notice still need
+  manual QA. Audio is never recorded in `.drishtirec` files.
+
 ### Recording limitations (Android)
 
 - Recordings are unencrypted local `.drishtirec` video-only files in app-specific external
@@ -218,6 +269,11 @@ follow-up commits listed below; verify the latest CI run with `gh run list --lim
   play/pause/seek/end-restart/restart button, Share a file, and corrupt/missing recording errors.
   Verify the saved file appears under `Android/data/dev.drishti.remote/files/Movies/DrishtiRemote/
   Recordings` and opens in the Windows app.
+- Host system audio: with Windows **Share system audio** off, confirm no Mute/Unmute button and no
+  audio; enable it and connect (also view-only), verify audible phone playback, Mute silences and
+  Unmute restores, mute-before-first-sound stays silent until unmuted, Disconnect/reconnect stops
+  audio, recordings stay audio-free, and an unavailable-playback device/emulator shows
+  "Audio playback is unavailable on this PC." once.
 - Release (R8) build smoke test: install the signed release APK, then verify saved devices/history
   load after restart (kotlinx.serialization keep rules), update Check now/download/install
   (serialization + WorkManager worker keep rules), and one connect/view/input transfer session.

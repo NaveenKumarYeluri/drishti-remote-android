@@ -254,11 +254,43 @@ Mirrors Windows `2b59a51` / `81a9b00` (local-only, no protocol or host changes).
 - **Manual QA** - pending on a real phone + Windows host (view-only recording, stop/auto-save,
   playback/seek/Share, corrupt/missing files, Windows-readable output).
 
+## Milestone 7 - Host-to-controller system audio playback (implementation complete; manual QA pending)
+
+Mirrors Windows `fa63138` / `490fa2f` (host opt-in **Settings -> Hosting & network -> Share
+system audio**, off by default; Android is playback-only and never captures phone audio).
+
+- **Core audio protocol** - done (`f463b80`): `AudioRules` (48 kHz, 16-bit signed little-endian
+  stereo, 20 ms = 3840 bytes, 16 KiB max, volume 0..100 default 80, frame-aligned non-empty
+  validation), `PacketKind.Audio` kind 6 with `SessionPacket.Audio`/decoder validation and
+  `encodeAudio`, `ControlMessage.supportsAudio`, `ControllerSessionInfo.supportsAudio` default
+  false and unaffected by view-only, and `ControllerSession.audioChunks` bounded drop-oldest flow
+  emitted only when advertised. JVM tests cover rules, codec valid/invalid, control
+  camelCase/case-insensitive handling, view-only delivery and unadvertised-drop behavior.
+- **App audio playback + mute** - done (`747587d`, test fix `ae981d6`, green run `51885003778`):
+  `AudioPlayback` interface + `AndroidAudioPlayback` (`AudioTrack` streaming, USAGE_MEDIA/MUSIC,
+  48 kHz stereo PCM16, 500 ms buffer, volume clamp, non-blocking writes, best-effort errors) +
+  `SessionAudioController` (lazy start on first valid chunk at volume 80, mute drops chunks and sets
+  volume 0, unmute restores 80, one-time `Audio playback is unavailable on this PC.` notice, stop
+  on session close, idempotent dispose). `SessionViewModel` owns the controller and collects
+  `audioChunks`; `ViewerScreen` adds the Mute/Unmute button only when supported (also in view-only)
+  with `Mute/Unmute the remote PC's system audio` descriptions and Toast notices. App JVM tests
+  (`SessionAudioControllerTests` with fake playback) cover supported/unsupported, invalid chunks,
+  start failure notice once, mute-before-first-chunk, session close and dispose.
+- **Privacy** - audio stays in memory only, is never written to `.drishtirec` recordings or logs,
+  and no microphone permission or new dependency was added (`docs/PRIVACY.md`).
+- **Manual QA** - pending on a real phone + Windows host (host opt-in off/on, audible playback,
+  Mute/Unmute, view-only, close/reconnect stops audio, unavailable notice, recordings remain
+  audio-free).
+
 ## Later / ideas
 
-- Android as a host (MediaProjection + Accessibility input + foreground service).
-- UDP hole punching for server-less P2P (shared with the Windows roadmap).
-- Audio forwarding, QR-code pairing from the host screen.
+- Android as a host (MediaProjection + Accessibility input + foreground service, including optional
+  host audio capture).
+- UDP hole punching for server-less P2P (shared with the Windows roadmap; Windows WIP not yet
+  mirrored).
+- Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
+  device/focus controls.
+- QR-code pairing from the host screen.
 - Android in-app delete/open-folder for recordings and MP4 export; recording on Android-as-host
   once host mode exists.
 - Linux host support in the Windows/Linux repo.

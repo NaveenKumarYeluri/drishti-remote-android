@@ -16,6 +16,7 @@ before the `v0.1.0` release.
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Only after the user accepts an offer or clipboard auto-sync is enabled. |
 | Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), removed on uninstall; no in-app delete yet. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
+| Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; never written to disk, recordings, clipboard or logs. No microphone access or recording permission. |
 | Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; cleared on disconnect/dismiss. Never logged or written to disk. |
 
 `android:allowBackup="false"` and `android:fullBackupContent="false"` keep app data out of Android
@@ -46,8 +47,9 @@ cloud backup. Uninstalling the app removes the app-private data.
   events (started/saved frame count/no frames/max length/start or save failure text) and short
   failure text.
 - Never logged: passwords, one-time codes, SRP material, session keys, clipboard text/images/files,
-  chat messages, screen contents, recorded frame bytes, recording file paths, or file contents;
-  recording paths appear only in transient UI notices where the user started or saved a recording.
+  chat messages, screen contents, recorded frame bytes, recording file paths, audio PCM/playback
+  details, or file contents; recording paths appear only in transient UI notices where the user
+  started or saved a recording.
 - Exported log reports include the app version and timestamps. Exception messages may mention the
   public GitHub URL or local app-private paths; treat exported logs as support data and share them
   only with the developer.
@@ -64,7 +66,9 @@ cloud backup. Uninstalling the app removes the app-private data.
 
 No location, camera, microphone, contacts or background clipboard access permissions are declared.
 Cleartext traffic is enabled only because self-hosted `ws://` relays and direct LAN sessions use
-unencrypted transport framing with end-to-end encrypted payloads.
+unencrypted transport framing with end-to-end encrypted payloads. System audio is host-to-controller
+playback only: Android plays what an opted-in Windows host sends through the default media output
+and never captures audio from the phone's microphone or speakers.
 
 ## Session recording privacy (Milestone 6)
 
@@ -80,6 +84,19 @@ unencrypted transport framing with end-to-end encrypted payloads.
 - Logging never includes frame contents; save/start notices contain the local file path in UI
   transient messages (matches Windows) and logs record only frame counts and short error text.
 - No new permissions, analytics or network traffic were added for recording.
+
+## Host system audio privacy (Milestone 7)
+
+- Host-to-controller audio is opt-in on the Windows host (**Share system audio**, off by default)
+  and controlled only there; the Android controller never starts or requests it. Audio arrives only
+  inside the end-to-end encrypted session as raw PCM packet kind 6, only after the host advertises
+  `supportsAudio: true`; legacy hosts stay silent. The Android controller never sends audio.
+- Playback uses `android.media.AudioTrack` with `USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`; PCM chunks live
+  only in memory and are never persisted, written to `.drishtirec` recordings, included in
+  clipboard/diagnostics, or logged. Muting drops incoming chunks.
+- No new permissions, dependencies, analytics or network traffic were added. Audio remains
+  available in view-only sessions because it is host output, not remote control; the viewer shows
+  Mute/Unmute only when the host advertises audio.
 
 ## Review checks (2026-12-26)
 

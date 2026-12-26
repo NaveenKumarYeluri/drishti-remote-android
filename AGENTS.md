@@ -28,7 +28,8 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Builds | GitHub Actions only on the owner's PC. No local JDK/Android SDK is installed; do not install large toolchains locally. |
 | Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
-| Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, or files). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
+| Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
+| Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Mirrors Windows `fa63138` / `490fa2f`. |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -72,6 +73,8 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
   transfer/   ContentUriFileSource, AndroidReceiveTargets, TransferFileNames, notifications
   recording/  AppRecordings (folder/list rules), SessionRecordingManager (viewer recorder state),
               RecordingPlayback (pure timing/frame index), RecordingPlayerController (ticker/decode)
+  audio/      AudioPlayback (interface), AndroidAudioPlayback (AudioTrack 48 kHz PCM16 stereo),
+              SessionAudioController (mute/button/notice/lifecycle state)
   ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
@@ -104,7 +107,8 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   appended (16 bytes). Counters start at 0 per direction and must stay in lock-step.
 - Packet plaintext: `[kind:1][payload]`: 1 video (29-byte LE header + JPEG), 2 control JSON,
   3 clipboard UTF-8, 4 file chunk (16-byte GUID + int64 LE offset + 1..65536 bytes),
-  5 clipboard PNG image (8-byte PNG signature, <= 12 MiB; invalid/unknown packets skipped).
+  5 clipboard PNG image (8-byte PNG signature, <= 12 MiB), 6 host-to-controller audio PCM
+  (48 kHz 16-bit stereo LE, non-empty frame-aligned <= 16 KiB; invalid/unknown packets skipped).
 - Local session recording (not a wire protocol): `.drishtirec` = magic `DRIREC01`, metadata record 0
   (int32 LE JSON length + camelCase JSON `{format:1,appVersion,hostName,startedUtc}`), frame records 1
   (int64 LE timestampMs + int32 LE width/height/length + JPEG), footer record 2 (int64 LE endedUtcMs,
@@ -122,6 +126,11 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   `clipboardGroup` (GUID) + `clipboardLast` (fields/rules in core; app integration pending).
 - Clipboard images: packet kind 5 PNG <= 12 MiB; `ClipboardRules` signatures (`t:`/`i:`/`f:` +
   SHA-256) drive echo suppression in the app's clipboard listener.
+- Audio: packet kind 6 PCM only when `session_info.supportsAudio`; `AudioRules` (48 kHz, 2ch,
+  16-bit LE, 20 ms = 3840 bytes, max 16 KiB, volume 0..100 default 80). Core emits
+  `audioChunks` only when advertised; app plays lazily at volume 80, Mute/Unmute drops chunks or
+  restores 80, start failure notices once ("Audio playback is unavailable on this PC."), stops on
+  session close/dispose. Allowed in view-only; never recorded/logged.
 - **GUID byte order is .NET's**: `Guid.TryWriteBytes` writes Data1/Data2/Data3 little-endian, then
   Data4 as-is. This applies to relay binary session IDs and file-chunk transfer IDs. Use
   `UuidWire` in `core/protocol`; never `ByteBuffer.putLong(uuid.mostSignificantBits)`.
@@ -294,10 +303,34 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     sent over the wire; files are unencrypted video-only (see `docs/PRIVACY.md`).
   - Manual QA on a real phone + Windows host for recording (including view-only, limit/stop,
     in-app playback/seek, Share, corrupt/missing file) is still pending.
-- **Next:** complete manual QA on a real phone + Windows host (Milestones 2-6) and tag `v0.1.0`
+- **Milestone 7 (host-to-controller system audio playback, Windows `fa63138` / `490fa2f`) implementation complete; manual QA pending.**
+  - Core: `f463b80` (`AudioRules.kt`, packet kind 6 `PacketKind.Audio`/`SessionPacket.Audio` +
+    decode validation + `SessionPacketCodec.encodeAudio`, `ControlMessage.supportsAudio`,
+    `ControllerSessionInfo.supportsAudio` default false and not blocked by view-only,
+    `ControllerSession.audioChunks` drop-oldest flow emitted only when advertised) + JVM tests
+    (rules, codec valid/invalid, control camelCase/case-insensitive, flow delivered in view-only,
+    ignored when unadvertised).
+  - App: `747587d`, test fix `ae981d6` (green run `51885003778`): `app/audio/` with
+    `AudioPlayback`, `AndroidAudioPlayback` (AudioTrack 48 kHz/16-bit/stereo, 500 ms buffer,
+    USAGE_MEDIA/MUSIC, volume clamp 0..100, `WRITE_NON_BLOCKING`, best-effort errors),
+    `SessionAudioController` (lazy start at volume 80, mute drops chunks and sets 0, unmute
+    restores 80, one-time unavailable notice, stop on session close/dispose, `AudioUiState`
+    Mute/Unmute labels + content descriptions), wired into `SessionViewModel` (constructor seam
+    `audioPlayback: AudioPlayback? = null`, collector in `startWatch`, close/clear hooks) and
+    `ViewerScreen` (top-bar Mute/Unmute button only when host supports audio, allowed in
+    view-only, Toast notices). App JVM tests in `SessionAudioControllerTests` with fake playback.
+  - Parity deviations: Android shows one Mute/Unmute toggle (no separate volume slider, matching
+    Windows volume 0/80); playback is through `AudioTrack` USAGE_MEDIA (respects phone media
+    volume/audio focus routing as provided by the OS); no audio-focus ducking/pause handling yet.
+    No microphone permission, no audio persistence or logs.
+  - Manual QA on a real phone + Windows host for audio (host opt-in off/on, audible playback,
+    Mute/Unmute, view-only, reconnect/close stops audio, unavailable notice on emulator/no-audio
+    device, no audio in recordings) is still pending.
+- **Next:** complete manual QA on a real phone + Windows host (Milestones 2-7) and tag `v0.1.0`
   with release notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
-  `docs/WINDOWS-PARITY.md`. Windows `main` was last checked at `81a9b00` (session recording
-  committed; no wire-protocol delta).
+  `docs/WINDOWS-PARITY.md`. Windows `main` was last checked at `fd403d9` (opt-in host system
+  audio `fa63138`/`490fa2f` mirrored in Milestone 7; UDP reflection + P2P capability signaling
+  `80d9fd5`/`fd403d9` has uncommitted Windows WIP and is not started on Android).
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -340,7 +373,7 @@ uploads the debug APK artifact. Release workflow runs on tags `v*` and `workflow
   re-add bare `data/`, which hides Kotlin `data` source packages such as `app/.../remote/data/`.
 - `docs/WINDOWS-PARITY.md` is the living Windows-parity tracker and known-bugs list; update it on
   every sync with the sibling Windows repo. `docs/PROTOCOL.md` must stay aligned with Windows
-  `docs/PROTOCOL.md` (packet kind 5, chat/resume/clipboard fields).
+  `docs/PROTOCOL.md` (packet kinds 5-6, `supportsAudio`, chat/resume/clipboard fields).
 - Resumable receives stage partials in app-private `filesDir/transfer-partials` and copy to
   Downloads at commit (cancel/teardown preserves non-empty partials; protocol/write errors delete).
   Clipboard image writes use a cache FileProvider (`${applicationId}.fileprovider`, `res/xml/

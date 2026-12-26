@@ -110,6 +110,7 @@ at 0. Frames must be processed strictly in order; a mismatch, tamper or replay c
 | 3 | Clipboard text (UTF-8). |
 | 4 | File chunk: 16-byte transfer GUID (.NET layout), `int64 LE offset`, then 1..65536 bytes. Header = 24 bytes. |
 | 5 | Clipboard image: PNG bytes (8-byte PNG signature, 1..12 MiB `ClipboardRules.MAX_IMAGE_BYTES`). Invalid/oversized packets are skipped, not fatal. |
+| 6 | Host system audio (host -> controller): raw PCM 48 kHz, 16-bit signed little-endian stereo (4 bytes per frame); non-empty, frame-aligned, <= 16 KiB (`AudioRules.MAX_CHUNK_BYTES`), normal chunks 20 ms = 3840 bytes. Sent only after `session_info.supportsAudio: true`. Invalid/empty/misaligned/oversized packets are skipped, not fatal. |
 
 ## Control messages
 
@@ -127,7 +128,7 @@ resumeKey?, clipboardGroup?, clipboardLast?}`, `file_complete {transferId, fileS
 `host_file_error {transferId, message}`.
 
 Host -> controller: `session_info {hostName, platform, version, displays[], supportsClipboard,
-supportsFileTransfer, viewOnly, protocolVersion}`, `accepted {viewOnly}`, `rejected {reason}`,
+supportsFileTransfer, supportsAudio?, viewOnly, protocolVersion}`, `accepted {viewOnly}`, `rejected {reason}`,
 `pong {id, hostTimeMs}`, `clipboard {text}`, `chat {chatText}`, `notice {message, level?}`,
 `error {code, message}`, `file_accept {transferId, fileName, resumeOffset?}`, `file_done
 {transferId, fileName, fileSize}`, `file_error {transferId, message}`, `host_file_start
@@ -142,8 +143,10 @@ Requested in `hello.viewOnly`. The host answers `accepted {viewOnly}` and `sessi
 supportsClipboard:false, supportsFileTransfer:false}`. The Android controller must compute
 `effectiveViewOnly = request.viewOnly || handshake.viewOnly || sessionInfo.viewOnly` and, when
 true, block all input, clipboard text/image/file operations, and file offers locally (also reject
-`host_file_start`), while still allowing `set_stream`, `select_display`, `ping`, `disconnect` and
-in-session `chat` (communication, not remote control).
+`host_file_start`), while still allowing `set_stream`, `select_display`, `ping`, `disconnect`,
+in-session `chat`, and host-to-controller audio playback/mute (communication/output, not remote
+control). Audio stays available even when `supportsClipboard`/`supportsFileTransfer` are forced
+off; `supportsAudio` is taken only from `session_info.supportsAudio ?: false`.
 
 ## File transfer
 
@@ -206,6 +209,24 @@ in-session `chat` (communication, not remote control).
   `f:`+SHA-256(joined file list). Remote updates record the applied signature so the local
   clipboard listener does not echo them back.
 
+## System audio (host -> controller, opt-in)
+
+- `AudioRules`: 48 kHz, 16-bit signed little-endian stereo (`FRAME_BYTES` = 4), `BYTES_PER_SECOND`
+  = 192000, 20 ms `CHUNK_BYTES` = 3840, `MAX_CHUNK_BYTES` = 16 KiB, volume 0..100 with default 80.
+  There is no controller -> host audio.
+- The Windows host only streams when its user enables **Settings -> Hosting & network -> Share
+  system audio** (off by default) and capture starts; `session_info.supportsAudio` is omitted/false
+  otherwise. Legacy hosts omit the field and the controller keeps audio silent.
+- Packet kind 6 carries raw PCM; `AudioRules.isValidChunk` / `SessionPacketCodec` enforce non-empty,
+  whole stereo frames and the 16 KiB cap. Invalid packets are skipped, not fatal. The core
+  `ControllerSession.audioChunks` flow emits chunks (bounded drop-oldest buffer) only when the host
+  advertised `supportsAudio`.
+- The Android viewer starts playback lazily on the first valid chunk at volume 80, exposes a
+  Mute/Unmute button (volume 0 / 80; muted chunks are dropped and do not start playback), shows
+  `Audio playback is unavailable on this PC.` once if playback cannot start, and stops playback
+  when the session closes or the viewer is disposed. Audio is never recorded in `.drishtirec`
+  files or logged.
+
 ## LAN discovery
 
 Announcement datagram (JSON, <= 4096 bytes):
@@ -227,5 +248,5 @@ fails. The source address of the datagram is the host's direct TCP address.
 - Ping every ~2 s with `{type:"ping", id}`; host replies `pong {id, hostTimeMs}`; latency =
   now - send time.
 - Invalid messages, oversized frames, failed decryption, or unexpected packets close the session
-  and record a failure reason in history; unknown packet kinds and invalid clipboard image packets
-  are skipped for forward compatibility.
+  and record a failure reason in history; unknown packet kinds, invalid clipboard image packets,
+  and invalid/unaligned/oversized audio packets are skipped for forward compatibility.

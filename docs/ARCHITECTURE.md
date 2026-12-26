@@ -18,8 +18,8 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 | Package | Key types | Responsibility |
 |---|---|---|
 | `crypto` | `Srp`, `SrpClientSession`, `SrpHostSession`, `SecureChannel`, `OneTimeCode` | SRP-6a over RFC 3526 group 14 with SHA-256; HKDF directional keys; AES-256-GCM with counter nonces; one-time code normalization. |
-| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images), chat/clipboard rules, relay signaling, and .NET-compatible GUID bytes. |
-| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat and clipboard images, ordered file events, latency probe, graceful disconnect). |
+| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `AudioRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images and host system audio PCM), chat/clipboard/audio rules, relay signaling, and .NET-compatible GUID bytes. |
+| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat, clipboard images and gated audio chunks, ordered file events, latency probe, graceful disconnect). |
 | `transfer` | `FileTransferEngine`, `FileTransferSource`, `FileTransferTarget`, `LocalFileSource`, `LocalFileReceiveTargets`, `FileTransferProgress`, `FileTransferEvent` | Sequential 64 KiB file send/receive, resumable partial staging (`resumeKey`/`resumeOffset`), offer accept/decline/expiry, validation, cancel and partial cleanup. |
 | `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP and relay WebSocket, plus LAN discovery. |
 
@@ -63,15 +63,37 @@ Connect screen
             accepted/rejected (encrypted control packet)
        -> SecureSession (AES-256-GCM)
             send hello control {name, version, platform}
-            receive session_info {hostName, displays, supportsClipboard, supportsFileTransfer, viewOnly}
+            receive session_info {hostName, displays, supportsClipboard, supportsFileTransfer, supportsAudio, viewOnly}
             start receive pump + 2 s ping/pong latency probe
-  -> collect flows: videoFrames, controlMessages, clipboard, fileChunks, latencyMs, state
+  -> collect flows: videoFrames, controlMessages, clipboard, fileChunks, audioChunks, latencyMs, state
   -> send setStream / selectDisplay / clipboard / input / file controls, pings...
   -> disconnect: send disconnect control, close transport, record history
 ```
 
 Effective view-only is `request.viewOnly || handshake.viewOnly || sessionInfo.viewOnly`; when true
 the app disables all input, clipboard and file controls locally, mirroring the Windows controller.
+Chat and host-to-controller audio playback/mute stay available because they do not control the
+host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of view-only.
+
+### Host system audio playback
+
+- Wire: packet kind 6 raw PCM 48 kHz, 16-bit signed little-endian stereo; `AudioRules` fixes frame
+  alignment, 20 ms chunks (3840 bytes), 16 KiB max and volume bounds 0..100 (default 80). The
+  decoder drops empty/misaligned/oversized packets; `ControllerSession.audioChunks` is a bounded
+  drop-oldest `SharedFlow<ByteArray>` that emits only when `session_info.supportsAudio` is true.
+- App: `audio/AudioPlayback` isolates the platform sink; `AndroidAudioPlayback` builds a streaming
+  `AudioTrack` (`USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`, 48 kHz stereo PCM16, max(minBufferSize, 500 ms)
+  buffer, `WRITE_NON_BLOCKING`, clamped volume, best-effort exceptions). `SessionAudioController`
+  owns mute/support/start-failure/disposed state: playback starts lazily on the first valid chunk
+  at volume 80; mute sets volume 0 and drops chunks (without starting playback); unmute restores
+  80; a failed start emits one notice (`Audio playback is unavailable on this PC.`) and ignores
+  further chunks for that session; session close stops started playback, `dispose` stops and
+  releases once.
+- Wiring: `SessionViewModel` creates the controller (injectable `AudioPlayback?` constructor seam
+  for JVM tests), reports `onConnected(info.supportsAudio)`, collects `session.audioChunks` in the
+  session watch job, stops on session close, and disposes in `onCleared`. `ViewerScreen` shows the
+  Mute/Unmute button only when supported (including view-only) with TalkBack descriptions and
+  surfaces the unavailable notice as a Toast. Audio is never recorded or logged.
 
 ### Threading
 
@@ -92,6 +114,7 @@ ui/input/      AndroidKeyMap, AndroidClipboard (text + PNG images), TouchSurface
 data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
 transfer/      ContentUriFileSource, AndroidReceiveTargets (MediaStore/legacy + resumable partials), TransferFileNames, notifications
 recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
+audio/         AudioPlayback interface, AndroidAudioPlayback (AudioTrack PCM16 stereo), SessionAudioController (mute/start/notice/lifecycle state)
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 
@@ -113,8 +136,9 @@ update/        Release checker, WorkManager scheduler, APK downloader/verifier, 
   code, password, or session keys.
 - Session keys are derived per connection; counters are never reused across sessions.
 - Handshake text frames contain no secrets (SRP public values only).
-- Logs must never contain passwords, one-time codes, SRP material, clipboard text, screen content
-  or file bytes. Log connection outcomes and error codes only.
+- Logs must never contain passwords, one-time codes, SRP material, clipboard text, screen content,
+  audio PCM or file bytes. Log connection outcomes and error codes only. Host system audio is
+  played in memory only and never persisted or written to session recordings.
 - The Android app trusts release APKs only after package name, signing certificate, versionCode and
   SHA-256 checks (see `docs/UPDATES.md`).
 
@@ -136,8 +160,8 @@ GitHub Releases API -> UpdateChecker -> UpdateRepository (state) -> UpdatesViewM
   `src/DrishtiRemote.Core/`.
 - Parity tracker and known issues: `docs/WINDOWS-PARITY.md` records which Windows features are
   mirrored (chat, address book, resumable transfers, clipboard images/files, quality/diagnostics,
-  logs, updater, local session recording + in-app playback), what remains pending/manual QA, and
-  known Android bugs/limitations.
+  logs, updater, local session recording + in-app playback, host system audio playback), what
+  remains pending/manual QA, and known Android bugs/limitations.
 - Test vectors: `core/src/test` ports the Windows crypto/codec tests and adds an in-memory host
   handshake test that mirrors `SessionHandshake.ConnectAsControllerAsync`.
 - When a host-side gap blocks Android, make the smallest fix in the Windows repo as its own commit
