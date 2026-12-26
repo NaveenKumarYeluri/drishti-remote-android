@@ -9,8 +9,8 @@ Last synced: **2026-12-26**, Windows `main` at `42ed555` (local session recordin
 `81a9b00`, opt-in host system audio `fa63138` / `490fa2f`, and Direct P2P UDP hole punching
 `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`). Recording, host audio and Direct P2P are
 mirrored on Android (Milestone 9 in `docs/PLAN.md`; manual QA pending). Android `main` includes
-the Milestone 8 polish and Milestone 9 P2P commits listed below; verify the latest CI run with
-`gh run list --limit 5`.
+the Milestone 8 polish, Milestone 9 P2P and Milestone 10 resumable final-copy polish commits
+listed below; verify the latest CI run with `gh run list --limit 5`.
 
 ## How to sync again
 
@@ -28,7 +28,7 @@ the Milestone 8 polish and Milestone 9 P2P commits listed below; verify the late
 | Windows feature (commit) | Android status | Android commits / notes |
 |---|---|---|
 | View-only sessions (request, host/controller enforcement, UI badges) | Done | Milestones 2 + 3; chat allowed, input/clipboard text+image/files/transfer blocked in view-only. |
-| Resumable file transfers both directions (`7a676fc`) | Done | `853788a`, fixes `5788e76`. `resumeKey` SHA-256 hex, `resumeOffset` seeking, `.drishti-partials` core targets, app-private `filesDir/transfer-partials` Android staging, final unique naming at commit, 14-day pruning, preserve on cancel/teardown, delete on protocol/write errors, viewer resume percentage/toasts. Pending manual QA. |
+| Resumable file transfers both directions (`7a676fc`) | Done | `853788a`, fixes `5788e76`. `resumeKey` SHA-256 hex, `resumeOffset` seeking, `.drishti-partials` core targets, app-private `filesDir/transfer-partials` Android staging, final unique naming at commit, 14-day pruning, preserve on cancel/teardown, delete on protocol/write errors, viewer resume percentage/toasts. Milestone 10 adds final-copy progress/cancellation (`33e2046` core, `9129751` app). Pending manual QA. |
 | Clipboard PNG images (`a7675b5`, part 1) | Done | Core packet kind 5 + `ClipboardRules` (`579feaa`); app read/write PNG <= 12 MiB via cache FileProvider URI, explicit Send phone image / Copy image to phone, auto-sync signature echo suppression (`a2ce60e`). Pending manual QA. |
 | Clipboard copied-file batches (`a7675b5`, part 2) | Done (manual QA pending) | Core `820be98`: `FileTransferEngine.send(..., clipboardGroup, clipboardLast)` enforces clipboard limits, host `host_file_start` batches auto-accept without prompts, track 8-file/32 MiB group limits, suppress per-file progress/events and emit `ClipboardFilesReceived` after the last file commits; JVM tests mirror Windows `ClipboardSyncIntegrationTests`. App `cfb0234`, fix `9c3ee4e`: `AndroidClipboard.readFileBatch`/`writeUris` URI-list clipboard support, serialized send queue batches, saved MediaStore/FileProvider locations reported by receive targets, remote clipboard state + "Copy files to phone", auto-sync listener files -> image -> text with `filesSignature` echo suppression, explicit "Send phone clipboard" files-first without coercing file URIs to text, view-only blocking. File names/size limits match Windows; pending manual QA. Green CI run `51725695516` (`7446279`, includes `9c3ee4e`). |
 | Encrypted in-session chat (`3d8af09`) | Done | Core `ChatRules` + `chat`/`chatText` + validated `ControllerSession.chatMessages`/`sendChat` (`579feaa`); app ephemeral transcript (max 200, never persisted), unread badge/toast, viewer panel with focus isolation, allowed in view-only (`a8ace0f`). Pending manual QA. |
@@ -166,6 +166,13 @@ the Milestone 8 polish and Milestone 9 P2P commits listed below; verify the late
     `direct:<host>:<port>`); legacy ids migrate and duplicate rows merge when settings load.
   - `1cbb45c`: sending files of 8 MiB or more shows a "Preparing <name>..." notice while the
     resume hash is computed.
+  - Milestone 10 resumable final-copy progress/cancellation: core `33e2046` (run `51916523519`)
+    adds `FileTransferProgress.finalizing`, `FileTransferTarget.commitWithProgress`,
+    `FileTransferCopy`, `FileTransferCanceledException`, immediate `cancelReceive` flagging and
+    finalizing progress/cancel handling in `FileTransferEngine`; app `9129751` (run
+    `51916989154`) wires the Android receive target copy, viewer "Finishing" card and notification
+    title through `FileTransferCopy`. Residual temporary disk duplication and MediaStore staging
+    remain tracked in known limitation #1.
 
 ### Direct P2P implementation notes (Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`)
 
@@ -207,12 +214,16 @@ the Milestone 8 polish and Milestone 9 P2P commits listed below; verify the late
 
 ## Known Android bugs / limitations
 
-1. **Resumable final copy has no progress and doubles disk I/O**: `ResumableAndroidTarget.commit`
-   copies the app-private partial into MediaStore/Downloads (or the legacy file) in one pass
-   without progress reporting or cancellation checks. Large (up to 2 GiB) files can look stalled
-   during that copy and need temporary space for both copies. Future: report a "Finishing"
-   phase, check cancellation, or use MediaStore pending entries as the staging destination where
-   possible.
+1. **Resumable final copy still duplicates disk space (progress/cancel added in Milestone 10)**:
+   `ResumableAndroidTarget.commitWithProgress` now copies the app-private partial into
+   MediaStore/Downloads (or the legacy file) in 64 KiB chunks, reports `finalizing` progress
+   ("Finishing" in the viewer card and "Finishing download" in the notification) and polls
+   cancellation between chunks; cancel/error aborts the pending destination while preserving a
+   resumable partial. The copy still needs temporary space for both the partial and final file,
+   and MediaStore pending entries are not yet used as the staging destination itself. Future:
+   stream network chunks into the MediaStore pending entry while mirroring the resumable partial,
+   or rename/reuse where the platform allows; also verify very large copies against the Windows
+   host's 30 s `host_file_done` wait.
 2. **Resume hashing has no per-byte progress or cache**: `FileTransferSource.computeResumeKey()`
    reads the entire source once before `file_start`; large SAF files pause while hashing and
    streams must be re-openable. Milestone 8 (`1cbb45c`) added a "Preparing <name>..." notice for
@@ -286,6 +297,12 @@ the Milestone 8 polish and Milestone 9 P2P commits listed below; verify the late
 
 - Resumable round-trip both directions with a file > 64 KiB: cancel mid-transfer, reconnect, send
   the same file again, verify "Resuming" and final content/name.
+- Resumable final copy (Milestone 10): receive a large resumable file and confirm the viewer card
+  and notification switch to "Finishing"/"Finishing download" with advancing percent; cancel
+  mid-copy from the viewer and from the notification, confirm the pending MediaStore/legacy
+  download is removed, the partial remains, a retry resumes and finishes, and the final file
+  appears in Downloads/DrishtiRemote. Also verify a non-canceled large file completes and observe
+  whether the host 30 s completion wait is a problem for very large copies.
 - Resumable partial cleanup: protocol errors/cancel/session close, and confirm partials older
   than 14 days are pruned.
 - Clipboard text and PNG images both directions (explicit and auto-sync), echo suppression, and

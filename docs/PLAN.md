@@ -346,6 +346,43 @@ relay if hole punching fails.
   networks, relay fallback when UDP is blocked, and unchanged behavior for hosts with P2P
   disabled or legacy relays without `udpPort`.
 
+## Milestone 10 - Resumable final-copy progress and cancellation (implementation complete; manual QA pending)
+
+Addresses known Android limitation #1 in `docs/WINDOWS-PARITY.md`: large resumable downloads no
+longer look stalled while the app-private partial is copied into `Downloads/DrishtiRemote`, and
+that final copy can now be canceled from the viewer or the transfer notification.
+
+- **Core finalize hook and copy helper** (`33e2046`, green run `51916523519`):
+  `FileTransferProgress.finalizing` distinguishes the final-copy stage while keeping
+  `bytesTransferred`/`totalBytes`/`percent` meaningful; `FileTransferTarget.commitWithProgress`
+  defaults to `commit()` and lets copying targets report progress and poll `isCanceled`;
+  `FileTransferCopy.copy` copies in 64 KiB chunks with bounded progress (~1% steps, at least
+  64 KiB, plus start/end) and checks cancellation between chunks, throwing
+  `FileTransferCanceledException`. `FileTransferEngine` marks the receive state volatile,
+  `cancelReceive` flags an in-flight final copy immediately, `handleHostFileComplete` drives the
+  finalize hook, emits finalizing `Progress` updates and active-transfer state, and on user
+  cancellation preserves a resumable partial, aborts the final destination, sends `host_file_error`
+  ("The file transfer was canceled.") and emits `Canceled`; engine close during copy is handled
+  by `cleanupOnClose`. New `FileTransferCopyTests` (4) and two `FileTransferEngineTests` cover
+  finalizing progress events, cancellation preservation/events, chunk copying and size mismatch.
+- **App finalizing copy and UI** (`9129751`, green run `51916989154`):
+  `AndroidReceiveTargets.ResumableAndroidTarget.commitWithProgress` copies the app-private partial
+  into the MediaStore pending download (API 29+) or legacy Downloads file via `FileTransferCopy`,
+  aborts the incomplete destination on cancel/error (deleting MediaStore pending rows/legacy
+  files), keeps the partial when the engine cancels, and still removes the partial only after the
+  final target commits. The viewer progress card shows **Finishing** with overall percent and a
+  "Cancel finishing <file>" action; `TransferNotifications` titles a finalizing receive
+  "Finishing download"; Cancel from either path now sets the immediate flag checked by the copy
+  loop. No wire-protocol change (`host_file_done` is still sent after the final file commits).
+- **Remaining trade-offs**: the final copy still temporarily uses space for both the partial and
+  the destination, and MediaStore pending entries are not yet used as the staging destination
+  itself; a copy that outlasts the Windows host's 30 s completion wait may still fail host-side.
+- **Manual QA** - pending on a real phone + Windows host: receive a large file (hundreds of MB / a
+  few GB), verify the progress card/notification switch to Finishing with advancing percent, and
+  cancel mid-copy from both the viewer and the notification; confirm the pending download is
+  removed, the resumable partial remains, a retry resumes and finishes, and the saved file appears
+  in `Downloads/DrishtiRemote`.
+
 ## Later / ideas
 
 - Android as a host (MediaProjection + Accessibility input + foreground service, including optional

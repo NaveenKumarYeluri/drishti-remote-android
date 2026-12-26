@@ -71,7 +71,8 @@ Bumping a version: change only the catalog (and `docs` if needed), let CI prove 
 ```
 app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and navigation shell
   data/       DataStore settings/history models, AddressBook rules, ConnectRules
-  transfer/   ContentUriFileSource, AndroidReceiveTargets, TransferFileNames, notifications
+  transfer/   ContentUriFileSource, AndroidReceiveTargets (MediaStore/legacy + resumable partials
+              with cancellable finalizing copy), TransferFileNames, notifications
   recording/  AppRecordings (folder/list rules), SessionRecordingManager (viewer recorder state),
               RecordingPlayback (pure timing/frame index), RecordingPlayerController (ticker/decode)
   audio/      AudioPlayback (interface), AndroidAudioPlayback (AudioTrack 48 kHz PCM16 stereo),
@@ -85,7 +86,7 @@ core/src/main/kotlin/dev/drishti/core/
               FileSessionEvent.kt, FileTransferRules.kt, Signaling.kt, UdpReflection.kt, UuidWire.kt
   session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
               SecureSession.kt
-  transfer/   FileTransfer.kt (models, sources, LocalFileReceiveTargets), FileTransferEngine.kt
+  transfer/   FileTransfer.kt (models, sources, targets, FileTransferCopy), FileTransferEngine.kt
   recording/  SessionRecording.kt (.drishtirec writer/reader, limits, corruption checks)
   transport/  Transport.kt (+ P2PRelayEndpoint), TcpTransport.kt, RelaySession.kt, LanDiscovery.kt,
               UdpTransport.kt (reliable DRU1), P2PNegotiator.kt (drishti-p2p:/DRP1 + ReplayTransport)
@@ -345,8 +346,8 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     `normalizeSavedDevices` migrates legacy ids and merges duplicates (newest connection route,
     favorite OR, non-blank name/group/relay URL); tests cover legacy merge and relay-URL edit.
   - Large-file preparing notice (`1cbb45c`): single sends >= 8 MiB emit "Preparing <name>..."
-    before hashing/computeResumeKey; full resumable final-copy progress/cancellation remains
-    tracked in `docs/WINDOWS-PARITY.md`.
+    before hashing/computeResumeKey; final-copy progress/cancellation was completed in Milestone 10
+    below; per-byte hash progress/cache remains tracked in `docs/WINDOWS-PARITY.md`.
   - Docs: README status/features refreshed from Milestone 0 to current controller;
     `docs/PLAN.md` adds Milestone 8 and defers P2P to after release; `docs/WINDOWS-PARITY.md`
     records Windows `42ed555` as sync point, P2P deferred (Android omits `supportsP2P`, relay
@@ -380,13 +381,40 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Remaining: manual on-device QA across real NATs (success + UDP-blocked fallback + legacy relay
     without `udpPort` + Windows host P2P toggle off). IPv4 only, no mid-session relay fallback, no
     proxy support.
+- **Milestone 10 (resumable final-copy progress and cancellation) implementation complete; manual QA pending.**
+  - Core (`33e2046`, green run `51916523519`): `FileTransferProgress.finalizing`; new
+    `FileTransferTarget.commitWithProgress(onProgress, isCanceled)` defaulting to `commit()`; new
+    `FileTransferCopy.copy` (64 KiB chunks, bounded progress ~1% steps min 64 KiB + start/end,
+    cancellation between chunks) and `FileTransferCanceledException`; `FileTransferEngine` marks
+    `receiveState` volatile, `cancelReceive` flags the active receive immediately, and
+    `handleHostFileComplete` reports finalizing progress/active-transfer state, handles user
+    cancellation by preserving resumable partials, aborting the destination, emitting `Canceled`
+    and sending `host_file_error` ("The file transfer was canceled."), and lets engine close flow
+    through `cleanupOnClose`. Tests: new `FileTransferCopyTests` (4) and
+    `FileTransferEngineTests.receiveResumableFinalizeReportsFinishingProgress` +
+    `cancelDuringResumableFinalizePreservesPartialAndEmitsCanceled`.
+  - App (`9129751`, green run `51916989154`): `AndroidReceiveTargets.ResumableAndroidTarget`
+    overrides `commitWithProgress` to stream the app-private partial into the MediaStore pending
+    download (API 29+) or legacy Downloads file via `FileTransferCopy`, reports progress, checks
+    cancellation between chunks, aborts incomplete final destinations on cancel/error while
+    keeping the partial until final commit; `ViewerScreen` progress card shows "Finishing" and a
+    "Cancel finishing <file>" semantic description; `TransferNotifications` titles finalizing
+    receives "Finishing download". Cancel from the viewer card or notification works mid-copy.
+  - Residual: final copy still temporarily duplicates disk space (app-private partial + final
+    destination) and does not stage directly in MediaStore pending entries; very large copies may
+    still exceed the Windows host 30 s `host_file_done` wait. Manual QA pending on a real phone.
+  - Docs: README, `docs/PLAN.md` (Milestone 10), `docs/ARCHITECTURE.md`,
+    `docs/WINDOWS-PARITY.md` (matrix, limitation #1 rewrite, Milestone 10 bullets, QA checklist),
+    AGENTS.md.
 - **Next:** run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone + Windows host
-  (including Direct P2P cross-network/fallback) and R8 release smoke, then tag `v0.1.0` with
-  release notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
-  `docs/WINDOWS-PARITY.md`. Windows `main` is at `42ed555`: recording, host system audio and
-  Direct P2P UDP hole punching (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. Next
-  possible work: NAT refinements (IPv6 UDP, port prediction, mid-session fallback) or Android
-  release QA/tag.
+  (including Direct P2P cross-network/fallback and large resumable final-copy progress/cancel)
+  and R8 release smoke, then tag `v0.1.0` with release notes. See `docs/PLAN.md`,
+  `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`. Windows `main` is at
+  `42ed555`: recording, host system audio and Direct P2P UDP hole punching
+  (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. Remaining Android polish candidates:
+  per-byte resume-hash progress/cache, audio-focus handling, and device-level clipboard/MediaStore
+  QA; next possible feature work: NAT refinements (IPv6 UDP, port prediction, mid-session fallback)
+  or Android release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
