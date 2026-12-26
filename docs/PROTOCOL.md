@@ -32,10 +32,13 @@ for controllers. Accept `http(s)://` by mapping to `ws(s)://`.
 1. Open WebSocket to `/ws/control`. Keep-alive ping every 20 s (OkHttp `pingInterval`).
 2. Send:
    ```json
-   {"type":"connect","targetId":"123456789","requestId":"<32 hex>","controllerName":"Phone"}
+   {"type":"connect","targetId":"123456789","requestId":"<32 hex>","controllerName":"Phone","supportsP2P":true}
    ```
+   `supportsP2P` is optional (omitted when disabled); legacy relays ignore it.
 3. Wait up to 20 s for either:
-   - `{"type":"session_created","requestId":"...","sessionId":"<32 hex>","hostName":"Office PC"}`
+   - `{"type":"session_created","requestId":"...","sessionId":"<32 hex>","hostName":"Office PC","p2p":true,"udpPort":47800}`
+     (`p2p` is true only when the relay has a bound UDP reflector and both peers advertised
+     support; `udpPort` is the server's IPv4 UDP reflection port)
    - `{"type":"connect_failed","requestId":"...","code":"offline","message":"..."}`. Codes: `offline`,
      `host_busy`, `host_unreachable`, `rate_limited`, `server_busy`, `invalid_request`,
      `message_too_large`.
@@ -46,6 +49,37 @@ for controllers. Accept `http(s)://` by mapping to `ws(s)://`.
    `Guid.ToByteArray()` layout of the session ID (see below).
 6. Close with `{"type":"close_session","sessionId":"<32 hex>"}`. The peer receives
    `peer_left {sessionId, reason}`. Closing the WebSocket also ends the session.
+
+## Direct P2P (UDP hole punching)
+
+When `session_created` advertises `p2p: true` and a valid `udpPort`, the controller (with P2P
+enabled) attempts to upgrade the relayed session to a direct IPv4 UDP path before the SRP
+handshake. Batches/relay binary frames use the existing framing; P2P negotiation uses relay text
+frames prefixed `drishti-p2p:` (JSON `{type, version, nonce, candidates}` where `type` is
+`offer`, `commit` or `abort`; `nonce` is 32 hex chars; `candidates` are up to 8 `ip:port` IPv4
+strings). If negotiation fails or aborts, the session continues over the relay unchanged; no
+mid-session fallback exists after UDP is selected.
+
+- `DRR1` request (20 bytes): magic `DRR1` + 16-byte nonce. `DRA1` response (26 bytes): magic
+  `DRA1` + 16-byte nonce + observed IPv4 (4 bytes) + UDP port (uint16 BE). Send from the same
+  UDP socket used for probes; retry until the reflection timeout.
+- `DRP1` probe/ack (13 bytes): magic `DRP1` + opcode `P` (probe) or `A` (ack) + 8-byte session
+  token. Token = first 8 bytes (big-endian `long`) of
+  `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)`. Both sides send `offer`;
+  host/controller roles only order the nonces for the token (`hostNonce` is the host's nonce,
+  `controllerNonce` the controller's). Probe every 70 ms until both sides receive an ack from
+  the same peer endpoint; commit after both `commit` messages and a 35 ms grace, or send `abort`
+  and wait up to 600 ms for the peer's `abort` echo before falling back (preserving any non-P2P
+  frames consumed during negotiation via replay).
+- `DRU1` reliable UDP datagrams (<= 1200 bytes): 16-byte header (`DRU1`, type `1` data / `2` ack /
+  `3` bye / `4` keepalive, flags bit 0 = binary, 2 reserved, 64-bit BE session token). Data
+  datagram = header + `seq u32 BE`, `messageId u32 BE`, `fragmentIndex u16 BE`,
+  `fragmentCount u16 BE` + up to 1172 payload bytes. ACK datagram = header + `ackSeq u32 BE` +
+  128-bit SACK bitmap (two 64-bit words). Reliable ordered delivery uses a 128-fragment window,
+  retransmit from 180 ms doubling to 1 s, 64-message reorder window, 32 MiB buffered cap,
+  keepalive every 5 s, 30 s idle timeout, and `bye` on close; frames up to 16 MiB (max 14,314
+  fragments). Session packets are already end-to-end encrypted by `SecureSession`, so `DRU1`
+  only adds framing/reliability.
 
 ### .NET GUID byte layout (critical)
 

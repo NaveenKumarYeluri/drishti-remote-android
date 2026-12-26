@@ -306,15 +306,52 @@ before tagging a release.
   is deferred until after release polish, and updates the known-limitations/QA checklist.
 - **Release gate**: run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone +
   Windows host, do the R8 release APK smoke test, then tag `v0.1.0`.
-- **Next feature after release**: port Windows Direct P2P UDP hole punching (`UdpReflection`,
-  `UdpTransport`, `P2PNegotiator`, relay signaling) to the Android controller.
+- **Next feature after release**: Direct P2P was implemented in Milestone 9 (below).
+
+## Milestone 9 - Direct P2P UDP hole punching parity (implementation complete; manual QA pending)
+
+Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`: a relayed controller session
+can upgrade to an encrypted direct UDP path before the SRP handshake, falling back cleanly to the
+relay if hole punching fails.
+
+- **Core UDP reflection, reliable UDP transport and negotiator** (`c52dc36`, green run
+  `51910791768`): `UdpReflection` (`DRR1` 20-byte request / `DRA1` 26-byte response, IPv4 and
+  IPv4-mapped normalization), `UdpTransport` (`DRU1` header, 1200-byte datagrams, fragmentation,
+  128-fragment sliding window, cumulative + 128-bit SACK ACKs, 180 ms -> 1 s retransmit backoff,
+  keepalive, idle timeout, `bye`), `P2PNegotiator` (`drishti-p2p:` JSON offer/commit/abort,
+  `DRP1` 13-byte probe/ack, `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)` token,
+  candidate exchange of public reflection + local IPv4 endpoints), `ReplayTransport` fallback,
+  `TransportKind.DirectUdp`, and signaling fields `supportsP2P` / `p2p` / `udpPort` in
+  `SignalMessage`. JVM tests cover reflection round-trips/validation, reliable UDP ordering,
+  fragmentation, loss/reorder/duplicates, idle timeout and token filtering, negotiator abort/replay
+  and loopback upgrade.
+- **Controller session upgrade and fallback** (`38996c8`, green run `51912519904`):
+  `RelaySession.open` sends `supportsP2P: true` (unless disabled) and stores the server's `p2p`
+  and `udpPort` capabilities plus the relay host; `P2PRelayEndpoint` exposes them to
+  `ControllerSession.connect`, which runs `P2PNegotiator.tryUpgradeAsync` before SRP when enabled
+  (`enableP2P` / `p2pTimeoutMs`), closes the relay transport on upgrade and uses the upgraded
+  `UdpTransport` for the whole session. Failed negotiation leaves the relay in place (replaying
+  any frames consumed during negotiation) and active transports are closed on failure/cancel.
+  `P2PSessionTests` cover a loopback relay -> Direct P2P upgrade with full handshake and ping over
+  UDP, plus relay fallback when the server does not advertise P2P or P2P is disabled.
+- **App labels and history** (`879668d`, green run `51912977713`): `SessionUiState` carries the
+  negotiated `TransportKind`; connected headers and the ended overlay show **Direct P2P** and
+  diagnostics report "Direct P2P connection"; `SessionRecord.p2p` records upgraded sessions so
+  Sessions history shows **Direct P2P** while keeping the relay target/URL for reconnecting
+  (`SessionFormat.routeLabel`). Details stay on relay/direct routes unchanged.
+- **Docs**: README, `docs/PLAN.md`, `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`,
+  `docs/WINDOWS-PARITY.md` and `AGENTS.md` describe the Android P2P implementation.
+- **Manual QA** - pending on a real phone + Windows host with a relay advertising UDP
+  (`udpPort`): confirm Direct P2P label/history/diagnostics when hole punching succeeds across
+  networks, relay fallback when UDP is blocked, and unchanged behavior for hosts with P2P
+  disabled or legacy relays without `udpPort`.
 
 ## Later / ideas
 
 - Android as a host (MediaProjection + Accessibility input + foreground service, including optional
   host audio capture).
-- Direct P2P UDP hole punching parity with Windows `80d9fd5` / `fd403d9` / `86ccdf2` (capability
-  fields are optional, so the controller works through the relay until then).
+- NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
+  support.
 - Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
   device/focus controls.
 - QR-code pairing from the host screen.

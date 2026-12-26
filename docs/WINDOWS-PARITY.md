@@ -7,10 +7,10 @@ Android bugs/limitations so the next session can pick up without re-reading the 
 
 Last synced: **2026-12-26**, Windows `main` at `42ed555` (local session recording `2b59a51` /
 `81a9b00`, opt-in host system audio `fa63138` / `490fa2f`, and Direct P2P UDP hole punching
-`80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`). Recording and host audio are mirrored on
-Android; Direct P2P is intentionally deferred until after the Android controller release polish
-(Milestone 8 in `docs/PLAN.md`). Android `main` includes the Milestone 8 polish commits listed
-below; verify the latest CI run with `gh run list --limit 5`.
+`80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`). Recording, host audio and Direct P2P are
+mirrored on Android (Milestone 9 in `docs/PLAN.md`; manual QA pending). Android `main` includes
+the Milestone 8 polish and Milestone 9 P2P commits listed below; verify the latest CI run with
+`gh run list --limit 5`.
 
 ## How to sync again
 
@@ -41,7 +41,7 @@ below; verify the latest CI run with `gh run list --limit 5`.
 | Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
 | Host-to-controller system audio (`fa63138`, docs `490fa2f`) | Done (manual QA pending) | Controller only (Android is not a host). Core `f463b80`: `AudioRules`, packet kind 6 PCM decode validation/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. See details/deviations below. |
-| Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Deferred (after release polish) | Windows relay/capability signaling is backward compatible: Android does not send `connect.supportsP2P`, so relays advertise no P2P and Android sessions stay on the relay. Porting work: core `UdpReflection`/`UdpTransport`/`P2PNegotiator`, `SignalMessage` P2P fields, `RelaySession`/`ControllerSession` upgrade/fallback, Direct P2P labels/history, JVM transport/negotiator/fallback tests. See Milestone 8 in `docs/PLAN.md`. |
+| Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Done (manual QA pending) | Milestone 9: core `c52dc36` (run `51910791768`) adds `UdpReflection` (`DRR1`/`DRA1`), reliable `UdpTransport` (`DRU1`), `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, `DRP1` probes, SHA-256 token, candidates) and `SignalMessage` P2P fields; `38996c8` (run `51912519904`) wires `RelaySession` capability parsing + `ControllerSession.connect` upgrade/fallback before SRP with tests; app `879668d` (run `51912977713`) shows Direct P2P in viewer header, ended overlay, diagnostics and session history (`SessionRecord.p2p`) while preserving relay reconnect target/URL. IPv4 only, no mid-session fallback; legacy relays/hosts stay on relay. |
 
 ## Feature details and follow-ups
 
@@ -155,9 +155,9 @@ below; verify the latest CI run with `gh run list --limit 5`.
   additionally makes audio playback injectable (`IAudioPlayback`) and adds host audio capture; the
   controller side is mirrored in Milestone 7.
 - Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555` (Direct P2P UDP hole punching + server
-  UDP reflection) are complete and documented on Windows; Android deliberately defers P2P until
-  after the controller release polish. No compatibility work is required now because capability
-  fields are optional and Android stays on the relay.
+  UDP reflection) are mirrored on Android in Milestone 9 (commits `c52dc36`, `38996c8`,
+  `879668d`). See the Direct P2P implementation notes below for details and remaining
+  cross-network QA.
 - Android Milestone 8 polish (after the last Windows sync, Android-only):
   - `acd6970`: Settings Recordings **Delete** action with confirmation dialog, canonical
     recordings-folder path check, "Recording deleted." / "Could not delete the recording." status,
@@ -166,6 +166,44 @@ below; verify the latest CI run with `gh run list --limit 5`.
     `direct:<host>:<port>`); legacy ids migrate and duplicate rows merge when settings load.
   - `1cbb45c`: sending files of 8 MiB or more shows a "Preparing <name>..." notice while the
     resume hash is computed.
+
+### Direct P2P implementation notes (Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`)
+
+- Wire compatibility (Android matches Windows exactly): `UdpReflection` sends 20-byte `DRR1` +
+  16-byte nonce and parses 26-byte `DRA1` + nonce + observed IPv4/port. `UdpTransport` uses
+  `DRU1` datagrams <= 1200 bytes, 16-byte header, 28-byte data header (seq/messageId/fragment
+  index/fragment count), 36-byte ACK (cumulative seq + 128-bit SACK), 180 ms initial RTO backing
+  off to 1 s, 128 in-flight fragments, 64-message reorder window, 32 MiB buffered cap, keepalive
+  and idle timeout, `bye` close. `P2PNegotiator` exchanges `drishti-p2p:` JSON offers
+  (`version:1`, hex nonce, up to 8 public/local IPv4 candidates), derives the 64-bit token
+  `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)[0..8]`, probes with 13-byte `DRP1`
+  `P`/`A` packets every 70 ms, commits after both sides are ready (35 ms grace), or aborts and
+  waits for the peer abort (600 ms) before falling back; any non-P2P frames consumed during
+  negotiation are replayed via `ReplayTransport`.
+- Signaling: `connect` carries `supportsP2P: true`; `session_created` supplies optional `p2p` and
+  `udpPort`. P2P is attempted only for relay routes when both the server advertised P2P with a valid
+  UDP port and `RelaySession.supportsP2P` is true; `ControllerSession.connect(enableP2P = true,
+  p2pTimeoutMs = 3000)` performs the upgrade before SRP, closes the relay on success and owns the
+  resulting `UdpTransport` (`TransportKind.DirectUdp`) for the session. Failed negotiation falls
+  back to relay with no user-visible error; legacy servers/controllers that omit the optional
+  fields keep working unchanged.
+- Core/app layout: `UdpReflection.kt`, `UdpTransport.kt`, `P2PNegotiator.kt` in `core/transport`
+  (with `SignalMessage` fields and `P2PRelayEndpoint` on `RelaySession`);
+  `ControllerSession` imports the negotiator; `SessionUiState.Connected/Closed` carry
+  `transportKind`, `SessionViewModel` logs and labels Direct P2P (`Direct P2P • <target>`), stores
+  `SessionRecord.p2p = true` for history, and diagnostics report `Direct P2P connection`;
+  `ViewerScreen` ended overlay and `SessionsScreen` show Direct P2P via `SessionFormat.routeLabel`.
+- Tests: `UdpReflectionTests` (6), `UdpTransportTests` (11), `P2PNegotiatorTests` (3),
+  `P2PSessionTests` (3: loopback upgrade + full handshake/ping over `DirectUdp`, relay fallback
+  when the server does not advertise P2P, relay fallback when P2P is disabled) and
+  `SessionFormatTests.routeLabelsShowDirectP2PForHolePunchedSessions`. Green CI runs:
+  `51910791768` (core, `c52dc36`), `51912519904` (session upgrade, `38996c8`),
+  `51912977713` (app labels/history, `879668d`) — core tests, debug APK, app unit tests, lint and
+  unsigned R8 release check.
+- Limits: IPv4 only; no IPv6, port prediction, mid-session relay fallback after UDP is selected, or
+  HTTP proxy support; P2P depends on the relay server exposing its UDP reflector port
+  (`DRISHTI_UDP_PORT` / published `47800/udp`) and the Windows host keeping **Direct
+  peer-to-peer** enabled. Symmetric NAT or UDP-blocked networks simply stay on the relay.
 
 ## Known Android bugs / limitations
 
@@ -212,6 +250,13 @@ below; verify the latest CI run with `gh run list --limit 5`.
    (`TransferFileNames`, `ClipboardRules`, `ChatRules`, `AddressBookRules`, engine, protocol) are
    JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths,
    FileProvider URI grants and clipboard images/files.
+10. **Direct P2P cross-network QA pending**: JVM/loopback tests cover UDP reflection, reliable UDP
+    transport, negotiation abort/fallback and a controller session upgraded to `DirectUdp`, but
+    real carrier/office NATs, symmetric NAT, firewall prompt behavior and simultaneous
+    bidirectional traffic over a mobile network still need manual testing on a phone with the
+    Windows host and a relay advertising `udpPort`. P2P is IPv4 only, has no mid-session fallback
+    to relay, and does not support HTTP proxies; `ControllerSession.connect` adds up to
+    `p2pTimeoutMs` (3 s) before falling back when hole punching is impossible.
 
 ### Audio limitations (Android)
 
@@ -282,6 +327,12 @@ below; verify the latest CI run with `gh run list --limit 5`.
   Unmute restores, mute-before-first-sound stays silent until unmuted, Disconnect/reconnect stops
   audio, recordings stay audio-free, and an unavailable-playback device/emulator shows
   "Audio playback is unavailable on this PC." once.
+- Direct P2P: connect through a relay server advertising UDP (`udpPort`/`DRISHTI_UDP_PORT`) to a
+  Windows host with **Direct peer-to-peer** enabled; verify the viewer header and ended overlay
+  show **Direct P2P**, diagnostics report "Direct P2P connection", and Sessions history shows
+  **Direct P2P** while Reconnect still uses the relay device ID/URL. Block UDP or use a
+  symmetric-NAT network and confirm the session falls back to Relay within ~3 s; toggle Windows
+  P2P off and confirm Relay; test a legacy relay without `udpPort`.
 - Release (R8) build smoke test: install the signed release APK, then verify saved devices/history
   load after restart (kotlinx.serialization keep rules), update Check now/download/install
   (serialization + WorkManager worker keep rules), and one connect/view/input transfer session.

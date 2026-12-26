@@ -18,10 +18,10 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 | Package | Key types | Responsibility |
 |---|---|---|
 | `crypto` | `Srp`, `SrpClientSession`, `SrpHostSession`, `SecureChannel`, `OneTimeCode` | SRP-6a over RFC 3526 group 14 with SHA-256; HKDF directional keys; AES-256-GCM with counter nonces; one-time code normalization. |
-| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `AudioRules`, `SignalMessage`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images and host system audio PCM), chat/clipboard/audio rules, relay signaling, and .NET-compatible GUID bytes. |
-| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat, clipboard images and gated audio chunks, ordered file events, latency probe, graceful disconnect). |
+| `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `AudioRules`, `SignalMessage`, `UdpReflection`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images and host system audio PCM), chat/clipboard/audio rules, relay signaling (including optional P2P capability fields), UDP reflection, and .NET-compatible GUID bytes. |
+| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat, clipboard images and gated audio chunks, ordered file events, latency probe, graceful disconnect, pre-handshake P2P upgrade/fallback). |
 | `transfer` | `FileTransferEngine`, `FileTransferSource`, `FileTransferTarget`, `LocalFileSource`, `LocalFileReceiveTargets`, `FileTransferProgress`, `FileTransferEvent` | Sequential 64 KiB file send/receive, resumable partial staging (`resumeKey`/`resumeOffset`), offer accept/decline/expiry, validation, cancel and partial cleanup. |
-| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP and relay WebSocket, plus LAN discovery. |
+| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `P2PRelayEndpoint`, `UdpTransport`, `P2PNegotiator`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP, relay WebSocket and reliable UDP (`DirectUdp`), P2P hole-punch negotiation with relay fallback, plus LAN discovery. |
 
 ### Transport abstraction
 
@@ -45,7 +45,14 @@ interface Transport {
 - **RelaySession** - relay. One controller WebSocket to `/ws/control`. Text frames are wrapped in
   JSON with base64 data; binary frames are `[16-byte .NET GUID session id][sealed packet]`.
   Incoming frames are delivered through a channel so `receive()` is suspending. `open()` performs
-  the `connect` -> `session_created` exchange with a 20 s timeout.
+  the `connect` -> `session_created` exchange with a 20 s timeout, advertises `supportsP2P` and
+  exposes the server's `p2p`/`udpPort` + relay host through `P2PRelayEndpoint`.
+- **UdpTransport** (`TransportKind.DirectUdp`) - reliable ordered IPv4 UDP (`DRU1`) used after
+  P2P upgrade: 1200-byte datagrams, fragmentation, 128-fragment window with cumulative + 128-bit
+  SACK ACKs, retransmission backoff, strict message ordering, keepalive/idle timeout. `P2PNegotiator`
+  performs stateless UDP reflection (`DRR1`/`DRA1`), `drishti-p2p:` offer/commit/abort signaling,
+  `DRP1` probes and token validation over the relay, returning either a `UdpTransport` or the
+  relay (wrapped in `ReplayTransport` if early frames were consumed).
 - **LAN discovery** - separate from `Transport`: listens for host announcements on UDP 47825 and
   exposes a list of `DiscoveredDevice`s; selecting one connects a `TcpTransport` to its address.
 
@@ -54,7 +61,10 @@ interface Transport {
 ```
 Connect screen
   -> build transport (TcpTransport.connect / RelaySession.open / discovered LAN endpoint)
-  -> ControllerSession.connect(transport, secret, authMode, name, viewOnly, ...)
+  -> ControllerSession.connect(transport, secret, authMode, name, viewOnly, enableP2P, ...)
+       -> if relay exposes P2P capability: P2PNegotiator.tryUpgradeAsync(...)
+            upgraded -> close relay, use UdpTransport (DirectUdp)
+            failed   -> keep relay / ReplayTransport (no error)
        -> ControllerHandshake.connect(...)
             hello            (text, plaintext SRP)
             challenge        (text)
@@ -133,7 +143,10 @@ update/        Release checker, WorkManager scheduler, APK downloader/verifier, 
 ## Security boundaries
 
 - The relay server only sees SRP messages and AES-GCM ciphertext; it cannot derive the one-time
-  code, password, or session keys.
+  code, password, or session keys. After a Direct P2P upgrade the relay only participated in UDP
+  endpoint reflection and candidate signaling; session packets travel directly over encrypted
+  `DRU1` UDP frames with a 64-bit session token, and the transport validates token, source
+  endpoint, packet sizes and sequence windows before delivering frames.
 - Session keys are derived per connection; counters are never reused across sessions.
 - Handshake text frames contain no secrets (SRP public values only).
 - Logs must never contain passwords, one-time codes, SRP material, clipboard text, screen content,

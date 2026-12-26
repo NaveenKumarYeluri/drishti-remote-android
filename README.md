@@ -9,12 +9,11 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android controller feature-complete for v1 (Milestones 1-7 implemented and covered
+> **Status:** Android controller feature-complete for v1 (Milestones 1-9 implemented and covered
 > by JVM tests plus CI build/lint/R8 checks). The latest Windows controller-visible features
-> through host-to-controller system audio (`fa63138`) are mirrored; manual QA on a real phone +
-> Windows host and the `v0.1.0` tag are the remaining release steps. Windows Direct P2P UDP hole
-> punching (`86ccdf2`) is intentionally deferred until after the Android controller release polish.
-> A signed preview APK is available on the
+> through Direct P2P UDP hole punching (`86ccdf2`) are mirrored; manual QA on a real phone +
+> Windows host and the `v0.1.0` tag are the remaining release steps. A signed preview APK is
+> available on the
 > [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
 > (`v0.1.0-preview.1`, pre-release).
 
@@ -26,6 +25,10 @@ the clipboard, and transfer files, with end-to-end encryption.
   - **LAN discovery** - nearby PCs appear automatically (UDP `47825`, `DRISHTI_DISCOVERY_V1`).
   - **Direct TCP** - `host` or `host:port` (default `47821`).
   - **Relay** - 9-digit device ID through a self-hosted relay server (`ws://` or `wss://`).
+- **Direct P2P (UDP hole punching)** - relayed sessions upgrade automatically to an encrypted
+  direct UDP path (`DRU1`) when the relay advertises P2P and the Windows host allows it, falling
+  back cleanly to the relay if hole punching fails. Viewer and history label the route
+  **Direct P2P** (IPv4 only; no mid-session fallback).
 - **End-to-end security** - SRP-6a (RFC 3526 2048-bit group, SHA-256) with the host's one-time code
   or unattended password, then AES-256-GCM session packets with directional keys and counter
   nonces. The relay only forwards ciphertext.
@@ -79,7 +82,7 @@ Local builds are resource-heavy. If you build on a low-memory machine, cap Gradl
 ```
 app/                     Android app (Jetpack Compose, Material 3)
 core/                    Pure Kotlin/JVM library: SRP-6a, AES-GCM channel, protocol codecs,
-                         handshake, TCP/relay transports, LAN discovery
+                         handshake, TCP/relay/UDP transports, P2P hole punching, LAN discovery
 assets/branding/         Shared Drishti icon assets
 docs/                    Architecture, protocol notes, update design, plan, contributing
 gradle/libs.versions.toml Pinned toolchain and dependency versions

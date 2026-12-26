@@ -30,6 +30,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Mirrors Windows `fa63138` / `490fa2f`. |
+| Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -81,12 +82,13 @@ core/src/main/kotlin/dev/drishti/core/
   crypto/     Srp.kt (SRP-6a client+host), SecureChannel.kt (AES-256-GCM), OneTimeCode.kt
   input/      VirtualKeys.kt, InputControls.kt
   protocol/   ControlMessage.kt, SessionPackets.kt, ChatRules.kt, ClipboardRules.kt,
-              FileSessionEvent.kt, FileTransferRules.kt, Signaling.kt, UuidWire.kt
+              FileSessionEvent.kt, FileTransferRules.kt, Signaling.kt, UdpReflection.kt, UuidWire.kt
   session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
               SecureSession.kt
   transfer/   FileTransfer.kt (models, sources, LocalFileReceiveTargets), FileTransferEngine.kt
   recording/  SessionRecording.kt (.drishtirec writer/reader, limits, corruption checks)
-  transport/  Transport.kt, TcpTransport.kt, RelaySession.kt, LanDiscovery.kt
+  transport/  Transport.kt (+ P2PRelayEndpoint), TcpTransport.kt, RelaySession.kt, LanDiscovery.kt,
+              UdpTransport.kt (reliable DRU1), P2PNegotiator.kt (drishti-p2p:/DRP1 + ReplayTransport)
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
 docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, PRIVACY.md, CONTRIBUTING.md
 .github/workflows/  ci.yml (push/PR), release.yml (tags v*, workflow_dispatch)
@@ -135,9 +137,16 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   Data4 as-is. This applies to relay binary session IDs and file-chunk transfer IDs. Use
   `UuidWire` in `core/protocol`; never `ByteBuffer.putLong(uuid.mostSignificantBits)`.
 - Relay: controller connects `ws(s)://<relay>/ws/control`, sends `connect {targetId, requestId,
-  controllerName}`, awaits `session_created {sessionId (32 hex), hostName}`. Text frames go as
-  `{"type":"relay","sessionId":"<32hex>","data":"<b64 of text>"}`; binary frames as
-  `[16-byte .NET GUID][sealed packet]`. Close with `close_session`.
+  controllerName, supportsP2P?}`, awaits `session_created {sessionId (32 hex), hostName, p2p?,
+  udpPort?}`. Text frames go as `{"type":"relay","sessionId":"<32hex>","data":"<b64 of text>"}`;
+  binary frames as `[16-byte .NET GUID][sealed packet]`. Close with `close_session`.
+- Direct P2P (relay upgrade before SRP): when `p2p:true` + valid `udpPort` and P2P is enabled,
+  relay text frames prefixed `drishti-p2p:` carry JSON `{type: offer|commit|abort, version, nonce
+  (32 hex), candidates (<=8 ip:port)}`; `DRR1`(20B)/`DRA1`(26B) reflect the public IPv4 endpoint;
+  13-byte `DRP1` `P`/`A` probes carry token `SHA-256("drishti/p2p/v1" || hostNonce ||
+  controllerNonce)[0..8]`; reliable UDP uses `DRU1` datagrams <=1200B (16B header, 28B data
+  header, 36B ACK with 128-bit SACK), 128-fragment window, 180ms->1s RTO, keepalive/idle timeout.
+  Upgraded sessions use `TransportKind.DirectUdp`; failure replays early frames and stays on relay.
 - Direct TCP: `[kind:1][len:4 BE][payload]`, kind 1 = text, 2 = binary, max frame 16 MiB.
 - LAN discovery: UDP 47825, JSON `{"magic":"DRISHTI_DISCOVERY_V1","deviceId","name","platform","directPort","version"}`;
   multicast 239.255.47.82 + broadcast; announced every 2 s, expire after 12 s.
@@ -344,12 +353,40 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     fallback works), updated known limitations/QA checklist.
   - Green CI run `51907231047` on `1cbb45c` (core tests, debug APK, app unit tests, lint, unsigned
     release R8 check).
+- **Milestone 9 (Direct P2P UDP hole punching parity, Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`) implementation complete; manual QA pending.**
+  - Core transport (`c52dc36`, green run `51910791768`): `UdpReflection` (`DRR1`/`DRA1`, IPv4 /
+    IPv4-mapped normalization), `UdpTransport` (`DRU1` reliable ordered UDP: 1200B datagrams, 16B
+    header, fragmentation, 128-fragment window, cumulative + 128-bit SACK ACKs, retransmit backoff
+    180ms->1s, strict message ordering, 32 MiB cap, keepalive/idle timeout, `bye`),
+    `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, candidate exchange, SHA-256 token,
+    13-byte `DRP1` probes, 35ms commit grace / 600ms abort confirm, `ReplayTransport` fallback)
+    and `SignalMessage` fields `supportsP2P`/`p2p`/`udpPort`; `TransportKind.DirectUdp` added.
+    JVM tests: `UdpReflectionTests` (6), `UdpTransportTests` (11), `P2PNegotiatorTests` (3).
+  - Controller session integration (`38996c8`, green run `51912519904`): `RelaySession.open`
+    advertises `supportsP2P` and exposes `p2p`/`udpPort`/relay host via public
+    `P2PRelayEndpoint`; `ControllerSession.connect(enableP2P = true, p2pTimeoutMs = 3000)`
+    upgrades capability-advertising relays with `P2PNegotiator.tryUpgradeAsync` before SRP, closes
+    the relay on upgrade, preserves early frames on fallback, and closes the active transport on
+    failure/cancel. `P2PSessionTests` cover loopback upgrade + full handshake/ping over DirectUdp
+    and relay fallback when the server does not advertise P2P or P2P is disabled.
+  - App labels/history (`879668d`, green run `51912977713`): `SessionUiState.Connected/Closed`
+    carry `transportKind`; connected header/ended overlay show `Direct P2P`, diagnostics report
+    "Direct P2P connection"; `SessionRecord.p2p` persists upgraded sessions and
+    `SessionFormat.routeLabel` makes Sessions history show **Direct P2P** while keeping relay
+    reconnect target/URL. App test added in `SessionFormatTests`.
+  - Docs: README, `docs/PLAN.md` (Milestone 9), `docs/PROTOCOL.md` (P2P wire notes),
+    `docs/ARCHITECTURE.md` (transports/lifecycle/security), `docs/WINDOWS-PARITY.md` (matrix,
+    implementation notes, limitation #10, QA checklist), AGENTS.md.
+  - Remaining: manual on-device QA across real NATs (success + UDP-blocked fallback + legacy relay
+    without `udpPort` + Windows host P2P toggle off). IPv4 only, no mid-session relay fallback, no
+    proxy support.
 - **Next:** run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone + Windows host
-  and R8 release smoke, then tag `v0.1.0` with release notes. See `docs/PLAN.md`,
-  `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`. Windows `main` is at
-  `42ed555`: recording and host system audio are mirrored on Android; Direct P2P UDP hole punching
-  (`80d9fd5`/`fd403d9`/`86ccdf2`) is implemented on Windows and intentionally deferred on Android
-  until after the controller release polish. After release, port P2P to Android.
+  (including Direct P2P cross-network/fallback) and R8 release smoke, then tag `v0.1.0` with
+  release notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and
+  `docs/WINDOWS-PARITY.md`. Windows `main` is at `42ed555`: recording, host system audio and
+  Direct P2P UDP hole punching (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. Next
+  possible work: NAT refinements (IPv6 UDP, port prediction, mid-session fallback) or Android
+  release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
