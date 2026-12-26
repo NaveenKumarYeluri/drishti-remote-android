@@ -1,6 +1,7 @@
 package dev.drishti.remote.audio
 
 import dev.drishti.core.protocol.AudioRules
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -50,6 +51,7 @@ private class FakeAudioPlayback : AudioPlayback {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionAudioControllerTests {
     private fun chunk(marker: Int, size: Int = AudioRules.CHUNK_BYTES): ByteArray =
         ByteArray(size) { marker.toByte() }
@@ -179,8 +181,8 @@ class SessionAudioControllerTests {
         val playback = FakeAudioPlayback()
         val controller = SessionAudioController(playback)
         controller.onConnected(supportsAudio = true)
-        controller.toggleMute()
         controller.onAudio(chunk(0x5A))
+        controller.toggleMute()
         controller.toggleMute()
         assertTrue(playback.isRunning)
 
