@@ -9,12 +9,12 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android controller feature-complete for v1 (Milestones 1-11 implemented and covered
+> **Status:** Android controller feature-complete for v1 (Milestones 1-12 implemented and covered
 > by JVM tests plus CI build/lint/R8 checks). The latest Windows controller-visible features
 > through Direct P2P UDP hole punching (`86ccdf2`) are mirrored, plus Android release polish
-> (cancellable resume-hash progress with an in-memory key cache, and cancellable final-copy
-> progress); manual QA on a real phone + Windows host and the `v0.1.0` tag are the remaining
-> release steps. A signed preview APK is available on the
+> (cancellable resume-hash progress with an in-memory key cache, cancellable final-copy progress,
+> and audio-focus pause/duck/resume handling); manual QA on a real phone + Windows host and the
+> `v0.1.0` tag are the remaining release steps. A signed preview APK is available on the
 > [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
 > (`v0.1.0-preview.1`, pre-release).
 
@@ -47,7 +47,8 @@ the clipboard, and transfer files, with end-to-end encryption.
 - **Session recording and playback** - local video-only `.drishtirec` recordings with REC
   indicator, auto-save, Settings list, in-app player and FileProvider sharing.
 - **Host system audio playback** - optional host **Share system audio**; 48 kHz stereo PCM over
-  packet kind 6, Mute/Unmute in the viewer, view-only allowed, never recorded.
+  packet kind 6, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume handling,
+  view-only allowed, never recorded.
 - **Address book and history** - saved PCs with names, groups, favorites, search/filter, inline
   editing, per-device relay URL overrides, stable target ids, and session history.
 - **Diagnostics** - rotating privacy-safe logs with SAF export; no secrets, clipboard, chat, screen

@@ -93,14 +93,21 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   drop-oldest `SharedFlow<ByteArray>` that emits only when `session_info.supportsAudio` is true.
 - App: `audio/AudioPlayback` isolates the platform sink; `AndroidAudioPlayback` builds a streaming
   `AudioTrack` (`USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`, 48 kHz stereo PCM16, max(minBufferSize, 500 ms)
-  buffer, `WRITE_NON_BLOCKING`, clamped volume, best-effort exceptions). `SessionAudioController`
-  owns mute/support/start-failure/disposed state: playback starts lazily on the first valid chunk
-  at volume 80; mute sets volume 0 and drops chunks (without starting playback); unmute restores
-  80; a failed start emits one notice (`Audio playback is unavailable on this PC.`) and ignores
-  further chunks for that session; session close stops started playback, `dispose` stops and
-  releases once.
-- Wiring: `SessionViewModel` creates the controller (injectable `AudioPlayback?` constructor seam
-  for JVM tests), reports `onConnected(info.supportsAudio)`, collects `session.audioChunks` in the
+  buffer, `WRITE_NON_BLOCKING`, clamped volume, best-effort exceptions). `AudioFocusManager`/
+  `AndroidAudioFocusManager` request API 26 media audio focus (`USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`,
+  main-looper callbacks) and map focus changes to `AudioFocusChange`; `NoOpAudioFocusManager` is
+  the JVM-test default. `SessionAudioController` owns mute/support/start-failure/focus/disposed
+  state: playback starts lazily on the first valid chunk at volume 80 after focus is granted;
+  mute sets volume 0, drops chunks and abandons focus; unmute restores 80 and re-requests focus;
+  can-duck lowers volume to `DUCK_VOLUME = 16` and restores on gain; transient loss stops playback
+  and pauses chunks, restarting on gain; permanent loss pauses and abandons focus until the user
+  toggles Mute -> Unmute or reconnects; denied focus drops chunks without request hammering; a
+  failed start emits one notice (`Audio playback is unavailable on this PC.`) and ignores further
+  chunks for that session; session close stops started playback, `dispose` stops and releases
+  once.
+- Wiring: `SessionViewModel` creates the controller (injectable `AudioPlayback?` and
+  `AudioFocusManager?` constructor seams; production uses `AndroidAudioFocusManager`), reports
+  `onConnected(info.supportsAudio)`, collects `session.audioChunks` in the
   session watch job, stops on session close, and disposes in `onCleared`. `ViewerScreen` shows the
   Mute/Unmute button only when supported (including view-only) with TalkBack descriptions and
   surfaces the unavailable notice as a Toast. Audio is never recorded or logged.
@@ -124,7 +131,7 @@ ui/input/      AndroidKeyMap, AndroidClipboard (text + PNG images), TouchSurface
 data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
 transfer/      ContentUriFileSource (progress/cancel + cached resume keys), AndroidReceiveTargets (MediaStore/legacy + resumable partials; finalizing copy uses FileTransferCopy with progress/cancel), TransferFileNames, notifications
 recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
-audio/         AudioPlayback interface, AndroidAudioPlayback (AudioTrack PCM16 stereo), SessionAudioController (mute/start/notice/lifecycle state)
+audio/         AudioPlayback/AudioFocusManager interfaces, AndroidAudioPlayback (AudioTrack PCM16 stereo), AndroidAudioFocusManager (AudioFocusRequest), SessionAudioController (mute/start/notice/focus/lifecycle state)
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 

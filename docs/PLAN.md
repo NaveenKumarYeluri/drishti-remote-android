@@ -420,6 +420,41 @@ SAF files reuse a cached key instead of being re-read before every offer.
   offers immediately without re-reading; verify a modified file (different size/timestamp)
   re-hashes and still resumes correctly.
 
+## Milestone 12 - Audio focus handling (implementation complete; manual QA pending)
+
+Addresses the Android audio-focus limitation in `docs/WINDOWS-PARITY.md`: host system audio now
+takes media audio focus and reacts to other apps and calls instead of playing blindly over them.
+
+- **Audio focus adapter** (`f165d82`, green run `51927870552`): new `AudioFocusChange`
+  (`Gain`, `Loss`, `LossTransient`, `LossTransientCanDuck`), `AudioFocusManager`, and
+  `NoOpAudioFocusManager` (test/non-platform default). New `AndroidAudioFocusManager` uses API 26
+  `AudioFocusRequest` with `AUDIOFOCUS_GAIN`, `USAGE_MEDIA` / `CONTENT_TYPE_MUSIC`,
+  `setWillPauseWhenDucked(false)`, `setAcceptsDelayedFocusGain(false)`, and a main-looper handler
+  for focus callbacks; `abandonAudioFocusRequest` releases the request safely.
+- **Controller behavior** (`f165d82`): `SessionAudioController` requests focus before starting
+  `AudioTrack`; if focus is denied, chunks are dropped and the blocked state prevents requesting
+  on every chunk (retry happens after the user unmutes again or on a new session). Muting
+  abandons focus (unmute re-requests); transient loss stops playback and pauses chunks, resuming
+  and restarting playback on `Gain`; can-duck lowers volume to `DUCK_VOLUME = 16` (20% of default)
+  and restores on `Gain`; permanent loss pauses playback and abandons focus until the user toggles
+  mute off again (Mute -> Unmute) or reconnects; session close/dispose/playback-start failure
+  abandon focus. `SessionViewModel` wires `AndroidAudioFocusManager` in production and accepts an
+  injectable `audioFocus: AudioFocusManager?` constructor seam (no-op when a fake playback is
+  injected).
+- **Tests**: four new `SessionAudioControllerTests` cover focus request before playback,
+  duck/gain volume, transient loss pause/resume with AudioTrack restart, mute/unmute focus
+  release/re-request, permanent loss pausing until user Unmute, and focus denial without
+  request hammering plus retry after Unmute. Existing audio controller tests stay green with the
+  no-op focus manager.
+- **Limits**: permanent focus loss requires a user Mute -> Unmute toggle (or new session) to
+  resume; delayed focus gain is not accepted; no separate volume slider (0/80 plus duck 16);
+  `AndroidAudioFocusManager`/`AudioTrack` output still need on-device QA.
+- **Manual QA** - pending on a real phone + Windows host: start remote audio then trigger a
+  notification/navigation duck (volume drops then restores), a phone call or alarm transient loss
+  (playback pauses and resumes after), permanent focus loss from another music/video app (pauses
+  until Mute -> Unmute), mute releases focus so another app can play, and disconnect stops audio
+  and releases focus.
+
 ## Later / ideas
 
 - Android as a host (MediaProjection + Accessibility input + foreground service, including optional
@@ -427,7 +462,7 @@ SAF files reuse a cached key instead of being re-read before every offer.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
   support.
 - Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
-  device/focus controls.
+  device controls (audio-focus handling is implemented in Milestone 12).
 - QR-code pairing from the host screen.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.

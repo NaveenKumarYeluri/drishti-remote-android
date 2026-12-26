@@ -29,7 +29,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
-| Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Mirrors Windows `fa63138` / `490fa2f`. |
+| Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
@@ -77,7 +77,9 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
   recording/  AppRecordings (folder/list rules), SessionRecordingManager (viewer recorder state),
               RecordingPlayback (pure timing/frame index), RecordingPlayerController (ticker/decode)
   audio/      AudioPlayback (interface), AndroidAudioPlayback (AudioTrack 48 kHz PCM16 stereo),
-              SessionAudioController (mute/button/notice/lifecycle state)
+              AudioFocusManager/AudioFocusChange/NoOpAudioFocusManager, AndroidAudioFocusManager
+              (API 26 AudioFocusRequest, main-looper callbacks), SessionAudioController
+              (mute/start/notice/focus/lifecycle state)
   ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
@@ -435,14 +437,37 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Docs: README, `docs/PLAN.md` (Milestone 11), `docs/ARCHITECTURE.md`, `docs/PRIVACY.md`
     (memory-only resume-key cache row), `docs/WINDOWS-PARITY.md` (matrix, limitation #2 rewrite,
     Milestone 11 bullet, QA checklist), AGENTS.md.
+- **Milestone 12 (audio focus handling) implementation complete; manual QA pending.**
+  - App (`f165d82`, green run `51927870552`): new `AudioFocusChange` (`Gain`, `Loss`,
+    `LossTransient`, `LossTransientCanDuck`), `AudioFocusManager`, `NoOpAudioFocusManager`, and
+    `AndroidAudioFocusManager` (API 26 `AudioFocusRequest` with `AUDIOFOCUS_GAIN`,
+    `USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`, `setWillPauseWhenDucked(false)`,
+    `setAcceptsDelayedFocusGain(false)`, main-looper callback handler, safe
+    `abandonAudioFocusRequest`). `SessionAudioController` requests focus before starting playback,
+    drops chunks without hammering AudioManager when focus is denied (retries on unmute/new
+    session), abandons focus on mute/start failure/session close/dispose, ducks to
+    `DUCK_VOLUME = 16` (20% of default) on can-duck loss and restores on gain, stops playback and
+    pauses chunks on transient loss then restarts on gain, and pauses/abandons focus on permanent
+    loss until the user toggles Mute -> Unmute or reconnects. `SessionViewModel` wires
+    `AndroidAudioFocusManager` in production with an optional injectable `audioFocus` parameter
+    (no-op when a fake playback is injected). Four new `SessionAudioControllerTests` cover focus
+    request/duck/gain, transient pause/resume with AudioTrack restart, mute/unmute focus
+    request/abandon, permanent loss requiring unmute, and denial without request hammering.
+  - Limits: permanent loss requires user Mute -> Unmute or reconnect; no delayed focus gain; no
+    volume slider beyond 0/80 plus duck 16; `AndroidAudioFocusManager` callbacks need on-device
+    QA. Docs updated: README, `docs/PLAN.md` (Milestone 12), `docs/ARCHITECTURE.md`,
+    `docs/PRIVACY.md`, `docs/WINDOWS-PARITY.md` (matrix, audio limitations, bullet, QA checklist),
+    AGENTS.md.
 - **Next:** run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone + Windows host
-  (including Direct P2P cross-network/fallback, large resumable final-copy progress/cancel, and
-  resume-hash progress/cancel/cache) and R8 release smoke, then tag `v0.1.0` with release notes.
-  See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`.
+  (including Direct P2P cross-network/fallback, large resumable final-copy progress/cancel,
+  resume-hash progress/cancel/cache, audio-focus duck/transient/permanent-loss handling, and
+  device-level clipboard/MediaStore QA) and R8 release smoke, then tag `v0.1.0` with release
+  notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`.
   Windows `main` is at `42ed555`: recording, host system audio and Direct P2P UDP hole punching
-  (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. Remaining Android polish candidates:
-  audio-focus handling and device-level clipboard/MediaStore QA; next possible feature work:
-  NAT refinements (IPv6 UDP, port prediction, mid-session fallback) or Android release QA/tag.
+  (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. All code-level Android polish
+  candidates are implemented; remaining polish work is on-device clipboard/MediaStore QA and the
+  manual QA checklist. Next possible feature work: NAT refinements (IPv6 UDP, port prediction,
+  mid-session fallback) or Android release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

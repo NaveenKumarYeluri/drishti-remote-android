@@ -94,7 +94,9 @@ and never captures audio from the phone's microphone or speakers.
   `supportsAudio: true`; legacy hosts stay silent. The Android controller never sends audio.
 - Playback uses `android.media.AudioTrack` with `USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`; PCM chunks live
   only in memory and are never persisted, written to `.drishtirec` recordings, included in
-  clipboard/diagnostics, or logged. Muting drops incoming chunks.
+  clipboard/diagnostics, or logged. Muting drops incoming chunks. Audio focus is requested through
+  `AudioManager` (`AndroidAudioFocusManager`) only while playback/mute state needs it and is
+  abandoned on mute/stop/dispose; focus handling stores no user data and adds no permissions.
 - No new permissions, dependencies, analytics or network traffic were added. Audio remains
   available in view-only sessions because it is host output, not remote control; the viewer shows
   Mute/Unmute only when the host advertises audio.
