@@ -14,6 +14,8 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import dev.drishti.core.protocol.FileTransferRules
+import dev.drishti.core.transfer.FileTransferCanceledException
+import dev.drishti.core.transfer.FileTransferCopy
 import dev.drishti.core.transfer.FileTransferTarget
 import dev.drishti.core.transfer.LocalFileReceiveTargets
 import java.io.File
@@ -260,7 +262,15 @@ object AndroidReceiveTargets {
             return output
         }
 
-        override fun commit(): String {
+        override fun commit(): String = commitWithProgress(
+            onProgress = { _, _ -> },
+            isCanceled = { false },
+        )
+
+        override fun commitWithProgress(
+            onProgress: (copiedBytes: Long, totalBytes: Long) -> Unit,
+            isCanceled: () -> Boolean,
+        ): String {
             val output = stream
             stream = null
             if (output != null) {
@@ -273,13 +283,38 @@ object AndroidReceiveTargets {
             if (!partial.isFile) {
                 throw IOException("The partial transfer file is missing.")
             }
+            if (isCanceled()) {
+                throw FileTransferCanceledException()
+            }
+            val totalBytes = try {
+                partial.length()
+            } catch (_: Exception) {
+                throw IOException("Could not read the partial transfer file.")
+            }
             val finalTarget = createFinalTarget(context, offeredName)
                 ?: throw IOException("Could not create the download.")
             try {
-                finalTarget.open().use { destination ->
+                val destination = finalTarget.open()
+                try {
                     FileInputStream(partial).use { source ->
-                        source.copyTo(destination, FileTransferRules.CHUNK_SIZE)
+                        FileTransferCopy.copy(
+                            input = source,
+                            output = destination,
+                            totalBytes = totalBytes,
+                            onProgress = onProgress,
+                            isCanceled = isCanceled,
+                        )
                     }
+                } catch (e: Exception) {
+                    try {
+                        destination.close()
+                    } catch (_: Exception) {
+                        // Best effort cleanup of the unfinished download.
+                    }
+                    throw e
+                }
+                if (isCanceled()) {
+                    throw FileTransferCanceledException()
                 }
                 val savedName = finalTarget.commit()
                 location = finalTarget.savedLocation
@@ -290,6 +325,13 @@ object AndroidReceiveTargets {
                     // The final file is already saved; partial cleanup is best effort.
                 }
                 return savedName
+            } catch (e: FileTransferCanceledException) {
+                try {
+                    finalTarget.abort(false)
+                } catch (_: Exception) {
+                    // Best effort cleanup of the unfinished download.
+                }
+                throw e
             } catch (e: Exception) {
                 try {
                     finalTarget.abort(false)

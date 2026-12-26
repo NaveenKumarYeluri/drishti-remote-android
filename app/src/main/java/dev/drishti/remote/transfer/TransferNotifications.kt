@@ -41,9 +41,10 @@ object TransferNotifications {
         }
 
         val primary = active.first()
-        val title = when (primary.direction) {
-            FileTransferDirection.Send -> "Sending to PC"
-            FileTransferDirection.Receive -> "Receiving from PC"
+        val title = when {
+            primary.finalizing -> "Finishing download"
+            primary.direction == FileTransferDirection.Send -> "Sending to PC"
+            else -> "Receiving from PC"
         }
         val detail = if (active.size > 1) {
             "${primary.fileName} (+${active.size - 1} more)"

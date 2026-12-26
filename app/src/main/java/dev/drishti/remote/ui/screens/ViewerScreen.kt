@@ -996,6 +996,7 @@ private fun TransferProgressCard(
             transfers.forEach { transfer ->
                 val sending = transfer.direction == FileTransferDirection.Send
                 val verb = when {
+                    transfer.finalizing -> "Finishing"
                     transfer.resumed -> "Resuming"
                     sending -> "Sending"
                     else -> "Receiving"
@@ -1026,9 +1027,12 @@ private fun TransferProgressCard(
                                 if (sending) onCancelSend() else onCancelReceive()
                             },
                             modifier = Modifier.semantics {
-                                contentDescription = "Cancel " +
-                                    (if (sending) "sending" else "receiving") +
-                                    " ${transfer.fileName}"
+                                val action = when {
+                                    transfer.finalizing -> "finishing"
+                                    sending -> "sending"
+                                    else -> "receiving"
+                                }
+                                contentDescription = "Cancel $action ${transfer.fileName}"
                             },
                         ) {
                             Text("Cancel")
