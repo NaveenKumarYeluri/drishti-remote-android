@@ -97,8 +97,9 @@ class SettingsStoreTests {
     @Test
     fun savedDevicesSupportSaveFavoriteAndRemove(): Unit = runTest {
         val store = store()
+        val id = "relay:123456789"
         val device = SavedDevice(
-            id = "device-1",
+            id = id,
             name = "Office PC",
             route = ConnectionRoute.Relay,
             deviceId = "123456789",
@@ -111,10 +112,10 @@ class SettingsStoreTests {
         assertEquals(1, saved.size)
         assertEquals("Office Workstation", saved.single().name)
 
-        store.setDeviceFavorite("device-1", true)
+        store.setDeviceFavorite(id, true)
         assertTrue(store.settings.firstValue().savedDevices.single().favorite)
 
-        store.removeDevice("device-1")
+        store.removeDevice(id)
         assertTrue(store.settings.firstValue().savedDevices.isEmpty())
     }
 

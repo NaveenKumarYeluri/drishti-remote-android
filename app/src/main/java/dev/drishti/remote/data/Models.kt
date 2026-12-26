@@ -146,19 +146,54 @@ data class SavedDevice(
  * drops entries without a target, removes duplicate ids, and caps the list.
  */
 fun normalizeSavedDevices(devices: List<SavedDevice>): List<SavedDevice> {
-    val seen = HashSet<String>()
-    val result = ArrayList<SavedDevice>(minOf(devices.size, AppSettings.MAX_SAVED_DEVICES))
+    val merged = LinkedHashMap<String, SavedDevice>()
     for (raw in devices) {
-        if (result.size >= AppSettings.MAX_SAVED_DEVICES) {
-            break
-        }
-        val device = raw.normalized()
-        if (device.targetLabel.isBlank() || !seen.add(device.id)) {
+        val normalized = raw.normalized()
+        if (normalized.targetLabel.isBlank()) {
             continue
         }
-        result += device
+        val device = normalized.canonicalized()
+        val existing = merged[device.id]
+        merged[device.id] = if (existing == null) device else mergeSavedDevices(existing, device)
     }
-    return result
+    return merged.values.take(AppSettings.MAX_SAVED_DEVICES)
+}
+
+/**
+ * Rewrites legacy saved-device ids to stable target-based ids (Windows-style):
+ * - relay rows are keyed only by the 9-digit device id, so editing the per-device relay URL keeps
+ *   the custom name/group/favorite and does not create a duplicate row;
+ * - direct and LAN rows are keyed by normalized host:port.
+ */
+private fun SavedDevice.canonicalized(): SavedDevice {
+    val canonical = when (route) {
+        ConnectionRoute.Relay -> {
+            val id = deviceId.trim()
+            if (id.isEmpty()) this.id else "relay:$id"
+        }
+
+        ConnectionRoute.Direct, ConnectionRoute.Lan -> {
+            val parsed = ConnectRules.parseDirectAddress(address, ConnectRules.DEFAULT_DIRECT_PORT)
+            if (parsed != null) {
+                ConnectRules.savedDeviceId(route, parsed, "", "")
+            } else {
+                this.id
+            }
+        }
+    }
+    return if (canonical == id) this else copy(id = canonical)
+}
+
+private fun mergeSavedDevices(first: SavedDevice, second: SavedDevice): SavedDevice {
+    val primary = if (second.lastConnectedAt > first.lastConnectedAt) second else first
+    val secondary = if (primary === first) second else first
+    return primary.copy(
+        name = primary.name.ifBlank { secondary.name },
+        group = primary.group.ifBlank { secondary.group },
+        relayUrl = primary.relayUrl.ifBlank { secondary.relayUrl },
+        favorite = first.favorite || second.favorite,
+        lastConnectedAt = maxOf(first.lastConnectedAt, second.lastConnectedAt),
+    )
 }
 
 /** A finished remote session stored in local history. */

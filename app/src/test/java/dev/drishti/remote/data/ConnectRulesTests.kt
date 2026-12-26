@@ -83,7 +83,16 @@ class ConnectRulesTests {
             "123456789",
             "WSS://Relay.Example.com",
         )
-        assertEquals("relay:123456789@wss://relay.example.com", relayId)
+        assertEquals("relay:123456789", relayId)
+        assertEquals(
+            relayId,
+            ConnectRules.savedDeviceId(
+                ConnectionRoute.Relay,
+                null,
+                "123456789",
+                "ws://other-relay.example.com",
+            ),
+        )
         assertEquals(
             ConnectRules.savedDeviceId(ConnectionRoute.Direct, DirectAddress("pc", 47821), "", ""),
             ConnectRules.savedDeviceId(ConnectionRoute.Lan, DirectAddress("pc", 47821), "", ""),

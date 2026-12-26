@@ -144,7 +144,7 @@ object ConnectRules {
         relayUrl: String,
     ): String = when (route) {
         ConnectionRoute.Relay ->
-            "relay:${deviceId.trim()}@${relayUrl.trim().lowercase()}"
+            "relay:${deviceId.trim()}"
         ConnectionRoute.Direct, ConnectionRoute.Lan -> {
             val target = address ?: DirectAddress("", DEFAULT_DIRECT_PORT)
             "direct:${target.host.lowercase()}:${target.port}"

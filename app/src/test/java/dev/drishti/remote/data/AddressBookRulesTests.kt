@@ -199,7 +199,7 @@ class AddressBookRulesTests {
         )
         val normalized = normalizeSavedDevices(devices)
         assertEquals(2, normalized.size)
-        assertEquals("relay:123456789@wss://relay.example", normalized[0].id)
+        assertEquals("relay:123456789", normalized[0].id)
         assertEquals("A".repeat(SavedDevice.MAX_NAME_LENGTH), normalized[0].name)
         assertEquals("G".repeat(SavedDevice.MAX_GROUP_LENGTH), normalized[0].group)
         assertEquals("wss://relay.example.com", normalized[0].relayUrl)
@@ -210,9 +210,68 @@ class AddressBookRulesTests {
     }
 
     @Test
+    fun savedDeviceIdMigrationMergesLegacyRelayRowsAndKeepsNewestMetadata() {
+        val devices = listOf(
+            SavedDevice(
+                id = "relay:123456789@wss://old-relay.example",
+                name = "Old Office",
+                route = ConnectionRoute.Relay,
+                deviceId = "123456789",
+                relayUrl = "wss://old-relay.example",
+                group = "Work",
+                favorite = true,
+                lastConnectedAt = 100L,
+            ),
+            SavedDevice(
+                id = "relay:123456789@wss://new-relay.example",
+                name = "New Office",
+                route = ConnectionRoute.Relay,
+                deviceId = "123456789",
+                relayUrl = "wss://new-relay.example",
+                lastConnectedAt = 200L,
+            ),
+        )
+
+        val normalized = normalizeSavedDevices(devices)
+
+        val single = normalized.single()
+        assertEquals("relay:123456789", single.id)
+        assertEquals("New Office", single.name)
+        assertEquals("wss://new-relay.example", single.relayUrl)
+        assertEquals("Work", single.group)
+        assertTrue(single.favorite)
+        assertEquals(200L, single.lastConnectedAt)
+    }
+
+    @Test
+    fun savedDeviceIdMigrationCanonicalizesDirectAndLanRows() {
+        val devices = listOf(
+            SavedDevice(
+                id = "legacy-direct",
+                name = "Desk",
+                route = ConnectionRoute.Direct,
+                address = "PC.LAN",
+            ),
+            SavedDevice(
+                id = "legacy-lan",
+                name = "Desk duplicate",
+                route = ConnectionRoute.Lan,
+                address = "pc.lan:47821",
+                lastConnectedAt = 50L,
+            ),
+        )
+
+        val normalized = normalizeSavedDevices(devices)
+
+        val single = normalized.single()
+        assertEquals("direct:pc.lan:47821", single.id)
+        assertEquals(ConnectionRoute.Lan, single.route)
+    }
+
+    @Test
     fun settingsStorePersistsGroupAndUpdatesDeviceInPlace(): Unit = runTest {
         val device = SavedDevice(
-            id = "relay:123456789@wss://relay.example",
+            id = "relay:123456789",
             name = "Office",
             route = ConnectionRoute.Relay,
             deviceId = "123456789",
@@ -225,5 +284,26 @@ class AddressBookRulesTests {
         assertEquals("Office Workstation", saved.displayName)
         assertEquals("Work", saved.groupLabel)
         assertTrue(saved.favorite)
+    }
+
+    @Test
+    fun settingsStoreMigratesLegacyRelayIdWhenEditingRelayUrl(): Unit = runTest {
+        val store = SettingsStore(InMemoryAddressBookDataStore())
+        store.saveDevice(
+            SavedDevice(
+                id = "relay:123456789@wss://old.example",
+                name = "Office",
+                route = ConnectionRoute.Relay,
+                deviceId = "123456789",
+                relayUrl = "wss://old.example",
+            ),
+        )
+        val saved = store.settings.first().savedDevices.single()
+        assertEquals("relay:123456789", saved.id)
+        store.updateDevice(saved.copy(relayUrl = "wss://new.example"))
+        val updated = store.settings.first().savedDevices.single()
+        assertEquals("relay:123456789", updated.id)
+        assertEquals("wss://new.example", updated.relayUrl)
+        assertEquals("Office", updated.name)
     }
 }
