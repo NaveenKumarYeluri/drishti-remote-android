@@ -272,6 +272,7 @@ class FileTransferEngine(
     ): FileTransferOutcome {
         var started = false
         val sendContext = currentCoroutineContext()
+        val sendJob = sendContext[Job]
         try {
             if (closed) {
                 return failSend(state, "The session is not connected.", sendCancel = false)
@@ -281,7 +282,7 @@ class FileTransferEngine(
             val resumeKey = try {
                 source.computeResumeKeyWithProgress(
                     onProgress = { hashed, _ -> reportSendPreparingProgress(state, hashed) },
-                    isCanceled = { state.cancelRequested || closed || !sendContext.isActive },
+                    isCanceled = { state.cancelRequested || closed || sendJob?.isActive != true },
                 )
             } catch (e: CancellationException) {
                 throw e
