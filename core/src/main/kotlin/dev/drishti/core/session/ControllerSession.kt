@@ -13,6 +13,9 @@ import dev.drishti.core.protocol.FileSessionEvent
 import dev.drishti.core.protocol.SessionPacket
 import dev.drishti.core.protocol.isFileTransferControlType
 import dev.drishti.core.protocol.VideoFramePacket
+import dev.drishti.core.transport.P2PNegotiationResult
+import dev.drishti.core.transport.P2PNegotiator
+import dev.drishti.core.transport.P2PRelayEndpoint
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.TransportKind
 import java.io.IOException
@@ -367,6 +370,7 @@ class ControllerSession private constructor(
     companion object {
         const val DEFAULT_SESSION_INFO_TIMEOUT_MS = 12_000L
         const val DEFAULT_PING_INTERVAL_MS = 2_000L
+        const val DEFAULT_P2P_TIMEOUT_MS = 3_000L
 
         /**
          * Authenticates [transport], announces this controller, waits for the host `session_info`
@@ -390,29 +394,42 @@ class ControllerSession private constructor(
             pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
             scope: CoroutineScope? = null,
             onStage: ((ControllerConnectStage) -> Unit)? = null,
+            enableP2P: Boolean = true,
+            p2pTimeoutMs: Long = DEFAULT_P2P_TIMEOUT_MS,
         ): ControllerSessionResult {
-            val handshake = ControllerHandshake.connect(
-                transport = transport,
-                secret = secret,
-                authMode = authMode,
-                controllerName = controllerName,
-                viewOnly = viewOnly,
-                handshakeTimeoutMs = handshakeTimeoutMs,
-                approvalTimeoutMs = approvalTimeoutMs,
-                onStage = onStage?.let { callback ->
-                    { stage ->
-                        callback(
-                            when (stage) {
-                                ControllerHandshakeStage.Authenticating -> ControllerConnectStage.Authenticating
-                                ControllerHandshakeStage.WaitingForApproval -> ControllerConnectStage.WaitingForApproval
-                            },
-                        )
-                    }
-                },
-            )
+            var activeTransport = transport
+            val upgrade = tryUpgradeRelayToP2P(activeTransport, enableP2P, p2pTimeoutMs)
+            if (upgrade.upgraded) {
+                closeQuietly(transport)
+            }
+            activeTransport = upgrade.transport
+            val handshake = try {
+                ControllerHandshake.connect(
+                    transport = activeTransport,
+                    secret = secret,
+                    authMode = authMode,
+                    controllerName = controllerName,
+                    viewOnly = viewOnly,
+                    handshakeTimeoutMs = handshakeTimeoutMs,
+                    approvalTimeoutMs = approvalTimeoutMs,
+                    onStage = onStage?.let { callback ->
+                        { stage ->
+                            callback(
+                                when (stage) {
+                                    ControllerHandshakeStage.Authenticating -> ControllerConnectStage.Authenticating
+                                    ControllerHandshakeStage.WaitingForApproval -> ControllerConnectStage.WaitingForApproval
+                                },
+                            )
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                closeQuietly(activeTransport)
+                throw e
+            }
             val secure = handshake.session
             if (!handshake.success || secure == null) {
-                closeQuietly(transport)
+                closeQuietly(activeTransport)
                 return ControllerSessionResult.fail(
                     handshake.errorCode ?: HandshakeErrors.PROTOCOL_ERROR,
                     handshake.errorMessage,
@@ -537,6 +554,35 @@ class ControllerSession private constructor(
                 onStage?.invoke(stage)
             } catch (_: Exception) {
                 // Progress listeners must never break session setup.
+            }
+        }
+
+        /**
+         * Upgrades a relay transport to direct UDP when the server advertised P2P and both peers
+         * support it. Failures and disabled support fall back to the existing relay transport.
+         */
+        private suspend fun tryUpgradeRelayToP2P(
+            transport: Transport,
+            enableP2P: Boolean,
+            timeoutMs: Long,
+        ): P2PNegotiationResult {
+            val endpoint = transport as? P2PRelayEndpoint
+            val port = endpoint?.udpReflectorPort
+            if (!enableP2P || endpoint == null || !endpoint.supportsP2P || port == null || port !in 1..65535) {
+                return P2PNegotiationResult(false, transport)
+            }
+            return try {
+                P2PNegotiator.tryUpgradeAsync(
+                    relay = transport,
+                    isHost = false,
+                    relayHost = endpoint.relayHost,
+                    udpReflectorPort = port,
+                    timeoutMs = timeoutMs,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                P2PNegotiationResult(false, transport)
             }
         }
 

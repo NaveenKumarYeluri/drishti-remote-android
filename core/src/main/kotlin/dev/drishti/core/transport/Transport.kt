@@ -33,5 +33,15 @@ interface Transport {
     fun close()
 }
 
+/**
+ * Metadata exposed by relay transports that can be upgraded to a direct UDP path before the
+ * session handshake. Kept separate from [Transport] so legacy transports need not implement it.
+ */
+interface P2PRelayEndpoint {
+    val supportsP2P: Boolean
+    val udpReflectorPort: Int?
+    val relayHost: String
+}
+
 /** A relay signaling or connection failure. Extends IOException so handshake code maps it to connection_closed. */
 class RelayException(val code: String, message: String) : IOException(message)

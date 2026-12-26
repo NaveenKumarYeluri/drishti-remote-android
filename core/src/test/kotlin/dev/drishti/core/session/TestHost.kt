@@ -70,7 +70,7 @@ internal class MemoryTransport : Transport {
 
 /** Minimal host that mirrors the Windows host handshake (and optionally the session loop). */
 internal class FakeHost(
-    val transport: MemoryTransport,
+    val transport: Transport,
     private val code: String,
     private val accept: Boolean = true,
     private val rejectReason: String? = null,

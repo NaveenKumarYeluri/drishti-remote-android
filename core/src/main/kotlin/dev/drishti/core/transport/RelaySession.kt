@@ -44,7 +44,10 @@ class RelaySession private constructor(
     val sessionId: UUID,
     val hostName: String,
     private val listener: ControllerListener,
-) : Transport {
+    override val supportsP2P: Boolean,
+    override val udpReflectorPort: Int?,
+    override val relayHost: String,
+) : Transport, P2PRelayEndpoint {
     companion object {
         const val DEFAULT_CONNECT_TIMEOUT_MS = 20_000L
 
@@ -99,10 +102,16 @@ class RelaySession private constructor(
             controllerName: String,
             client: OkHttpClient = defaultClient,
             connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
+            enableP2P: Boolean = true,
         ): RelaySession {
             val target = targetId.trim()
             require(target.isNotEmpty()) { "Target device ID is required." }
             val controlUrl = buildControlUrl(relayUrl)
+            val relayHost = try {
+                URI(controlUrl).host
+            } catch (_: Exception) {
+                null
+            } ?: throw RelayException("relay_unreachable", "Could not determine the relay host.")
             val name = controllerName.trim().ifEmpty { "Controller" }
             val requestId = UUID.randomUUID().toString().replace("-", "")
             val listener = ControllerListener()
@@ -118,6 +127,7 @@ class RelaySession private constructor(
                         requestId = requestId,
                         targetId = target,
                         controllerName = name,
+                        supportsP2P = if (enableP2P) true else null,
                     ),
                 )
                 if (!openSocket.send(connectJson)) {
@@ -134,11 +144,15 @@ class RelaySession private constructor(
                             throw RelayException("protocol_error", "The relay server returned an invalid session ID.")
                         }
                         listener.expectedSessionIdHex = UuidWire.toHex32(sessionId)
+                        val udpPort = response.udpPort?.takeIf { it in 1..65535 }
                         RelaySession(
                             webSocket = openSocket,
                             sessionId = sessionId,
                             hostName = response.hostName?.takeIf { it.isNotBlank() } ?: "Remote PC",
                             listener = listener,
+                            supportsP2P = enableP2P && response.p2p == true && udpPort != null,
+                            udpReflectorPort = udpPort,
+                            relayHost = relayHost,
                         )
                     }
 
