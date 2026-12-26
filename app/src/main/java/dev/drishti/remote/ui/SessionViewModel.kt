@@ -32,6 +32,10 @@ import dev.drishti.core.transfer.FileTransferProgress
 import dev.drishti.core.transfer.FileTransferSource
 import dev.drishti.core.transport.Transport
 import dev.drishti.remote.BuildConfig
+import dev.drishti.remote.audio.AudioPlayback
+import dev.drishti.remote.audio.AndroidAudioPlayback
+import dev.drishti.remote.audio.AudioUiState
+import dev.drishti.remote.audio.SessionAudioController
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.ConnectErrors
 import dev.drishti.remote.data.ConnectRules
@@ -161,12 +165,17 @@ class SessionViewModel(
     private val store: SettingsStore,
     appContext: Context,
     recordingsDirectory: File = AppRecordings.defaultDirectory(appContext),
+    audioPlayback: AudioPlayback? = null,
 ) : ViewModel() {
     private val appContext: Context = appContext.applicationContext
     private val recordingManager = SessionRecordingManager(recordingsDirectory)
+    private val audioController = SessionAudioController(audioPlayback ?: AndroidAudioPlayback())
 
     val recordingState: StateFlow<RecordingUiState> = recordingManager.state
     val recordingMessages: SharedFlow<String> = recordingManager.messages
+
+    val audioState: StateFlow<AudioUiState> = audioController.state
+    val audioMessages: SharedFlow<String> = audioController.messages
 
     private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Idle)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -307,6 +316,11 @@ class SessionViewModel(
     /** Toggles local session recording; allowed in view-only sessions. */
     fun toggleRecording() {
         recordingManager.toggle()
+    }
+
+    /** Toggles host system audio playback mute; allowed in view-only sessions. */
+    fun toggleAudioMute() {
+        audioController.toggleMute()
     }
 
     /**
@@ -797,6 +811,7 @@ class SessionViewModel(
         bytesReceived = 0L
         clearMedia()
         _activeSession.value = session
+        audioController.onConnected(info.supportsAudio)
         _uiState.value = SessionUiState.Connected(info, request.route, label, startedAt)
         AppLog.info(
             "Session",
@@ -944,6 +959,9 @@ class SessionViewModel(
             val chatCollector = launch {
                 session.chatMessages.collect { message -> handleIncomingChat(message) }
             }
+            val audioCollector = launch {
+                session.audioChunks.collect { pcm -> audioController.onAudio(pcm) }
+            }
             val decoder = launch {
                 for (frame in pendingFrames) {
                     val image = decodeFrame(frame) ?: continue
@@ -976,6 +994,7 @@ class SessionViewModel(
                 clipboardCollector.cancel()
                 clipboardImageCollector.cancel()
                 chatCollector.cancel()
+                audioCollector.cancel()
                 decoder.cancel()
                 statsTicker.cancel()
             }
@@ -1056,6 +1075,7 @@ class SessionViewModel(
         active = null
         _activeSession.value = null
         recordingManager.endSession()
+        audioController.onSessionClosed()
         stopTransferEngine()
         stopInputSender()
         val endedAt = System.currentTimeMillis()
@@ -1108,6 +1128,7 @@ class SessionViewModel(
         connectJob?.cancel()
         watchJob?.cancel()
         recordingManager.dispose()
+        audioController.dispose()
         stopTransferEngine()
         stopInputSender()
         active?.session?.close()

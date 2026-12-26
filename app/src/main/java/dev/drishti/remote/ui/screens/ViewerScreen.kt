@@ -98,6 +98,7 @@ import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.transfer.FileTransferDirection
 import dev.drishti.core.transfer.FileTransferOffer
 import dev.drishti.core.transfer.FileTransferProgress
+import dev.drishti.remote.audio.AudioUiState
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.StreamDefaults
@@ -156,6 +157,7 @@ fun ViewerScreen(
     val activeTransfers by sessionViewModel.activeTransfers.collectAsStateWithLifecycle()
     val pendingOffer by sessionViewModel.pendingOffer.collectAsStateWithLifecycle()
     val recordingState by sessionViewModel.recordingState.collectAsStateWithLifecycle()
+    val audioState by sessionViewModel.audioState.collectAsStateWithLifecycle()
     val chat by sessionViewModel.chat.collectAsStateWithLifecycle()
     val chatError by sessionViewModel.chatError.collectAsStateWithLifecycle()
     var chatInputFocused by remember { mutableStateOf(false) }
@@ -343,6 +345,12 @@ fun ViewerScreen(
         }
     }
 
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.audioMessages.collect { message ->
+            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     DisposableEffect(clipboardManager, interactive, settings.clipboardAutoSync, clipboardSupported) {
         val enabled = interactive && settings.clipboardAutoSync && clipboardSupported
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -462,6 +470,8 @@ fun ViewerScreen(
                     state = current,
                     recording = recordingState,
                     onToggleRecording = sessionViewModel::toggleRecording,
+                    audio = audioState,
+                    onToggleAudioMute = sessionViewModel::toggleAudioMute,
                     hasFrame = frame != null,
                     stats = stats,
                     latencyMs = latencyMs,
@@ -652,6 +662,8 @@ private fun ConnectedOverlay(
     state: SessionUiState.Connected,
     recording: RecordingUiState,
     onToggleRecording: () -> Unit,
+    audio: AudioUiState,
+    onToggleAudioMute: () -> Unit,
     hasFrame: Boolean,
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
@@ -767,6 +779,16 @@ private fun ConnectedOverlay(
                     },
                 ) {
                     Text(if (!chatOpen && chat.unread > 0) "Chat (${chat.unread})" else "Chat")
+                }
+                if (audio.isSupported) {
+                    FilledTonalButton(
+                        onClick = onToggleAudioMute,
+                        modifier = Modifier.semantics {
+                            contentDescription = audio.buttonDescription
+                        },
+                    ) {
+                        Text(audio.buttonText)
+                    }
                 }
                 Button(onClick = onDisconnect) {
                     Text("Disconnect")
