@@ -22,6 +22,11 @@ data class FileTransferProgress(
     val totalBytes: Long,
     /** True when the transfer continued from previously staged bytes instead of starting at 0. */
     val resumed: Boolean = false,
+    /**
+     * True while a resumable receive is copying its finished app-private partial into the final
+     * download location. [bytesTransferred] then tracks the copied bytes (0..totalBytes).
+     */
+    val finalizing: Boolean = false,
 ) {
     val percent: Int
         get() = if (totalBytes <= 0L) {
@@ -106,6 +111,62 @@ data class FileTransferOutcome(
     }
 }
 
+/** Thrown when a staged-file final copy is canceled before the destination is committed. */
+class FileTransferCanceledException : IOException("The file transfer was canceled.")
+
+/**
+ * Copies a staged partial into its final destination in [FileTransferRules.CHUNK_SIZE] chunks,
+ * reporting bounded progress updates and polling [isCanceled] between chunks so large final copies
+ * stay responsive and cancellable.
+ */
+object FileTransferCopy {
+    fun copy(
+        input: InputStream,
+        output: OutputStream,
+        totalBytes: Long,
+        onProgress: (copiedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        isCanceled: () -> Boolean = { false },
+    ) {
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        val total = totalBytes.coerceAtLeast(0L)
+        val step = maxOf(FileTransferRules.CHUNK_SIZE.toLong(), total / 100L).coerceAtLeast(1L)
+        val buffer = ByteArray(FileTransferRules.CHUNK_SIZE)
+        var copied = 0L
+        var lastReported = 0L
+        onProgress(0L, total)
+        while (true) {
+            if (isCanceled()) {
+                throw FileTransferCanceledException()
+            }
+            val read = input.read(buffer)
+            if (read < 0) {
+                break
+            }
+            if (read == 0) {
+                continue
+            }
+            output.write(buffer, 0, read)
+            copied += read
+            if (copied - lastReported >= step) {
+                lastReported = copied
+                onProgress(copied, total)
+            }
+        }
+        if (copied != total) {
+            throw IOException("The file size changed while finishing the download.")
+        }
+        output.flush()
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        if (lastReported != copied) {
+            onProgress(copied, total)
+        }
+    }
+}
+
 /** A local file (or content-provider stream) that can be sent to the host. */
 interface FileTransferSource {
     val fileName: String
@@ -144,6 +205,22 @@ interface FileTransferTarget {
 
     /** Finalizes the file and returns the actual saved file name. */
     fun commit(): String
+
+    /**
+     * Finalizes the file and returns the actual saved file name. Targets that copy staged bytes
+     * into a final destination should override this to report copy progress and check
+     * [isCanceled] between chunks, throwing [FileTransferCanceledException] when canceled. The
+     * default delegates to [commit].
+     */
+    fun commitWithProgress(
+        onProgress: (copiedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        isCanceled: () -> Boolean = { false },
+    ): String {
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        return commit()
+    }
 
     /**
      * Cleans up unfinished data. Resumable non-empty partials are kept when [preservePartial] is

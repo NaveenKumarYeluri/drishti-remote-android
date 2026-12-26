@@ -51,6 +51,7 @@ class FileTransferEngineTests {
         enabled: Boolean = true,
         offerTimeoutMs: Long = FileTransferEngine.DEFAULT_OFFER_TIMEOUT_MS,
         responseTimeoutMs: Long = 600L,
+        private val wrapTarget: (FileTransferTarget) -> FileTransferTarget = { it },
     ) {
         val events = Channel<FileSessionEvent>(Channel.UNLIMITED)
         val outgoing = Channel<Outgoing>(Channel.UNLIMITED)
@@ -61,7 +62,8 @@ class FileTransferEngineTests {
             sendControl = { outgoing.trySend(Outgoing.Control(it)) },
             sendFileChunk = { outgoing.trySend(Outgoing.Chunk(it)) },
             createReceiveTarget = { name, resumeKey, expectedSize ->
-                targets.create(name, resumeKey, expectedSize)
+                val target = targets.create(name, resumeKey, expectedSize)
+                if (target == null) null else wrapTarget(target)
             },
             scope = scope,
             inspectResumeOffset = { resumeKey, expectedSize ->
@@ -767,6 +769,155 @@ class FileTransferEngineTests {
         val completed = events.filterIsInstance<FileTransferEvent.Completed>().single()
         assertTrue(completed.resumed)
         assertEquals("resume (1).bin", completed.fileName)
+        harness.engine.close()
+    }
+
+    @Test
+    fun receiveResumableFinalizeReportsFinishingProgress() = runTest {
+        val dir = tempDir()
+        val payload = "0123456789".toByteArray()
+        val key = resumeKeyFor(payload)
+        val partial = File(
+            File(dir, FileTransferRules.PARTIAL_DIRECTORY_NAME).apply { mkdirs() },
+            "$key.part",
+        )
+        partial.writeBytes(payload.copyOfRange(0, 5))
+        val harness = Harness(
+            dir,
+            backgroundScope,
+            wrapTarget = { base ->
+                object : FileTransferTarget by base {
+                    override fun commitWithProgress(
+                        onProgress: (Long, Long) -> Unit,
+                        isCanceled: () -> Boolean,
+                    ): String {
+                        val total = partial.length()
+                        onProgress(0L, total)
+                        onProgress(total / 2, total)
+                        if (isCanceled()) throw FileTransferCanceledException()
+                        onProgress(total, total)
+                        return base.commit()
+                    }
+                }
+            },
+        )
+        val forwarded = mutableListOf<Outgoing>()
+        val events = mutableListOf<FileTransferEvent>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        backgroundScope.launch { harness.engine.events.collect { events += it } }
+        runCurrent()
+
+        val id = UUID.randomUUID()
+        sendHostOffer(harness, id, "finish.bin", payload.size.toLong(), resumeKey = key)
+        runCurrent()
+        harness.engine.acceptOffer(id)
+        runCurrent()
+        harness.sendHostChunk(FileChunkPacket(id, 5, payload.copyOfRange(5, payload.size)))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = id.toString(),
+                fileSize = payload.size.toLong(),
+            ),
+        )
+        runCurrent()
+
+        assertContentEquals(payload, File(dir, "finish.bin").readBytes())
+        assertFalse(partial.exists())
+        val finalizing = events.filterIsInstance<FileTransferEvent.Progress>()
+            .map { it.progress }
+            .filter { it.finalizing }
+        assertEquals(listOf(0L, 5L, 10L), finalizing.map { it.bytesTransferred })
+        assertTrue(
+            finalizing.all {
+                it.totalBytes == 10L &&
+                    it.direction == FileTransferDirection.Receive &&
+                    it.resumed
+            },
+        )
+        assertEquals(
+            listOf(ControlTypes.HOST_FILE_ACCEPT, ControlTypes.HOST_FILE_DONE),
+            forwarded.filterIsInstance<Outgoing.Control>().map { it.message.type },
+        )
+        val completed = events.filterIsInstance<FileTransferEvent.Completed>().single()
+        assertTrue(completed.resumed)
+        assertEquals("finish.bin", completed.fileName)
+        assertTrue(harness.engine.activeTransfers.value.isEmpty())
+        harness.engine.close()
+    }
+
+    @Test
+    fun cancelDuringResumableFinalizePreservesPartialAndEmitsCanceled() = runTest {
+        val dir = tempDir()
+        val payload = "0123456789".toByteArray()
+        val key = resumeKeyFor(payload)
+        val partial = File(
+            File(dir, FileTransferRules.PARTIAL_DIRECTORY_NAME).apply { mkdirs() },
+            "$key.part",
+        )
+        partial.writeBytes(payload.copyOfRange(0, 5))
+        var engineRef: FileTransferEngine? = null
+        var cancelTriggered = false
+        val harness = Harness(
+            dir,
+            backgroundScope,
+            wrapTarget = { base ->
+                object : FileTransferTarget by base {
+                    override fun commitWithProgress(
+                        onProgress: (Long, Long) -> Unit,
+                        isCanceled: () -> Boolean,
+                    ): String {
+                        onProgress(0L, partial.length())
+                        onProgress(5L, partial.length())
+                        cancelTriggered = true
+                        engineRef?.cancelReceive()
+                        if (isCanceled()) throw FileTransferCanceledException()
+                        return base.commit()
+                    }
+                }
+            },
+        )
+        engineRef = harness.engine
+        val forwarded = mutableListOf<Outgoing>()
+        val events = mutableListOf<FileTransferEvent>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        backgroundScope.launch { harness.engine.events.collect { events += it } }
+        runCurrent()
+
+        val id = UUID.randomUUID()
+        sendHostOffer(harness, id, "cancel.bin", payload.size.toLong(), resumeKey = key)
+        runCurrent()
+        harness.engine.acceptOffer(id)
+        runCurrent()
+        harness.sendHostChunk(FileChunkPacket(id, 5, payload.copyOfRange(5, payload.size)))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = id.toString(),
+                fileSize = payload.size.toLong(),
+            ),
+        )
+        runCurrent()
+
+        assertTrue(cancelTriggered)
+        assertTrue(partial.isFile, "Resumable partial should be preserved when finalizing is canceled")
+        assertContentEquals(payload, partial.readBytes())
+        assertFalse(File(dir, "cancel.bin").exists())
+        val controls = forwarded.filterIsInstance<Outgoing.Control>()
+        assertEquals(
+            listOf(ControlTypes.HOST_FILE_ACCEPT, ControlTypes.HOST_FILE_ERROR),
+            controls.map { it.message.type },
+        )
+        assertEquals("The file transfer was canceled.", controls.last().message.message)
+        assertTrue(events.none { it is FileTransferEvent.Completed })
+        val canceled = events.filterIsInstance<FileTransferEvent.Canceled>().single()
+        assertEquals(FileTransferDirection.Receive, canceled.direction)
+        assertEquals("cancel.bin", canceled.fileName)
+        val finalizing = events.filterIsInstance<FileTransferEvent.Progress>()
+            .map { it.progress }
+            .filter { it.finalizing }
+        assertEquals(listOf(0L, 5L), finalizing.map { it.bytesTransferred })
+        assertTrue(harness.engine.activeTransfers.value.isEmpty())
         harness.engine.close()
     }
 

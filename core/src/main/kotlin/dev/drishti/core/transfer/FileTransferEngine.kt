@@ -69,7 +69,9 @@ class FileTransferEngine(
     private var activeSendJob: Job? = null
     private val progressByDirection = mutableMapOf<FileTransferDirection, FileTransferProgress>()
 
-    // Touched only by the command processor (and its shutdown cleanup).
+    // Touched only by the command processor (and its shutdown cleanup); volatile so
+    // cancelReceive() can flag an in-progress final copy without waiting for the command queue.
+    @Volatile
     private var receiveState: ReceiveState? = null
     private var activeOffer: PendingOffer? = null
     private val hostClipboardGroups = mutableMapOf<String, ClipboardFileBatch>()
@@ -205,6 +207,10 @@ class FileTransferEngine(
 
     /** Cancels the active incoming transfer (or only [transferId]) and deletes its partial file. */
     fun cancelReceive(transferId: UUID? = null) {
+        val state = receiveState
+        if (state != null && (transferId == null || state.id == transferId)) {
+            state.cancelRequested = true
+        }
         commands.trySend(EngineCommand.CancelReceive(transferId))
     }
 
@@ -807,6 +813,27 @@ class FileTransferEngine(
         emitEvent(FileTransferEvent.Progress(progress))
     }
 
+    private fun reportReceiveFinalizingProgress(state: ReceiveState, copied: Long, total: Long) {
+        if (state.clipboardGroup != null) {
+            return
+        }
+        state.finalizingStarted = true
+        val totalBytes = if (state.size > 0L) state.size else total.coerceAtLeast(0L)
+        val copiedBytes = copied.coerceIn(0L, totalBytes)
+        state.lastFinalizingBytes = copiedBytes
+        val progress = FileTransferProgress(
+            transferId = state.id,
+            direction = FileTransferDirection.Receive,
+            fileName = state.savedName,
+            bytesTransferred = copiedBytes,
+            totalBytes = totalBytes,
+            resumed = state.wasResumed,
+            finalizing = true,
+        )
+        setProgress(progress)
+        emitEvent(FileTransferEvent.Progress(progress))
+    }
+
     private suspend fun handleHostFileComplete(message: ControlMessage) {
         val transferId = parseTransferId(message.transferId) ?: return
         val state = receiveState
@@ -818,8 +845,19 @@ class FileTransferEngine(
             return
         }
         val target = state.target
-        val committedName = try {
-            target?.commit()?.takeIf { it.isNotBlank() } ?: state.savedName
+        val committedName: String? = try {
+            target?.commitWithProgress(
+                onProgress = { copied, total -> reportReceiveFinalizingProgress(state, copied, total) },
+                isCanceled = { state.cancelRequested || closed },
+            )?.takeIf { it.isNotBlank() } ?: state.savedName
+        } catch (_: FileTransferCanceledException) {
+            if (closed) {
+                // Session teardown: cleanupOnClose aborts the target, preserves resumable
+                // partials and reports the connection loss.
+                return
+            }
+            cancelReceiveState(state)
+            return
         } catch (_: Exception) {
             null
         }
@@ -838,7 +876,13 @@ class FileTransferEngine(
         state.savedName = committedName
         val group = state.clipboardGroup
         if (group == null) {
-            reportReceiveProgress(state, state.size)
+            if (state.finalizingStarted) {
+                if (state.lastFinalizingBytes != state.size) {
+                    reportReceiveFinalizingProgress(state, state.size, state.size)
+                }
+            } else {
+                reportReceiveProgress(state, state.size)
+            }
         }
         try {
             sendControl(
@@ -925,6 +969,13 @@ class FileTransferEngine(
     private suspend fun handleCancelReceive(transferId: UUID?) {
         val state = receiveState ?: return
         if (transferId != null && state.id != transferId) {
+            return
+        }
+        cancelReceiveState(state)
+    }
+
+    private suspend fun cancelReceiveState(state: ReceiveState) {
+        if (receiveState !== state) {
             return
         }
         receiveState = null
@@ -1160,6 +1211,10 @@ class FileTransferEngine(
         var resumeKey: String? = null
         var resumeOffset: Long = 0L
         var wasResumed: Boolean = false
+        @Volatile
+        var cancelRequested: Boolean = false
+        var finalizingStarted: Boolean = false
+        var lastFinalizingBytes: Long = -1L
     }
 
     private class ClipboardFileBatch(
