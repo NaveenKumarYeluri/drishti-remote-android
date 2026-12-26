@@ -581,7 +581,16 @@ class SessionViewModel(
                 }
                 when (item) {
                     is SendQueueItem.Single -> {
-                        val outcome = engine.send(item.source)
+                        val source = item.source
+                        val size = try {
+                            source.fileSize
+                        } catch (_: Exception) {
+                            0L
+                        }
+                        if (size >= PREPARING_NOTICE_THRESHOLD_BYTES) {
+                            _transferMessages.tryEmit("Preparing ${source.fileName}\u2026")
+                        }
+                        val outcome = engine.send(source)
                         if (!outcome.success && !outcome.canceled) {
                             outcome.errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
                                 _transferMessages.tryEmit(message)
@@ -1156,6 +1165,7 @@ class SessionViewModel(
         private const val STATS_TICK_MS = 500L
         private const val MAX_DECODE_DIMENSION = 2560
         private const val MAX_CLIPBOARD_CHARS = 1024 * 1024
+        private const val PREPARING_NOTICE_THRESHOLD_BYTES = 8L * 1024 * 1024
 
         fun factory(store: SettingsStore, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer { SessionViewModel(store, appContext) }
