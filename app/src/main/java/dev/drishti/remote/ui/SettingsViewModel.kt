@@ -99,6 +99,52 @@ class SettingsViewModel(
         viewModelScope.launch { reloadRecordings() }
     }
 
+    /** Deletes one recording inside the recordings folder and refreshes the Settings list. */
+    fun deleteRecording(filePath: String) {
+        viewModelScope.launch { deleteRecordingInternal(filePath) }
+    }
+
+    private suspend fun deleteRecordingInternal(filePath: String) {
+        val root = try {
+            recordingsDirectory.canonicalFile
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        val target = try {
+            File(filePath).canonicalFile
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        val insideRoot = root != null && target != null &&
+            target.path.startsWith(root.path + File.separator)
+        if (!insideRoot || target == null || !target.isFile) {
+            AppLog.warn("Recording", "Rejected deleting a recording outside the recordings folder.")
+            setRecordingsError("Could not delete the recording.")
+            return
+        }
+        val deleted = try {
+            withContext(recordingsDispatcher) { target.delete() }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+        if (!deleted) {
+            AppLog.warn("Recording", "Could not delete the recording.")
+            setRecordingsError("Could not delete the recording.")
+            return
+        }
+        AppLog.info("Recording", "Deleted a local session recording.")
+        reloadRecordings()
+        if (!_recordingsState.value.isStatusError) {
+            _recordingsState.update { it.copy(statusMessage = "Recording deleted.", isStatusError = false) }
+        }
+    }
+
     fun reportPlaybackError(message: String) {
         setRecordingsError(message)
     }

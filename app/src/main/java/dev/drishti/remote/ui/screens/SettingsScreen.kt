@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,6 +59,7 @@ import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.recording.RecordingPlayerController
+import dev.drishti.remote.recording.RecordingRow
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
@@ -89,6 +92,8 @@ fun SettingsScreen(
     var playerController by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf<RecordingPlayerController?>(null)
     }
+    var playerPath by remember { mutableStateOf<String?>(null) }
+    var deleteCandidate by remember { mutableStateOf<RecordingRow?>(null) }
     LaunchedEffect(Unit) {
         viewModel.refreshRecordings()
     }
@@ -430,6 +435,7 @@ fun SettingsScreen(
                                         if (recording != null) {
                                             playerController?.close()
                                             playerController = RecordingPlayerController(recording)
+                                            playerPath = row.filePath
                                         }
                                     },
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -471,6 +477,12 @@ fun SettingsScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                 ) {
                                     Text("Share ${row.fileName}")
+                                }
+                                OutlinedButton(
+                                    onClick = { deleteCandidate = row },
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) {
+                                    Text("Delete ${row.fileName}")
                                 }
                             }
                         }
@@ -534,6 +546,35 @@ fun SettingsScreen(
             onDismiss = {
                 playerController?.close()
                 playerController = null
+                playerPath = null
+            },
+        )
+    }
+
+    deleteCandidate?.let { row ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text("Delete recording?") },
+            text = { Text("${row.fileName} will be permanently deleted from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteCandidate = null
+                        if (playerPath == row.filePath) {
+                            playerController?.close()
+                            playerController = null
+                            playerPath = null
+                        }
+                        viewModel.deleteRecording(row.filePath)
+                    },
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) {
+                    Text("Cancel")
+                }
             },
         )
     }

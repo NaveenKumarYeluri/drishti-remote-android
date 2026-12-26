@@ -129,6 +129,50 @@ class SettingsViewModelRecordingsTests {
     }
 
     @Test
+    fun deleteRecordingRemovesFileInsideFolderAndRejectsOutsidePaths(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val root = Files.createTempDirectory("drishti-settings-delete").toFile()
+        try {
+            val recordingsDir = File(root, "Recordings").apply { mkdirs() }
+            val valid = createSample(recordingsDir, "session-delete.drishtirec")
+            val outside = createSample(root, "outside.drishtirec")
+            val viewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = recordingsDir,
+                recordingsDispatcher = dispatcher,
+            )
+            viewModel.refreshRecordings()
+            advanceUntilIdle()
+            assertEquals(1, viewModel.recordingsState.value.items.size)
+
+            viewModel.deleteRecording(outside)
+            advanceUntilIdle()
+            assertTrue(File(outside).exists())
+            assertEquals("Could not delete the recording.", viewModel.recordingsState.value.statusMessage)
+            assertTrue(viewModel.recordingsState.value.isStatusError)
+
+            viewModel.refreshRecordings()
+            advanceUntilIdle()
+            viewModel.deleteRecording(valid)
+            advanceUntilIdle()
+            assertFalse(File(valid).exists())
+            assertTrue(viewModel.recordingsState.value.items.isEmpty())
+            assertEquals("Recording deleted.", viewModel.recordingsState.value.statusMessage)
+            assertFalse(viewModel.recordingsState.value.isStatusError)
+
+            viewModel.deleteRecording(valid)
+            advanceUntilIdle()
+            assertEquals("Could not delete the recording.", viewModel.recordingsState.value.statusMessage)
+            assertTrue(viewModel.recordingsState.value.isStatusError)
+            advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun ensureRecordingsDirectoryCreatesFolder(): Unit = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
