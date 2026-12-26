@@ -93,6 +93,7 @@ data class ControlMessage(
     val viewOnly: Boolean? = null,
     val supportsClipboard: Boolean? = null,
     val supportsFileTransfer: Boolean? = null,
+    val supportsAudio: Boolean? = null,
     val protocolVersion: Int? = null,
 
     // display + stream control
@@ -146,7 +147,8 @@ object ControlMessageCodec {
     // Canonical camelCase field names; lookup is lowercase so "ID", "hostName" and "HostName" all decode.
     private val canonicalFields: Map<String, String> = listOf(
         "type", "name", "version", "hostName", "platform", "auth",
-        "displays", "viewOnly", "supportsClipboard", "supportsFileTransfer", "protocolVersion",
+        "displays", "viewOnly", "supportsClipboard", "supportsFileTransfer", "supportsAudio",
+        "protocolVersion",
         "display", "maxFps", "quality", "scale", "paused",
         "nx", "ny", "button", "down", "vk", "extended", "text", "delta",
         "id", "timestampMs", "hostTimeMs",

@@ -100,6 +100,18 @@ class ControlMessageTests {
     }
 
     @Test
+    fun decodesAndSerializesSupportsAudio() {
+        val decoded = ControlMessageCodec.deserialize("""{"Type":"session_info","SupportsAudio":true}""")
+        assertNotNull(decoded)
+        assertEquals(true, decoded.supportsAudio)
+
+        val json = ControlMessageCodec.serialize(
+            ControlMessage(type = ControlTypes.SESSION_INFO, supportsAudio = false),
+        )
+        assertTrue(json.contains("\"supportsAudio\":false"))
+    }
+
+    @Test
     fun malformedInputReturnsNull() {
         assertNull(ControlMessageCodec.deserialize("not json"))
         assertNull(ControlMessageCodec.deserialize("[1,2,3]"))
@@ -194,6 +206,48 @@ class SessionPacketTests {
         assertNull(SessionPacketCodec.decode(wrappedInvalid))
         assertFailsWith<IllegalArgumentException> {
             SessionPacketCodec.encodeClipboardImage(byteArrayOf(1, 2, 3))
+        }
+    }
+
+    @Test
+    fun audioRulesMatchWireFormat() {
+        assertEquals(48000, AudioRules.SAMPLE_RATE)
+        assertEquals(2, AudioRules.CHANNELS)
+        assertEquals(16, AudioRules.BITS_PER_SAMPLE)
+        assertEquals(4, AudioRules.FRAME_BYTES)
+        assertEquals(192_000, AudioRules.BYTES_PER_SECOND)
+        assertEquals(20, AudioRules.CHUNK_MILLISECONDS)
+        assertEquals(3840, AudioRules.CHUNK_BYTES)
+        assertEquals(16 * 1024, AudioRules.MAX_CHUNK_BYTES)
+        assertEquals(0, AudioRules.MIN_VOLUME)
+        assertEquals(100, AudioRules.MAX_VOLUME)
+        assertEquals(80, AudioRules.DEFAULT_VOLUME)
+        assertTrue(AudioRules.isValidChunk(ByteArray(AudioRules.CHUNK_BYTES)))
+        assertTrue(AudioRules.isValidChunk(ByteArray(AudioRules.MAX_CHUNK_BYTES)))
+        assertFalse(AudioRules.isValidChunk(ByteArray(0)))
+        assertFalse(AudioRules.isValidChunk(ByteArray(3)))
+        assertFalse(AudioRules.isValidChunk(ByteArray(6)))
+        assertFalse(AudioRules.isValidChunk(ByteArray(AudioRules.MAX_CHUNK_BYTES + AudioRules.FRAME_BYTES)))
+    }
+
+    @Test
+    fun audioPacketsRoundTripAndValidatePcm() {
+        val pcm = ByteArray(AudioRules.CHUNK_BYTES) { (it % 251).toByte() }
+        val encoded = SessionPacketCodec.encodeAudio(pcm)
+        assertEquals(6, PacketKind.Audio.code)
+        assertEquals(PacketKind.Audio.code.toByte(), encoded[0])
+        val decoded = SessionPacketCodec.decode(encoded)
+        assertIs<SessionPacket.Audio>(decoded)
+        assertContentEquals(pcm, decoded.pcm)
+
+        val kind = PacketKind.Audio.code.toByte()
+        assertNull(SessionPacketCodec.decode(byteArrayOf(kind)))
+        assertNull(SessionPacketCodec.decode(byteArrayOf(kind, 1, 2, 3)))
+        assertNull(SessionPacketCodec.decode(byteArrayOf(kind) + ByteArray(6)))
+        assertNull(SessionPacketCodec.decode(byteArrayOf(kind) + ByteArray(AudioRules.MAX_CHUNK_BYTES + 4)))
+        assertFailsWith<IllegalArgumentException> { SessionPacketCodec.encodeAudio(byteArrayOf(1, 2, 3)) }
+        assertFailsWith<IllegalArgumentException> {
+            SessionPacketCodec.encodeAudio(ByteArray(AudioRules.MAX_CHUNK_BYTES + 4))
         }
     }
 

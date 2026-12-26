@@ -10,6 +10,7 @@ enum class PacketKind(val code: Int) {
     Clipboard(3),
     FileChunk(4),
     ClipboardImage(5),
+    Audio(6),
 }
 
 data class VideoFramePacket(
@@ -123,6 +124,7 @@ sealed interface SessionPacket {
     data class ClipboardText(val text: String) : SessionPacket
     data class ClipboardImage(val png: ByteArray) : SessionPacket
     data class FileChunk(val chunk: FileChunkPacket) : SessionPacket
+    data class Audio(val pcm: ByteArray) : SessionPacket
 }
 
 object SessionPacketCodec {
@@ -148,6 +150,11 @@ object SessionPacketCodec {
 
     fun encode(chunk: FileChunkPacket): ByteArray = wrap(PacketKind.FileChunk, chunk.encode())
 
+    fun encodeAudio(pcm: ByteArray): ByteArray {
+        require(AudioRules.isValidChunk(pcm)) { "Audio chunk is not valid PCM." }
+        return wrap(PacketKind.Audio, pcm)
+    }
+
     fun decode(plaintext: ByteArray): SessionPacket? {
         if (plaintext.isEmpty() || plaintext.size > MAX_PLAINTEXT_BYTES) {
             return null
@@ -161,6 +168,8 @@ object SessionPacketCodec {
                 if (ClipboardRules.isValidImage(payload)) SessionPacket.ClipboardImage(payload) else null
             PacketKind.VideoFrame.code -> VideoFramePacket.tryDecode(payload)?.let { SessionPacket.Video(it) }
             PacketKind.FileChunk.code -> FileChunkPacket.tryDecode(payload)?.let { SessionPacket.FileChunk(it) }
+            PacketKind.Audio.code ->
+                if (AudioRules.isValidChunk(payload)) SessionPacket.Audio(payload) else null
             else -> null
         }
     }

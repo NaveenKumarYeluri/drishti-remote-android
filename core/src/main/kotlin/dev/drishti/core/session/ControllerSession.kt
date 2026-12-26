@@ -75,6 +75,7 @@ data class ControllerSessionInfo(
     val viewOnly: Boolean = false,
     val supportsClipboard: Boolean = false,
     val supportsFileTransfer: Boolean = false,
+    val supportsAudio: Boolean = false,
     val protocolVersion: Int? = null,
 )
 
@@ -100,9 +101,9 @@ data class ControllerSessionResult(
  * negotiation, then a receive pump and a 2-second latency probe.
  *
  * The transport is owned by the session once [connect] succeeds. Collect [videoFrames],
- * [controlMessages], [clipboard] and [fileChunks] for session traffic, [latencyMs] for the
- * round-trip time, and [state] for the terminal close reason. Call [disconnect] for a graceful
- * close; [close] aborts immediately.
+ * [controlMessages], [clipboard], [fileChunks] and [audioChunks] for session traffic, [latencyMs]
+ * for the round-trip time, and [state] for the terminal close reason. Call [disconnect] for a
+ * graceful close; [close] aborts immediately.
  */
 class ControllerSession private constructor(
     private val secureSession: SecureSession,
@@ -152,6 +153,16 @@ class ControllerSession private constructor(
      */
     private val _fileEvents = MutableSharedFlow<FileSessionEvent>(extraBufferCapacity = 64)
     val fileEvents: SharedFlow<FileSessionEvent> = _fileEvents.asSharedFlow()
+
+    /**
+     * Validated PCM chunks (48 kHz, 16-bit stereo little-endian) from the host, emitted only when
+     * the host advertised `supportsAudio`. Old chunks are dropped if playback falls behind.
+     */
+    private val _audioChunks = MutableSharedFlow<ByteArray>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val audioChunks: SharedFlow<ByteArray> = _audioChunks.asSharedFlow()
 
     val transportKind: TransportKind
         get() = secureSession.transportKind
@@ -279,6 +290,11 @@ class ControllerSession private constructor(
                     is SessionPacket.FileChunk -> {
                         _fileChunks.tryEmit(packet.chunk)
                         _fileEvents.emit(FileSessionEvent.Chunk(packet.chunk))
+                    }
+                    is SessionPacket.Audio -> {
+                        if (info.supportsAudio) {
+                            _audioChunks.tryEmit(packet.pcm)
+                        }
                     }
                     is SessionPacket.Control -> {
                         val message = packet.message
@@ -474,6 +490,8 @@ class ControllerSession private constructor(
                 viewOnly = effectiveViewOnly,
                 supportsClipboard = !effectiveViewOnly && (sessionInfo.supportsClipboard ?: true),
                 supportsFileTransfer = !effectiveViewOnly && (sessionInfo.supportsFileTransfer ?: false),
+                // Audio is playback only, so it stays available in view-only sessions.
+                supportsAudio = sessionInfo.supportsAudio ?: false,
                 protocolVersion = sessionInfo.protocolVersion,
             )
 

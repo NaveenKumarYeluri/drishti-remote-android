@@ -1,5 +1,6 @@
 package dev.drishti.core.session
 
+import dev.drishti.core.protocol.AudioRules
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
@@ -36,6 +37,7 @@ class ControllerSessionTests {
         viewOnly: Boolean = false,
         supportsClipboard: Boolean = true,
         supportsFileTransfer: Boolean = true,
+        supportsAudio: Boolean = false,
         displays: List<DisplayInfo> = listOf(
             DisplayInfo(index = 0, name = "DISPLAY1", x = 0, y = 0, width = 1920, height = 1080, primary = true),
         ),
@@ -49,6 +51,7 @@ class ControllerSessionTests {
         viewOnly = viewOnly,
         supportsClipboard = supportsClipboard,
         supportsFileTransfer = supportsFileTransfer,
+        supportsAudio = supportsAudio,
     )
 
     @Test
@@ -85,6 +88,7 @@ class ControllerSessionTests {
         assertFalse(session.info.viewOnly)
         assertTrue(session.info.supportsClipboard)
         assertTrue(session.info.supportsFileTransfer)
+        assertFalse(session.info.supportsAudio)
         assertEquals(listOf("PRIMARY", "SECOND"), session.info.displays.map { it.name })
         assertEquals(listOf(0, 1), session.info.displays.map { it.index })
         assertEquals(ControllerConnectionState.Connected, session.state.value)
@@ -323,6 +327,69 @@ class ControllerSessionTests {
             rejected = true
         }
         assertTrue(rejected)
+        session.disconnect()
+    }
+
+    @Test
+    fun audioChunksAreDeliveredWhenHostSupportsAudioIncludingViewOnly() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345", negotiateViewOnly = true)
+        host.startSessionHost(
+            backgroundScope,
+            sessionInfo(
+                viewOnly = true,
+                supportsClipboard = false,
+                supportsFileTransfer = false,
+                supportsAudio = true,
+            ),
+        )
+
+        val result = ControllerSession.connect(
+            transport = controllerTransport,
+            secret = "ABCD2345",
+            authMode = ControlTypes.AUTH_CODE,
+            viewOnly = true,
+            scope = backgroundScope,
+        )
+        val session = assertNotNull(result.session)
+        assertTrue(session.info.viewOnly)
+        assertTrue(session.info.supportsAudio)
+        val audio = mutableListOf<ByteArray>()
+        backgroundScope.launch { session.audioChunks.collect { audio += it } }
+        runCurrent()
+
+        val first = ByteArray(AudioRules.CHUNK_BYTES) { 0x11 }
+        val second = ByteArray(AudioRules.FRAME_BYTES) { 0x22 }
+        host.sendAudio(first)
+        host.sendAudio(second)
+        runCurrent()
+        assertEquals(2, audio.size)
+        assertContentEquals(first, audio[0])
+        assertContentEquals(second, audio[1])
+        session.disconnect()
+    }
+
+    @Test
+    fun audioChunksAreIgnoredWhenHostDoesNotAdvertiseSupport() = runTest {
+        val (controllerTransport, hostTransport) = transports()
+        val host = FakeHost(hostTransport, code = "ABCD2345")
+        host.startSessionHost(backgroundScope, sessionInfo(supportsAudio = false))
+
+        val result = ControllerSession.connect(
+            transport = controllerTransport,
+            secret = "ABCD2345",
+            authMode = ControlTypes.AUTH_CODE,
+            scope = backgroundScope,
+        )
+        val session = assertNotNull(result.session)
+        assertFalse(session.info.supportsAudio)
+        val audio = mutableListOf<ByteArray>()
+        backgroundScope.launch { session.audioChunks.collect { audio += it } }
+        runCurrent()
+
+        host.sendAudio(ByteArray(AudioRules.CHUNK_BYTES) { 0x33 })
+        runCurrent()
+        assertTrue(audio.isEmpty())
         session.disconnect()
     }
 

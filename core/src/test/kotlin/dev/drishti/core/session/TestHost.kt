@@ -171,6 +171,10 @@ internal class FakeHost(
         sendPacket(SessionPacketCodec.encode(chunk))
     }
 
+    suspend fun sendAudio(pcm: ByteArray) {
+        sendPacket(SessionPacketCodec.encodeAudio(pcm))
+    }
+
     private suspend fun sendPacket(plaintext: ByteArray) {
         val hostChannel = channel ?: throw IOException("Handshake has not completed.")
         transport.sendBinary(hostChannel.seal(plaintext))
