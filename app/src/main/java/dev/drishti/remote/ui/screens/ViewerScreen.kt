@@ -996,6 +996,7 @@ private fun TransferProgressCard(
             transfers.forEach { transfer ->
                 val sending = transfer.direction == FileTransferDirection.Send
                 val verb = when {
+                    transfer.preparing -> "Preparing"
                     transfer.finalizing -> "Finishing"
                     transfer.resumed -> "Resuming"
                     sending -> "Sending"
@@ -1028,6 +1029,7 @@ private fun TransferProgressCard(
                             },
                             modifier = Modifier.semantics {
                                 val action = when {
+                                    transfer.preparing -> "preparing"
                                     transfer.finalizing -> "finishing"
                                     sending -> "sending"
                                     else -> "receiving"

@@ -42,6 +42,7 @@ object TransferNotifications {
 
         val primary = active.first()
         val title = when {
+            primary.preparing -> "Preparing to send"
             primary.finalizing -> "Finishing download"
             primary.direction == FileTransferDirection.Send -> "Sending to PC"
             else -> "Receiving from PC"

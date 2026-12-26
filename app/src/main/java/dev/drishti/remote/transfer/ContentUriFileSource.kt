@@ -2,15 +2,27 @@ package dev.drishti.remote.transfer
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import dev.drishti.core.transfer.FileTransferCanceledException
+import dev.drishti.core.transfer.FileTransferHash
 import dev.drishti.core.transfer.FileTransferSource
+import dev.drishti.core.transfer.ResumeKeyCache
 import java.io.IOException
 import java.io.InputStream
 
-/** Streams a file chosen through the Storage Access Framework (`content://` URI). */
+/**
+ * Streams a file chosen through the Storage Access Framework (`content://` URI).
+ *
+ * Resume hashing reports progress and can be canceled between chunks. When the provider exposes
+ * both a size and a positive last-modified timestamp, the computed SHA-256 resume key is cached
+ * in memory per URI + size + timestamp so a retry of the same file does not re-hash it.
+ */
 class ContentUriFileSource(
     context: Context,
     private val uri: Uri,
+    private val resumeKeyCache: ResumeKeyCache = defaultResumeKeyCache,
 ) : FileTransferSource {
     private val resolver = context.applicationContext.contentResolver
 
@@ -22,8 +34,42 @@ class ContentUriFileSource(
 
     override val fileSize: Long by lazy { querySize() }
 
+    private val lastModifiedMs: Long by lazy { queryLastModified() }
+
     override fun open(): InputStream =
         resolver.openInputStream(uri) ?: throw IOException("Could not open the selected file.")
+
+    override fun computeResumeKeyWithProgress(
+        onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
+        isCanceled: () -> Boolean,
+    ): String {
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        val cacheId = uri.toString()
+        val size = fileSize
+        val modified = lastModifiedMs
+        val cached = resumeKeyCache.get(cacheId, size, modified)
+        if (cached != null) {
+            val total = size.coerceAtLeast(0L)
+            onProgress(0L, total)
+            if (isCanceled()) {
+                throw FileTransferCanceledException()
+            }
+            onProgress(total, total)
+            return cached
+        }
+        val key = open().use { input ->
+            FileTransferHash.computeResumeKey(
+                input = input,
+                totalBytes = size,
+                onProgress = onProgress,
+                isCanceled = isCanceled,
+            )
+        }
+        resumeKeyCache.put(cacheId, size, modified, key)
+        return key
+    }
 
     private fun queryName(): String? {
         return try {
@@ -63,5 +109,34 @@ class ContentUriFileSource(
         } catch (_: Exception) {
             -1L
         }
+    }
+
+    private fun queryLastModified(): Long {
+        val documentModified = queryLongColumn(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        if (documentModified > 0L) {
+            return documentModified
+        }
+        val mediaSeconds = queryLongColumn(MediaStore.MediaColumns.DATE_MODIFIED)
+        return if (mediaSeconds > 0L) mediaSeconds * 1000L else -1L
+    }
+
+    private fun queryLongColumn(column: String): Long {
+        return try {
+            resolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(column)
+                    if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else -1L
+                } else {
+                    -1L
+                }
+            } ?: -1L
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    companion object {
+        /** Process-wide in-memory hash cache shared by all SAF send sources. */
+        private val defaultResumeKeyCache = ResumeKeyCache()
     }
 }
