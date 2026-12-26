@@ -54,7 +54,7 @@ object FileTransferRules {
         return trimmed.lowercase(Locale.ROOT)
     }
 
-    private fun hexLower(bytes: ByteArray): String {
+    internal fun hexLower(bytes: ByteArray): String {
         val builder = StringBuilder(bytes.size * 2)
         for (byte in bytes) {
             builder.append(HEX[(byte.toInt() shr 4) and 0xF])

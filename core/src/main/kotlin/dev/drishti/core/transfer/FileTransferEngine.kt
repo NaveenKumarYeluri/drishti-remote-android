@@ -191,6 +191,8 @@ class FileTransferEngine(
 
     /** Cancels the active outgoing transfer, if any. */
     fun cancelSend() {
+        val state = synchronized(lock) { sendState }
+        state?.cancelRequested = true
         val job = synchronized(lock) { activeSendJob }
         job?.cancel()
     }
@@ -269,15 +271,22 @@ class FileTransferEngine(
         onProgress: ((FileTransferProgress) -> Unit)?,
     ): FileTransferOutcome {
         var started = false
+        val sendContext = currentCoroutineContext()
         try {
             if (closed) {
                 return failSend(state, "The session is not connected.", sendCancel = false)
             }
-            currentCoroutineContext().ensureActive()
+            sendContext.ensureActive()
+            reportSendPreparingProgress(state, 0L)
             val resumeKey = try {
-                source.computeResumeKey()
+                source.computeResumeKeyWithProgress(
+                    onProgress = { hashed, _ -> reportSendPreparingProgress(state, hashed) },
+                    isCanceled = { state.cancelRequested || closed || !sendContext.isActive },
+                )
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: FileTransferCanceledException) {
+                throw CancellationException("The transfer was canceled.")
             } catch (_: Exception) {
                 return failSend(state, "Could not read the file.", sendCancel = false)
             }
@@ -436,6 +445,29 @@ class FileTransferEngine(
             )
             return FileTransferOutcome.canceled()
         }
+    }
+
+    private fun reportSendPreparingProgress(state: SendState, hashedBytes: Long) {
+        if (state.clipboardGroup != null) {
+            return
+        }
+        val totalBytes = state.size.coerceAtLeast(0L)
+        val hashed = hashedBytes.coerceIn(0L, totalBytes)
+        if (state.lastPreparingBytes == hashed) {
+            return
+        }
+        state.lastPreparingBytes = hashed
+        val progress = FileTransferProgress(
+            transferId = state.id,
+            direction = FileTransferDirection.Send,
+            fileName = state.fileName,
+            bytesTransferred = hashed,
+            totalBytes = totalBytes,
+            resumed = false,
+            preparing = true,
+        )
+        setProgress(progress)
+        emitEvent(FileTransferEvent.Progress(progress))
     }
 
     private fun reportSendProgress(
@@ -1182,6 +1214,11 @@ class FileTransferEngine(
 
         @Volatile
         var resumed: Boolean = false
+
+        @Volatile
+        var cancelRequested: Boolean = false
+
+        var lastPreparingBytes: Long = -1L
     }
 
     private data class SendAccepted(

@@ -9,6 +9,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.UUID
 
 enum class FileTransferDirection { Send, Receive }
@@ -27,6 +28,11 @@ data class FileTransferProgress(
      * download location. [bytesTransferred] then tracks the copied bytes (0..totalBytes).
      */
     val finalizing: Boolean = false,
+    /**
+     * True while a send is hashing the source to compute its resume key before `file_start`.
+     * [bytesTransferred] then tracks the hashed bytes (0..totalBytes).
+     */
+    val preparing: Boolean = false,
 ) {
     val percent: Int
         get() = if (totalBytes <= 0L) {
@@ -167,6 +173,103 @@ object FileTransferCopy {
     }
 }
 
+/**
+ * Computes the SHA-256 resume key used by the host to resume a staged partial, reporting bounded
+ * progress updates and polling [isCanceled] between 64 KiB chunks. `totalBytes` is the known file
+ * size (or a negative value when unknown); the final hash is identical to
+ * [FileTransferRules.computeResumeKey].
+ */
+object FileTransferHash {
+    fun computeResumeKey(
+        input: InputStream,
+        totalBytes: Long,
+        onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        isCanceled: () -> Boolean = { false },
+    ): String {
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val total = totalBytes.coerceAtLeast(0L)
+        val step = maxOf(FileTransferRules.CHUNK_SIZE.toLong(), total / 100L).coerceAtLeast(1L)
+        val buffer = ByteArray(FileTransferRules.CHUNK_SIZE)
+        var hashed = 0L
+        var lastReported = 0L
+        onProgress(0L, total)
+        while (true) {
+            if (isCanceled()) {
+                throw FileTransferCanceledException()
+            }
+            val read = input.read(buffer)
+            if (read < 0) {
+                break
+            }
+            if (read == 0) {
+                continue
+            }
+            digest.update(buffer, 0, read)
+            hashed += read
+            if (hashed - lastReported >= step) {
+                lastReported = hashed
+                onProgress(hashed, total)
+            }
+        }
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        if (lastReported != hashed) {
+            onProgress(hashed, total)
+        }
+        return FileTransferRules.hexLower(digest.digest())
+    }
+}
+
+/**
+ * Small in-memory LRU cache for resume hashes, keyed by source identity plus size and
+ * last-modified timestamp. Entries without a positive timestamp are not cached so a changed file
+ * can never reuse a stale key. Never persisted or logged.
+ */
+class ResumeKeyCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
+    private data class Key(val id: String, val size: Long, val lastModifiedMs: Long)
+
+    private val entries = object : LinkedHashMap<Key, String>(maxEntries.coerceAtLeast(1), 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String>?): Boolean =
+            size > maxEntries.coerceAtLeast(1)
+    }
+
+    @Synchronized
+    fun get(id: String, size: Long, lastModifiedMs: Long): String? {
+        if (!isCacheable(id, size, lastModifiedMs)) {
+            return null
+        }
+        return entries[Key(id, size, lastModifiedMs)]
+    }
+
+    @Synchronized
+    fun put(id: String, size: Long, lastModifiedMs: Long, resumeKey: String) {
+        if (!isCacheable(id, size, lastModifiedMs)) {
+            return
+        }
+        val valid = FileTransferRules.tryValidateResumeKey(resumeKey) ?: return
+        entries[Key(id, size, lastModifiedMs)] = valid
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    @Synchronized
+    fun size(): Int = entries.size
+
+    private fun isCacheable(id: String, size: Long, lastModifiedMs: Long): Boolean =
+        id.isNotEmpty() && size >= 0L && lastModifiedMs > 0L
+
+    companion object {
+        const val DEFAULT_MAX_ENTRIES = 32
+    }
+}
+
 /** A local file (or content-provider stream) that can be sent to the host. */
 interface FileTransferSource {
     val fileName: String
@@ -177,9 +280,32 @@ interface FileTransferSource {
 
     /**
      * Computes the SHA-256 content hash used by the host to resume a staged partial. The default
-     * reads the source once; sources with cheaper metadata can override it.
+     * delegates to [computeResumeKeyWithProgress]; sources with cheaper metadata or a cache can
+     * override either method.
      */
-    fun computeResumeKey(): String = open().use { FileTransferRules.computeResumeKey(it) }
+    fun computeResumeKey(): String = computeResumeKeyWithProgress()
+
+    /**
+     * Computes the SHA-256 content hash used by the host to resume a staged partial, reporting
+     * progress and polling [isCanceled] between chunks. The default reads [open] once. Override
+     * this (or [computeResumeKey]) when the source has cached metadata or a cheaper hash.
+     */
+    fun computeResumeKeyWithProgress(
+        onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        isCanceled: () -> Boolean = { false },
+    ): String {
+        if (isCanceled()) {
+            throw FileTransferCanceledException()
+        }
+        return open().use { input ->
+            FileTransferHash.computeResumeKey(
+                input = input,
+                totalBytes = fileSize,
+                onProgress = onProgress,
+                isCanceled = isCanceled,
+            )
+        }
+    }
 }
 
 /**

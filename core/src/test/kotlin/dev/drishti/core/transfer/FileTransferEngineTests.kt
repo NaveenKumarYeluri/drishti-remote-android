@@ -191,6 +191,131 @@ class FileTransferEngineTests {
     }
 
     @Test
+    fun sendReportsPreparingProgressBeforeFileStart() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val events = mutableListOf<FileTransferEvent>()
+        backgroundScope.launch { harness.engine.events.collect { events += it } }
+        runCurrent()
+
+        val payload = ByteArray(100) { index -> index.toByte() }
+        val key = resumeKeyFor(payload)
+        val source = object : FileTransferSource {
+            override val fileName: String = "prep.bin"
+            override val fileSize: Long = payload.size.toLong()
+            override fun open(): InputStream = ByteArrayInputStream(payload)
+            override fun computeResumeKeyWithProgress(
+                onProgress: (Long, Long) -> Unit,
+                isCanceled: () -> Boolean,
+            ): String {
+                onProgress(0L, payload.size.toLong())
+                onProgress(50L, payload.size.toLong())
+                onProgress(100L, payload.size.toLong())
+                return key
+            }
+        }
+        var startControl: ControlMessage? = null
+        val hostJob = backgroundScope.launch {
+            for (item in harness.outgoing) {
+                if (item !is Outgoing.Control) continue
+                when (item.message.type) {
+                    ControlTypes.FILE_START -> {
+                        startControl = item.message
+                        harness.sendHostControl(
+                            ControlMessage(
+                                type = ControlTypes.FILE_ACCEPT,
+                                transferId = item.message.transferId,
+                                fileName = "prep.bin",
+                            ),
+                        )
+                    }
+
+                    ControlTypes.FILE_COMPLETE -> {
+                        harness.sendHostControl(
+                            ControlMessage(
+                                type = ControlTypes.FILE_DONE,
+                                transferId = item.message.transferId,
+                                fileName = "prep.bin",
+                                fileSize = payload.size.toLong(),
+                            ),
+                        )
+                        break
+                    }
+                }
+            }
+        }
+        runCurrent()
+
+        val result = harness.engine.send(source)
+        hostJob.join()
+        runCurrent()
+
+        assertTrue(result.success, "Expected success but got ${result.errorMessage}")
+        val start = assertNotNull(startControl)
+        assertEquals(ControlTypes.FILE_START, start.type)
+        assertEquals(key, start.resumeKey)
+        val preparing = events.filterIsInstance<FileTransferEvent.Progress>()
+            .map { it.progress }
+            .filter { it.preparing }
+        assertEquals(listOf(0L, 50L, 100L), preparing.map { it.bytesTransferred })
+        assertTrue(
+            preparing.all {
+                it.direction == FileTransferDirection.Send &&
+                    it.totalBytes == payload.size.toLong() &&
+                    it.fileName == "prep.bin"
+            },
+        )
+        assertTrue(events.any { it is FileTransferEvent.Started && it.progress.direction == FileTransferDirection.Send })
+        assertTrue(harness.engine.activeTransfers.value.isEmpty())
+        harness.engine.close()
+    }
+
+    @Test
+    fun cancelSendDuringPreparingCancelsWithoutFileStart() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val forwarded = mutableListOf<Outgoing>()
+        val events = mutableListOf<FileTransferEvent>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        backgroundScope.launch { harness.engine.events.collect { events += it } }
+        runCurrent()
+
+        var engineRef: FileTransferEngine? = null
+        val source = object : FileTransferSource {
+            override val fileName: String = "cancel-prep.bin"
+            override val fileSize: Long = 100L
+            override fun open(): InputStream = ByteArrayInputStream(ByteArray(100))
+            override fun computeResumeKeyWithProgress(
+                onProgress: (Long, Long) -> Unit,
+                isCanceled: () -> Boolean,
+            ): String {
+                onProgress(0L, 100L)
+                onProgress(50L, 100L)
+                engineRef?.cancelSend()
+                if (isCanceled()) throw FileTransferCanceledException()
+                return resumeKeyFor(ByteArray(100))
+            }
+        }
+        engineRef = harness.engine
+
+        val result = harness.engine.send(source)
+        runCurrent()
+
+        assertTrue(result.canceled)
+        assertFalse(result.success)
+        assertTrue(forwarded.isEmpty(), "Cancel during hashing must not send file_start")
+        val canceled = events.filterIsInstance<FileTransferEvent.Canceled>().single()
+        assertEquals(FileTransferDirection.Send, canceled.direction)
+        assertEquals("cancel-prep.bin", canceled.fileName)
+        val preparing = events.filterIsInstance<FileTransferEvent.Progress>()
+            .map { it.progress }
+            .filter { it.preparing }
+        assertEquals(listOf(0L, 50L), preparing.map { it.bytesTransferred })
+        assertTrue(harness.engine.activeTransfers.value.isEmpty())
+        harness.engine.close()
+    }
+
+    @Test
     fun sendRejectsOversizedFilesAndConcurrentTransfers() = runTest {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope)
