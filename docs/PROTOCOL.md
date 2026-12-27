@@ -181,10 +181,16 @@ platform:"android", version}` (no `supportsP2P`, so relay sessions stay on the r
 `registered`, `incoming {sessionId, controllerName}`, `relay` text (base64), binary
 `[16-byte .NET GUID][sealed packet]`, `peer_left` and sends `close_session`. `HostHandshake`
 accepts only `auth: "code"` and answers password attempts with `unattended_disabled`; unlike the
-Windows host there is no stored verifier. `session_info` advertises `supportsClipboard: false`,
-`supportsFileTransfer: false`, `supportsAudio: false`, one display (capped capture dimensions)
-and negotiated `viewOnly`. `file_start` receives `file_error`; mouse/key/text controls are
-mapped to Accessibility gestures/global actions or ignored in view-only sessions. `set_stream`
+Windows host there is no stored verifier. `session_info` advertises `supportsClipboard: true`
+when not view-only (plain text only), `supportsFileTransfer: false`, `supportsAudio: false`, one
+display (capped capture dimensions) and negotiated `viewOnly`. Plain-text clipboard follows the
+Windows wire flow: controller `clipboard_set {text}` or binary packet kind 3 updates the Android
+clipboard (truncated to 1 MiB, echo suppressed); `clipboard_get` answers with a binary kind 3
+`ClipboardText` packet; a 700 ms host poller sends host clipboard changes after the initial
+snapshot (1.5 s applied-echo window). Android 10+ background clipboard read restrictions mean
+host polling only sees changes while Drishti is foreground. View-only ignores clipboard controls
+and packets. `file_start` receives `file_error`; mouse/key/text controls are mapped to
+Accessibility gestures/global actions or ignored in view-only sessions. `set_stream`
 quality/FPS/scale/paused apply to JPEG capture/encoding (longest side capped at 1280 px).
 
 ## View-only

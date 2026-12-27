@@ -109,9 +109,11 @@ and never captures audio from the phone's microphone or speakers.
   frames are captured in memory, JPEG-encoded, and sent only inside the end-to-end encrypted
   session; frames are never written to disk, recordings, clipboard, diagnostics or logs.
 - Connections require the rotating one-time code and an explicit Allow/Deny consent prompt in
-  the app (60 s timeout while backgrounded). The host advertises clipboard, file transfer and
-  host audio as unsupported and ignores/rejects those packets; no microphone, contacts, storage
-  or location access is added.
+  the app (60 s timeout while backgrounded). The host advertises file transfer and host audio as
+  unsupported and ignores/rejects those packets; plain-text clipboard sync is offered when not
+  view-only (never logged or persisted, skipped in view-only sessions, and Android 10+ background
+  read restrictions apply); clipboard images/copied files are ignored; no microphone, contacts,
+  storage or location access is added.
 - Input injection uses `HostAccessibilityService`, enabled explicitly by the user in Android
   Accessibility settings. It can read the focused editable node for best-effort text append and
   perform gestures/global Back/Home/Recents actions only while hosting; no accessibility data is

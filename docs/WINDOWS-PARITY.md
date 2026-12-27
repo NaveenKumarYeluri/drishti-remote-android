@@ -43,7 +43,7 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
 | Host-to-controller system audio (`fa63138`, docs `490fa2f`) | Done (manual QA pending) | Controller only (Android is not a host). Core `f463b80`: `AudioRules`, packet kind 6 PCM decode validation/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. Milestone 12 (`f165d82`, run `51927870552`) adds `AudioFocusManager`/`AndroidAudioFocusManager` (API 26 `AudioFocusRequest`, main-looper callbacks) and `SessionAudioController` focus request/abandon/duck/transient-pause-resume/permanent-loss behavior + 4 JVM tests. See details/deviations below. |
 | Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Done (manual QA pending) | Milestone 9: core `c52dc36` (run `51910791768`) adds `UdpReflection` (`DRR1`/`DRA1`), reliable `UdpTransport` (`DRU1`), `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, `DRP1` probes, SHA-256 token, candidates) and `SignalMessage` P2P fields; `38996c8` (run `51912519904`) wires `RelaySession` capability parsing + `ControllerSession.connect` upgrade/fallback before SRP with tests; app `879668d` (run `51912977713`) shows Direct P2P in viewer header, ended overlay, diagnostics and session history (`SessionRecord.p2p`) while preserving relay reconnect target/URL. IPv4 only, no mid-session fallback; legacy relays/hosts stay on relay. |
-| Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` (4) + `HostTransportTests` (4); app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Host advertises clipboard/file/Audio false, attended one-time code only, no P2P. See details below. |
+| Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` + `HostTransportTests`; app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Milestone 15 (`abbe42c`, `9a1643a`) adds plain-text host clipboard sync both directions (`HostClipboardSink`, `AndroidHostClipboard`, `session_info.supportsClipboard=true` except view-only); clipboard images/files, file transfer, host audio and P2P remain unavailable. See details below. |
 
 ## Feature details and follow-ups
 
@@ -306,17 +306,19 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
     to relay, and does not support HTTP proxies; `ControllerSession.connect` adds up to
     `p2pTimeoutMs` (3 s) before falling back when hole punching is impossible.
 11. **Android host MVP limitations**: attended one-time-code sessions only (password auth gets
-    `unattended_disabled`); host advertises `supportsClipboard=false`, `supportsFileTransfer=false`
-    and `supportsAudio=false`; `host_file_*`/clipboard packets are ignored and `file_start`
-    returns `file_error`; no host P2P (`supportsP2P` omitted, relay-only for NAT); screen capture
-    is capped at 1280 px longest side with current config applied on encode (rotation/display
-    size changes are not re-announced); input relies on AccessibilityService gestures (tap/swipe,
-    right-click long press, wheel swipes, Back/Home/Recents, best-effort text append on focused
-    editable fields; no raw key injection), so it does nothing until the user enables
-    Accessibility; controller chat only updates a transient Host status line; host sessions are
-    not stored in the controller session history; consent requires the app UI (60 s timeout while
-    backgrounded); Android 14+ requires the foreground media-projection service order implemented
-    in `AndroidHostService` and still needs real-device verification.
+    `unattended_disabled`); host advertises `supportsClipboard=true` for **plain text only**
+    (images/copied-file clipboard packets are ignored; Android 10+ blocks background clipboard
+    reads so host polling works only while the app is foreground), `supportsFileTransfer=false`
+    and `supportsAudio=false`; `host_file_*`/clipboard image and file packets are ignored and
+    `file_start` returns `file_error`; no host P2P (`supportsP2P` omitted, relay-only for NAT);
+    screen capture is capped at 1280 px longest side with current config applied on encode
+    (rotation/display size changes are not re-announced); input relies on AccessibilityService
+    gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
+    append on focused editable fields; no raw key injection), so it does nothing until the user
+    enables Accessibility; controller chat only updates a transient Host status line; host
+    sessions are not stored in the controller session history; consent requires the app UI (60 s
+    timeout while backgrounded); Android 14+ requires the foreground media-projection service
+    order implemented in `AndroidHostService` and still needs real-device verification.
 
 ### Audio limitations (Android)
 
@@ -464,7 +466,9 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
   controller via a shown direct address (LAN discovery), and via the relay 9-digit device ID;
   verify consent Allow, Deny and timeout, view-only input blocking, screen update and rotation,
   quality/FPS/scale/paused from controller presets, tap/swipe/drag/right-long-press/wheel/
-  Back/Home/Recents/text input, chat status line, `file_start` rejection, code rotation after
+  Back/Home/Recents/text input, chat status line, `file_start` rejection, host plain-text
+  clipboard sync both ways (`clipboard_set`, `clipboard_get`, host polling while foreground,
+  echo suppression, view-only blocking, background read restriction), code rotation after
   approval and 5-minute expiry, session end/disconnect, system-UI screen-share stop cleaning up
   hosting, notification Stop action, host settings/device ID persistence after restart, and no
   UI/ANR when hosting in background or while Android 14+ requires the mediaProjection foreground

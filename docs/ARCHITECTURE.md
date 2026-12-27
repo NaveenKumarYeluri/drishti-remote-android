@@ -126,10 +126,12 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
 - Core: `HostHandshake` mirrors the host side of the existing SRP-6a wire handshake (one-time
   code only; password requests get `unattended_disabled`; approval callback with timeout;
   encrypted `accepted`/`rejected` with `viewOnly`); `HostSession` receives `hello`, sends
-  `session_info` (platform `android`, display list, `supportsClipboard/FileTransfer/Audio =
-  false`), handles ping/pong, `set_stream` (`HostStreamConfig` quality 30-95, maxFps 5-30, scale
-  0.25-1.0, paused), `select_display`, input controls through `HostInputSink` (ignored in
-  view-only), chat callback, `file_start` -> `file_error` and outbound JPEG `VideoFramePacket`s.
+  `session_info` (platform `android`, display list, `supportsClipboard = !viewOnly` for plain
+  text, `supportsFileTransfer/Audio = false`), handles ping/pong, `set_stream` (`HostStreamConfig`
+  quality 30-95, maxFps 5-30, scale 0.25-1.0, paused), `select_display`, input controls through
+  `HostInputSink` (ignored in view-only), chat callback, plain-text clipboard (`clipboard_get`/
+  `clipboard_set`/binary `ClipboardText`/700 ms polling with echo suppression through
+  `HostClipboardSink`), `file_start` -> `file_error` and outbound JPEG `VideoFramePacket`s.
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.
@@ -139,7 +141,8 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   broadcast; `HostScreenCapture` captures MediaProjection frames capped at 1280 px longest side
   with a conflated ImageReader -> background JPEG encoder honoring stream config;
   `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures, Back/Home/Recents and
-  best-effort focused text; `HostScreen` is the Host tab (start permission flow, device ID, code
+  best-effort focused text; `AndroidHostClipboard` bridges host session plain-text clipboard to
+  `AndroidClipboard`; `HostScreen` is the Host tab (start permission flow, device ID, code
   and countdown, addresses/relay status, active sessions, settings) and `DrishtiRoot` shows the
   global consent dialog. Host settings/device ID live in DataStore via `HostRules`.
 
@@ -154,7 +157,7 @@ data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore
 transfer/      ContentUriFileSource (progress/cancel + cached resume keys), AndroidReceiveTargets (MediaStore/legacy + resumable partials; finalizing copy uses FileTransferCopy with progress/cancel), TransferFileNames, notifications
 recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
 audio/         AudioPlayback/AudioFocusManager interfaces, AndroidAudioPlayback (AudioTrack PCM16 stereo), AndroidAudioFocusManager (AudioFocusRequest), SessionAudioController (mute/start/notice/focus/lifecycle state)
-host/          HostRuntime, HostEngine, HostScreenCapture (MediaProjection), AndroidHostService + HostStopReceiver, HostAccessibilityService, AndroidHostInput
+host/          HostRuntime, HostEngine, HostScreenCapture (MediaProjection), AndroidHostService + HostStopReceiver, HostAccessibilityService, AndroidHostInput, AndroidHostClipboard, HostKeepAwakeOverlay
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 

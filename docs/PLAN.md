@@ -513,16 +513,35 @@ and control this device (attended one-time code + approval; no new protocol vers
 - **Host scope/limits**: attended one-time code only (no unattended password verifier yet);
   screen capture capped at 1280 px longest side; input is accessibility-gesture based (no raw
   key events; text insertion best-effort on focused editable fields; Accessibility must be
-  enabled by the user); host `supportsClipboard=false`, `supportsFileTransfer=false`,
-  `supportsAudio=false`; Android host omits `supportsP2P` so relay sessions stay on relay (no
-  host UDP hole punching yet); controller chat messages appear only as a transient Host status
-  line; connected controller history is not recorded into the controller session history.
+  enabled by the user); host `supportsClipboard=true` for plain text only,
+  `supportsFileTransfer=false`, `supportsAudio=false`; Android host omits `supportsP2P` so relay
+  sessions stay on relay (no host UDP hole punching yet); controller chat messages appear only as
+  a transient Host status line; connected controller history is not recorded into the controller
+  session history.
 - **Manual QA** - pending on real devices: enable Accessibility, start hosting from the Host tab,
   approve screen capture, connect from Windows/Android controller over LAN/direct, relay, and
   view-only; verify code rotation/expiry, consent Allow/Deny/timeout, screen frames/rotation,
   tap/swipe/drag/right-long-press/wheel/Back/Home/Recents/text input, `set_stream`
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
+
+## Milestone 15 - Android host plain-text clipboard sync (implementation complete; manual QA pending)
+
+- **Core** (`abbe42c`, test fixes `c5338c4`, `52be26c`): `HostClipboardSink`
+  (`readText`/`writeText`); `HostSession` advertises `supportsClipboard = !viewOnly`, handles
+  controller `clipboard_set` and binary `ClipboardText` by writing the text (truncated to 1 MiB)
+  and suppressing the echo, answers `clipboard_get` with a binary `ClipboardText` packet, and runs
+  a 700 ms clipboard poller for host-side text changes (initial clipboard snapshotted, 1.5 s
+  applied-echo window). View-only sessions advertise `supportsClipboard=false` and ignore
+  clipboard controls/packets. Tests: `HostIntegrationTests.hostClipboardTextSyncsBothWaysAndViewOnlyBlocksIt`.
+- **App** (`9a1643a`): `AndroidHostClipboard` bridges `HostSession` to `AndroidClipboard.read`/
+  `write` (writes posted to the main looper); `HostEngine` passes it to each `HostSession`.
+  Android 10+ blocks background clipboard reads, so host polling only sees changes while the
+  Drishti app is in the foreground; controller->host clipboard writes still work. Clipboard
+  images/copied files, file transfer, host audio and P2P remain unimplemented.
+- **Manual QA** pending on Android 9/16 with a Windows controller: initial `clipboard_get`,
+  controller `clipboard_set`, copy on Android while Host foreground pushes to controller, no
+  echo, view-only blocks clipboard, long text truncates at 1 MiB, background-read limitation.
 
 ## Milestone 14 - Cross-network polish and device-test fixes (in progress)
 
@@ -570,9 +589,10 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: unattended password verifier, host clipboard/file transfer/audio,
-  host-side P2P UDP hole punching, raw keyboard injection (IME/key event strategy), controller
-  host-session history, and configurable capture resolution/rotation handling.
+- Android host extensions: unattended password verifier, host clipboard images/copied files and
+  file transfer/audio, host-side P2P UDP hole punching, raw keyboard injection (IME/key event
+  strategy), controller host-session history, and configurable capture resolution/rotation handling.
+  Plain-text host clipboard sync is implemented in Milestone 15.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
