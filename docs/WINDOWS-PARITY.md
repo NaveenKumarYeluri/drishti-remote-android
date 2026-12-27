@@ -363,7 +363,9 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
   black while the physical screen is locked); an active Android viewer session keeps the screen
   on via `FLAG_KEEP_SCREEN_ON`. Verify on Android 9/16 that screen timeout and pressing power do
   not disconnect an active host session, and record any OEM battery-optimization exemptions
-  needed for Drishti/JetBird.
+  needed for Drishti/JetBird. Android 9 verified 2026-12-27: viewer `KEEP_SCREEN_ON` flag present;
+  hosting `PARTIAL_WAKE_LOCK 'DrishtiRemote:host'` remained held while the screen was asleep and
+  released on stop; status bar clock/icons visible in viewer.
 - Security code entry: typing letters/digits without a separator auto-inserts the `XXXX-XXXX`
   hyphen after the fourth character; lowercase, spaces, extra hyphens and pasted formatted codes
   are accepted on both Android and Windows; password mode is unchanged.
