@@ -182,16 +182,19 @@ platform:"android", version}` (no `supportsP2P`, so relay sessions stay on the r
 `[16-byte .NET GUID][sealed packet]`, `peer_left` and sends `close_session`. `HostHandshake`
 accepts only `auth: "code"` and answers password attempts with `unattended_disabled`; unlike the
 Windows host there is no stored verifier. `session_info` advertises `supportsClipboard: true`
-when not view-only (plain text only), `supportsFileTransfer: false`, `supportsAudio: false`, one
-display (capped capture dimensions) and negotiated `viewOnly`. Plain-text clipboard follows the
-Windows wire flow: controller `clipboard_set {text}` or binary packet kind 3 updates the Android
-clipboard (truncated to 1 MiB, echo suppressed); `clipboard_get` answers with a binary kind 3
-`ClipboardText` packet; a 700 ms host poller sends host clipboard changes after the initial
-snapshot (1.5 s applied-echo window). Android 10+ background clipboard read restrictions mean
-host polling only sees changes while Drishti is foreground. View-only ignores clipboard controls
-and packets. `file_start` receives `file_error`; mouse/key/text controls are mapped to
-Accessibility gestures/global actions or ignored in view-only sessions. `set_stream`
-quality/FPS/scale/paused apply to JPEG capture/encoding (longest side capped at 1280 px).
+when not view-only (plain text and PNG images ≤12 MiB; copied-file batches not yet),
+`supportsFileTransfer: false`, `supportsAudio: false`, one display (capped capture dimensions)
+and negotiated `viewOnly`. Clipboard follows the Windows wire flow with image-before-text
+precedence: controller `clipboard_set {text}` or binary packet kind 3 updates the Android
+clipboard (truncated to 1 MiB, echo suppressed); binary packet kind 5 updates the Android
+clipboard image when it passes `ClipboardRules.isValidImage` (PNG ≤12 MiB); `clipboard_get`
+answers with a kind 3 `ClipboardText` or kind 5 `ClipboardImage` packet; a 700 ms host poller
+sends host clipboard changes after the initial snapshot (1.5 s applied-echo window). Android 10+
+background clipboard read restrictions mean host polling only sees changes while Drishti is
+foreground. View-only ignores clipboard controls/text/image packets. `file_start` receives
+`file_error`; mouse/key/text controls are mapped to Accessibility gestures/global actions or
+ignored in view-only sessions. `set_stream` quality/FPS/scale/paused apply to JPEG
+capture/encoding (longest side capped at 1280 px).
 
 ## View-only
 

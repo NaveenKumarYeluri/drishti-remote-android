@@ -525,6 +525,23 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 16 - Android host clipboard image sync (implementation complete; manual QA pending)
+
+- **Core** (`254159e`): `HostClipboardSink.readImagePng`/`writeImagePng`; `HostSession` uses one
+  clipboard snapshot with Windows precedence image before text, handles binary `ClipboardImage`
+  packets from the controller (PNG signature + ≤12 MiB validation via `ClipboardRules.isValidImage`),
+  answers `clipboard_get` with a binary `ClipboardText` or `ClipboardImage`, and extends the 700 ms
+  poller/echo suppression to images. View-only ignores clipboard image packets and `clipboard_get`.
+  Tests: `HostIntegrationTests.hostClipboardImageSyncsBothWaysAndViewOnlyBlocksIt` (request image,
+  controller image write, no echo, host image change push, view-only blocking).
+- **App** (`a297086`): `AndroidHostClipboard` implements `readImagePng`/`writeImagePng` via
+  `AndroidClipboard`, caching image reads by clip timestamp/URI so repeated 700 ms polls do not
+  re-read/re-encode the same image; writes (text and image) post to the main looper. Copied-file
+  clipboard batches remain unimplemented (packets ignored), as do file transfer, host audio and P2P.
+- **Manual QA** pending on Android 9/16 + Windows controller: copy image on Windows → paste on
+  Android; copy image on Android while Host foreground → paste on Windows; PNG size >12 MiB ignored;
+  text/image precedence; echo suppression; view-only blocks images; background-read limitation.
+
 ## Milestone 15 - Android host plain-text clipboard sync (implementation complete; manual QA pending)
 
 - **Core** (`abbe42c`, test fixes `c5338c4`, `52be26c`): `HostClipboardSink`
@@ -589,10 +606,10 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: unattended password verifier, host clipboard images/copied files and
+- Android host extensions: unattended password verifier, host clipboard copied-file batches and
   file transfer/audio, host-side P2P UDP hole punching, raw keyboard injection (IME/key event
   strategy), controller host-session history, and configurable capture resolution/rotation handling.
-  Plain-text host clipboard sync is implemented in Milestone 15.
+  Plain-text clipboard sync is implemented in Milestone 15 and PNG clipboard images in Milestone 16.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

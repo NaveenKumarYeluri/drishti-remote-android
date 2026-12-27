@@ -29,11 +29,13 @@ the clipboard, and transfer files, with end-to-end encryption.
   direct TCP (`47821`) + LAN discovery + optional relay (`/ws/host`), MediaProjection screen
   capture (JPEG, quality/FPS/scale/pause from `set_stream`, longest side capped at 1280),
   AccessibilityService tap/swipe/long-press/wheel/Back/Home/Recents/best-effort text input,
-  plain-text clipboard sync both ways (controller `clipboard_get`/`clipboard_set`/binary text
-  packets and host clipboard polling; works while the Android app is foreground — Android 10+
-  blocks background clipboard reads), and an ongoing foreground-service notification. Clipboard
-  images/copied files, file transfer, host audio and P2P are not offered by the Android host yet;
-  view-only controllers are supported (and clipboard is blocked in view-only). **Keep the phone
+  plain-text and PNG-image clipboard sync both ways (≤12 MiB, image-before-text precedence;
+  controller `clipboard_get`/`clipboard_set`/binary text and image packets plus 700 ms host
+  clipboard polling with echo suppression; image reads cached by clip timestamp/URI; works while
+  the Android app is foreground — Android 10+ blocks background clipboard reads), and an ongoing
+  foreground-service notification. Clipboard copied-file batches, file transfer, host audio and
+  P2P are not offered by the Android host yet; view-only controllers are supported (and clipboard
+  is blocked in view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
   automatically stops MediaProjection when the screen is locked or the power button is pressed,
   ending the hosted session; a partial wake lock and battery-unrestricted background status keep
