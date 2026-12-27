@@ -174,4 +174,18 @@ class OneTimeCodeTests {
         }
         assertTrue(seen.size > 1)
     }
+
+    @Test
+    fun formatInputInsertsHyphenAndLimitsToEightCharacters() {
+        assertEquals("", OneTimeCode.formatInput(""))
+        assertEquals("A", OneTimeCode.formatInput("a"))
+        assertEquals("ABCD", OneTimeCode.formatInput("abcd"))
+        assertEquals("ABCD-2", OneTimeCode.formatInput("abcd2"))
+        assertEquals("ABCD-2345", OneTimeCode.formatInput("abcd2345"))
+        assertEquals("ABCD-2345", OneTimeCode.formatInput("abcd23456"))
+        assertEquals("ABCD-2345", OneTimeCode.formatInput("abcd-2345"))
+        assertEquals("ABCD-2345", OneTimeCode.formatInput(" abcd 2345 "))
+        assertEquals("ABCD-2345", OneTimeCode.formatInput("ab!cd@2345"))
+        assertEquals("ABCD-2345", OneTimeCode.formatInput("-abcd--2345-"))
+    }
 }
