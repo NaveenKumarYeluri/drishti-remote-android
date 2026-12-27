@@ -34,7 +34,11 @@ the clipboard, and transfer files, with end-to-end encryption.
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
   automatically stops MediaProjection when the screen is locked or the power button is pressed,
   ending the hosted session; a partial wake lock and battery-unrestricted background status keep
-  the CPU and network alive but cannot override this OS policy. MediaProjection may also show
+  the CPU and network alive but cannot override this OS policy. To keep the screen awake after
+  minimizing Drishti to use another app, grant **Display over other apps** (Settings -> Special
+  app access -> Display over other apps) from the Host tab: while hosting, Drishti shows a tiny
+  invisible non-touchable overlay that keeps the screen on, and removes it when hosting stops
+  (manual power/lock still ends screen sharing on Android 16). MediaProjection may also show
   black frames while the physical screen is locked.
 - **All three connection routes** from the Windows app:
   - **LAN discovery** - nearby PCs appear automatically (UDP `47825`, `DRISHTI_DISCOVERY_V1`).

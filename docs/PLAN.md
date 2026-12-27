@@ -551,6 +551,18 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   only the navigation bar, and restores the previous status-bar appearance on dispose. Content
   uses `systemBarsPadding()` so the top toolbar sits below the visible status bar. Manual QA:
   verify status bar time/icons remain visible on Android 9/16 during a connected viewer session.
+- **Host gesture coordinates and background keep-awake** (`e27132a`, `55de460`):
+  `HostAccessibilityService` converts normalized taps/swipes using the real display bounds
+  (`maximumWindowMetrics` on API 30+, `getRealMetrics` on older) so gesture coordinates match the
+  MediaProjection frame instead of inset-adjusted `resources.displayMetrics`. `HostKeepAwakeOverlay`
+  uses the user-granted **Display over other apps** (`SYSTEM_ALERT_WINDOW`) special access,
+  requested from the Host tab: while hosting the foreground service adds a 1x1 transparent,
+  non-touchable `TYPE_APPLICATION_OVERLAY` window with `FLAG_KEEP_SCREEN_ON` and removes it on
+  stop/destroy, so minimizing Drishti to use another app does not let the phone sleep (manual
+  power/lock still ends projection on Android 15 QPR1+/16). An earlier `WRITE_SETTINGS` /
+  `SCREEN_OFF_TIMEOUT` approach (`4715df6`, `148c28e`) was replaced after the ColorOS Android 9
+  device refused/ignored the write. Host UI shows permission status/button. Manual QA pending on
+  Android 9/16 for overlay keep-awake while minimized, tap accuracy, and overlay removal on stop.
 - **Docs**: README (NetBird + JetBird steps, code-entry and keep-awake behavior), `AGENTS.md`,
   `docs/WINDOWS-PARITY.md` (cross-network test notes + QA), Windows README (NetBird section).
 

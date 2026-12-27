@@ -524,6 +524,20 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   QPR1+/16 OS policy and ends hosting (battery-unrestricted background did not help; expected).
   Host screen now warns to keep the phone unlocked and Drishti Remote open; wake lock cannot
   override system projection stop. Manual power/lock test on Android 16 confirms OS behavior.
+  Android 16 host follow-ups (2026-12-27): `e27132a` uses real display bounds
+  (`maximumWindowMetrics`/`getRealMetrics`) for Accessibility gesture coordinates instead of
+  `resources.displayMetrics` (which can exclude system bars/cutouts and shift taps). Background
+  keep-awake: first tried `WRITE_SETTINGS` + `SCREEN_OFF_TIMEOUT` (`4715df6`, `148c28e`) but the
+  Android 9 ColorOS test device ignored/refused the putInt write (`settings` stayed 1800000 and
+  the app log showed no warning), so `55de460` replaced it with `HostKeepAwakeOverlay`: with the
+  user-granted **Display over other apps** (`SYSTEM_ALERT_WINDOW`) special access, the host
+  foreground service adds a 1x1 transparent, non-touchable `TYPE_APPLICATION_OVERLAY` window with
+  `FLAG_KEEP_SCREEN_ON` while hosting and removes it on stop/destroy, keeping the screen on when
+  Drishti is minimized behind another app (manual power/lock still stops MediaProjection on
+  Android 15 QPR1+/16). HostScreen shows "Background keep-awake" status and an "Allow background
+  keep-awake" button opening the overlay permission screen. Android 9 QA pending for overlay
+  window/keep-awake and touch coordinates; Android 16 QA pending after installing the new debug
+  build.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,

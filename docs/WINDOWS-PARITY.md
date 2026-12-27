@@ -375,6 +375,17 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 - Security code entry: typing letters/digits without a separator auto-inserts the `XXXX-XXXX`
   hyphen after the fourth character; lowercase, spaces, extra hyphens and pasted formatted codes
   are accepted on both Android and Windows; password mode is unchanged.
+- Keep-screen-awake while minimized: grant **Display over other apps** from the Host tab so
+  `HostKeepAwakeOverlay` can add a 1x1 transparent non-touchable overlay with
+  `FLAG_KEEP_SCREEN_ON` while hosting and remove it on stop (so minimizing Drishti to another app
+  keeps the screen on). Verify the overlay exists in `dumpsys window` with `KEEP_SCREEN_ON`,
+  disappears on stop, and that manual power/lock still ends screen sharing on Android 15
+  QPR1+/16. An earlier Modify-system-settings/`SCREEN_OFF_TIMEOUT` approach was replaced after
+  the ColorOS Android 9 device refused/ignored the write.
+- Host gestures: `HostAccessibilityService` uses real display bounds
+  (`maximumWindowMetrics`/`getRealMetrics`) so taps/swipes align with the MediaProjection frame
+  rather than inset-adjusted `resources.displayMetrics`; verify taps near top/bottom edges and in
+  apps with edge-to-edge layouts on Android 9 and Android 16.
 - Viewer chrome: during a connected session the Android status bar stays visible (clock, battery,
   connectivity) with light icons over the black background while only the navigation bar is
   hidden; check on Android 9 and Android 16, including dark/light themes and after disconnect
