@@ -26,7 +26,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | v1 features | Live view + touch/mouse control, view-only, keyboard + clipboard, quality presets, multi-monitor, saved devices + history, trackpad + gestures, file transfer both ways, themes. |
 | Android support | Android 8.0+ (`minSdk 26`), phones + tablets, `targetSdk 36`, `compileSdk 37.1`. |
 | Builds | GitHub Actions only on the owner's PC. No local JDK/Android SDK is installed; do not install large toolchains locally. |
-| Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. Never commit the keystore. |
+| Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. CI debug artifacts use a separate persistent debug keystore secret (`ANDROID_DEBUG_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_DEBUG_KEY_ALIAS`/`_PASSWORD`) with monotonic debug `versionCode` (`100000 + run number`) so debug updates install across runs; debug and release tracks cannot cross-update (one-time uninstall required; pre-2026-12-27 debug artifacts used ephemeral keys). Never commit any keystore. |
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
@@ -534,8 +534,15 @@ uploads the debug APK artifact. Release workflow runs on tags `v*` and `workflow
 - Java `Cipher` with `AES/GCM/NoPadding` returns ciphertext||tag; do not append the tag again.
 - Release signing env vars: `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Without them, `assembleRelease` is unsigned.
+- CI debug signing env vars: `ANDROID_DEBUG_KEYSTORE_FILE`, `ANDROID_DEBUG_KEYSTORE_PASSWORD`,
+  `ANDROID_DEBUG_KEY_ALIAS`, `ANDROID_DEBUG_KEY_PASSWORD` override AGP's `debug` signing config
+  (`storeType = "PKCS12"`); `ci.yml` decodes secret `ANDROID_DEBUG_KEYSTORE_BASE64` to
+  `$RUNNER_TEMP/debug.p12`, builds debug with `-PversionCode=$((100000 + GITHUB_RUN_NUMBER))`
+  and `-PversionName="0.1.0-dev.${GITHUB_RUN_NUMBER}"`, verifies with `apksigner --print-certs`,
+  and removes the temp keystore. `release.yml` keeps using the release keystore secrets.
 - `versionCode` and `versionName` are Gradle properties (`-PversionCode=... -PversionName=...`);
-  CI computes them from the tag. Scheme is in `docs/UPDATES.md`.
+  release CI computes them from the tag, debug CI from the run number (`100000 + run` /
+  `0.1.0-dev.<run>`). Scheme is in `docs/UPDATES.md`.
 - JUnit 4 test methods in Kotlin must return `Unit`: with `= runBlocking { ... }` add an explicit
   `: Unit` return type if the last expression returns a value (e.g. `assertFailsWith`), otherwise
   JUnit fails the class with `InvalidTestClassError: Method ... should be void`.

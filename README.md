@@ -72,6 +72,14 @@ Signed builds are published on the
 `DrishtiRemote-android-<version>.apk` plus a `.sha256` checksum. Install the first APK manually;
 later versions update in place from inside the app (same `applicationId`, same signing key,
 higher `versionCode`). Tags with a suffix such as `v0.1.0-preview.1` are published as pre-releases.
+
+**Debug vs release builds:** release APKs from GitHub Releases share one signing key and update in
+place. CI **debug** APK artifacts are signed with a separate persistent debug key; they update
+other CI debug builds in place but cannot update (or be updated by) release builds. If a package
+conflict is reported, you are switching between tracks or coming from a debug artifact built
+before 2026-12-27 (which used ephemeral signing keys): uninstall the old app once (this clears its
+local data), then install the new APK. The in-app updater also blocks signature-mismatched updates
+with a clear message instead of failing at the system installer.
 See [docs/UPDATES.md](docs/UPDATES.md).
 
 ## Build

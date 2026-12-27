@@ -30,8 +30,16 @@ reserved for system/Play-installed apps. "Seamless" for this app means: in-place
 data preserved, one system confirmation, no uninstall step. The installer uses
 `PackageInstaller` with `MODE_FULL_INSTALL`.
 
-Debug builds use the debug keystore, so they can neither update nor be updated by release builds.
-CI debug APK artifacts are for test devices only.
+Debug builds use a dedicated persistent debug keystore stored in GitHub Actions secrets
+(`ANDROID_DEBUG_KEYSTORE_BASE64`, `ANDROID_DEBUG_KEYSTORE_PASSWORD`, `ANDROID_DEBUG_KEY_ALIAS`,
+`ANDROID_DEBUG_KEY_PASSWORD`) so successive CI debug APK artifacts share one signing identity and
+can update each other in place. Local builds without those environment variables use the usual
+Gradle debug keystore. CI debug artifacts use `versionName` `0.1.0-dev.<run>` and a monotonic
+`versionCode` (`100000 + run number`). Debug and release builds still have different signing keys,
+so neither can update the other: switching tracks requires one uninstall. CI debug APK artifacts
+built before 2026-12-27 were signed with ephemeral runner debug keys and must be uninstalled once
+before installing any newer debug or release build. The in-app updater detects signature
+mismatches before installing and explains this.
 
 ## Versioning
 
@@ -47,8 +55,9 @@ prerelease:  major * 1_000_000 + minor * 10_000 + patch * 100 + preNumber   (1..
 
 Examples: `v0.1.0-preview.1` -> 10001, `v0.1.0-preview.2` -> 10002, `v0.1.0` -> 10099,
 `v0.1.1-preview.1` -> 10101, `v0.2.0` -> 20099. Stable always outranks its previews, and the next
-patch's preview outranks the previous stable. Non-tagged builds use `0.1.0-dev` / code `1` and are
-never distributed.
+patch's preview outranks the previous stable. Local non-tagged builds use `0.1.0-dev` / code `1`
+and are not distributed; CI debug APK artifacts use `0.1.0-dev.<run>` / `100000 + run number` and
+are a separate signing track from release APKs (see above).
 
 ## Release artifacts
 
