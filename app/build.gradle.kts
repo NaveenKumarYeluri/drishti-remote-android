@@ -18,6 +18,15 @@ val keyPasswordValue: String? = providers.environmentVariable("ANDROID_KEY_PASSW
 val hasReleaseSigning = keystoreFile != null && file(keystoreFile).exists() &&
     !keystorePassword.isNullOrEmpty() && !keyAliasValue.isNullOrEmpty() && !keyPasswordValue.isNullOrEmpty()
 
+// Optional persistent debug keystore so CI debug APK artifacts update cleanly across runs.
+// Without these env vars a local/Gradle default debug keystore is used.
+val debugKeystoreFile: String? = providers.environmentVariable("ANDROID_DEBUG_KEYSTORE_FILE").orNull?.takeIf { it.isNotBlank() }
+val debugKeystorePassword: String? = providers.environmentVariable("ANDROID_DEBUG_KEYSTORE_PASSWORD").orNull
+val debugKeyAliasValue: String? = providers.environmentVariable("ANDROID_DEBUG_KEY_ALIAS").orNull
+val debugKeyPasswordValue: String? = providers.environmentVariable("ANDROID_DEBUG_KEY_PASSWORD").orNull
+val hasDebugSigning = debugKeystoreFile != null && file(debugKeystoreFile).exists() &&
+    !debugKeystorePassword.isNullOrEmpty() && !debugKeyAliasValue.isNullOrEmpty() && !debugKeyPasswordValue.isNullOrEmpty()
+
 android {
     namespace = "dev.drishti.remote"
     compileSdk {
@@ -35,6 +44,15 @@ android {
     }
 
     signingConfigs {
+        if (hasDebugSigning) {
+            getByName("debug") {
+                storeFile = file(debugKeystoreFile!!)
+                storePassword = debugKeystorePassword
+                keyAlias = debugKeyAliasValue
+                keyPassword = debugKeyPasswordValue
+                storeType = "PKCS12"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystoreFile!!)
