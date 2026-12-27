@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -34,6 +35,7 @@ class AndroidHostService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var engine: HostEngine? = null
     private var notificationJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -78,6 +80,7 @@ class AndroidHostService : Service() {
             stopHosting()
             return START_NOT_STICKY
         }
+        acquireWakeLock()
         stopEngineOnly()
         val newEngine = HostEngine(
             context = applicationContext,
@@ -155,7 +158,37 @@ class AndroidHostService : Service() {
         }
     }
 
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) {
+            return
+        }
+        try {
+            val power = getSystemService(PowerManager::class.java) ?: return
+            val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DrishtiRemote:host")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wakeLock = lock
+        } catch (_: Exception) {
+            AppLog.warn("Host", "Could not acquire host wake lock.")
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock
+        wakeLock = null
+        if (lock != null) {
+            try {
+                if (lock.isHeld) {
+                    lock.release()
+                }
+            } catch (_: Exception) {
+                // ignored
+            }
+        }
+    }
+
     private fun stopHosting() {
+        releaseWakeLock()
         stopEngineOnly()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)

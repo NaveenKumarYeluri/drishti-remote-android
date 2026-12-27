@@ -1,5 +1,9 @@
 package dev.drishti.remote.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -23,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.remote.host.HostConsentUi
@@ -59,6 +65,27 @@ fun DrishtiRoot(
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
+    // Keep the screen awake while a remote session is connected or this device is hosting.
+    // Hosting also holds a partial wake lock in AndroidHostService so background/off-screen
+    // sessions keep their CPU and network alive.
+    val view = LocalView.current
+    val keepScreenOn = KeepAwakeRules.shouldKeepScreenOn(
+        sessionConnected = sessionState is SessionUiState.Connected,
+        hosting = hostState.isRunning,
+    )
+    DisposableEffect(view, keepScreenOn) {
+        val window = view.context.findActivity()?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepScreenOn) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
     // Keep the selected destination above the viewer branch so closing the viewer returns to
     // Connect (where the session was started) instead of resetting to Home.
     var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
@@ -136,6 +163,12 @@ fun DrishtiRoot(
         }
         HostConsentDialog(hostState.pendingConsent)
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
