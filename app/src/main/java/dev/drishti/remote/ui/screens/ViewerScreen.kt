@@ -648,11 +648,17 @@ private fun ViewerImmersive() {
     DisposableEffect(view, window) {
         view.keepScreenOn = true
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val previousLightStatusBars = controller?.isAppearanceLightStatusBars ?: false
+        // Keep the status bar (clock, battery, connectivity) visible over the black viewer
+        // background; hide only the navigation bar to preserve screen space.
+        controller?.isAppearanceLightStatusBars = false
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        controller?.show(WindowInsetsCompat.Type.statusBars())
+        controller?.hide(WindowInsetsCompat.Type.navigationBars())
         onDispose {
             view.keepScreenOn = false
+            controller?.isAppearanceLightStatusBars = previousLightStatusBars
             controller?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
