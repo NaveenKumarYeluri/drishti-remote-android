@@ -378,9 +378,9 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 - Keep-screen-awake while minimized: grant **Display over other apps** from the Host tab so
   `HostKeepAwakeOverlay` can add a 1x1 transparent non-touchable overlay with
   `FLAG_KEEP_SCREEN_ON` while hosting and remove it on stop (so minimizing Drishti to another app
-  keeps the screen on). Verify the overlay exists in `dumpsys window` with `KEEP_SCREEN_ON`,
-  disappears on stop, and that manual power/lock still ends screen sharing on Android 15
-  QPR1+/16. An earlier Modify-system-settings/`SCREEN_OFF_TIMEOUT` approach was replaced after
+  keeps the screen on). Android 9 verified 2026-12-27: the 1x1 `TYPE_APPLICATION_OVERLAY` with
+  `KEEP_SCREEN_ON`/`NOT_TOUCHABLE` persists after Home and is removed on force-stop; verify the
+  same on Android 16, and that manual power/lock still ends screen sharing. An earlier Modify-system-settings/`SCREEN_OFF_TIMEOUT` approach was replaced after
   the ColorOS Android 9 device refused/ignored the write.
 - Host gestures: `HostAccessibilityService` uses real display bounds
   (`maximumWindowMetrics`/`getRealMetrics`) so taps/swipes align with the MediaProjection frame
