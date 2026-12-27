@@ -53,7 +53,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             normalized.contains("UPDATE_INCOMPATIBLE") ||
             normalized.contains("signatures do not match", ignoreCase = true)
         ) {
-            return "The update was not signed with the same release key. Install the official release APK once."
+            return "This build was signed with a different key (for example a debug build). Uninstall it once, then install the official release APK."
         }
         return when (status) {
             PackageInstaller.STATUS_FAILURE_INVALID ->

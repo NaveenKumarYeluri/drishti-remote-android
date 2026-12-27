@@ -41,7 +41,7 @@ object UpdateApkVerifier {
             return "The update signature could not be verified."
         }
         if (archiveSigners != installedSigners) {
-            return "The update is not signed with the key that installed this app. Install the official release APK once."
+            return "This build was signed with a different key (for example a debug build). Uninstall it once, then install the official release APK."
         }
         return null
     }
