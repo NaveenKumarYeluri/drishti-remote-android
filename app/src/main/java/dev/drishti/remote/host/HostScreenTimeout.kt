@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import dev.drishti.remote.logging.AppLog
 
 /**
  * Temporarily extends the system screen-off timeout while Android hosting is active so the
@@ -62,10 +63,14 @@ object HostScreenTimeout {
             Settings.System.putInt(
                 resolver,
                 Settings.System.SCREEN_OFF_TIMEOUT,
-                Int.MAX_VALUE,
+                EXTENDED_TIMEOUT_MS,
             )
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.warn(
+                "Host",
+                "Could not extend screen timeout: ${e.javaClass.simpleName}: ${e.message}",
+            )
             false
         }
     }
@@ -87,7 +92,11 @@ object HostScreenTimeout {
                 original.coerceAtLeast(1),
             )
             prefs.edit().remove(KEY_ORIGINAL).apply()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.warn(
+                "Host",
+                "Could not restore screen timeout: ${e.javaClass.simpleName}: ${e.message}",
+            )
             // Leave the original value saved for a later retry.
         }
     }
@@ -96,4 +105,5 @@ object HostScreenTimeout {
     fun restoreIfStale(context: Context) = restore(context)
 
     private const val DEFAULT_TIMEOUT_MS = 30_000
+    private const val EXTENDED_TIMEOUT_MS = 24 * 60 * 60 * 1000 // 24 hours
 }
