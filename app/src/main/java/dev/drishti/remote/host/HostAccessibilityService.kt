@@ -5,8 +5,11 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -98,12 +101,31 @@ class HostAccessibilityService : AccessibilityService() {
     }
 
     private fun toPixels(nx: Float, ny: Float): Pair<Float, Float> {
-        val metrics = resources.displayMetrics
-        val width = metrics.widthPixels.coerceAtLeast(1)
-        val height = metrics.heightPixels.coerceAtLeast(1)
+        // Use the real display bounds (same source as MediaProjection capture) rather than
+        // resources.displayMetrics, which can exclude system bars/cutouts and shift taps.
+        val (width, height) = realDisplaySize()
         val x = (nx.coerceIn(0f, 1f) * width).coerceIn(0f, width - 1f)
         val y = (ny.coerceIn(0f, 1f) * height).coerceIn(0f, height - 1f)
         return x to y
+    }
+
+    private fun realDisplaySize(): Pair<Int, Int> {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val windowManager = getSystemService(WindowManager::class.java)
+                val bounds = windowManager.maximumWindowMetrics.bounds
+                bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+            } else {
+                val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                val metrics = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay.getRealMetrics(metrics)
+                metrics.widthPixels.coerceAtLeast(1) to metrics.heightPixels.coerceAtLeast(1)
+            }
+        } catch (_: Exception) {
+            val metrics = resources.displayMetrics
+            metrics.widthPixels.coerceAtLeast(1) to metrics.heightPixels.coerceAtLeast(1)
+        }
     }
 
     companion object {
