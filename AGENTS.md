@@ -504,13 +504,16 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     settings rows + permissions), `docs/WINDOWS-PARITY.md` (matrix, limitation #11, QA
     checklist), AGENTS.md.
 - **Cross-network polish (in progress, 2026-12-27):** core `OneTimeCode.formatInput` (`4b7fa83`)
-  and app code-entry auto-hyphen (`ed26642`; `ConnectRulesTests`); keep-awake (`8599449`:
-  `KeepAwakeRules`, `FLAG_KEEP_SCREEN_ON` while viewer `Connected` or host `isRunning` in
-  `DrishtiRoot`, `WAKE_LOCK` permission, non-ref-counted `PARTIAL_WAKE_LOCK` in
-  `AndroidHostService` released on stop/failure; `KeepAwakeRulesTests`); test import fixes
-  (`6b82100`, `6db13da`). CI green pending; device QA pending: Android 9 on same LAN with
-  Windows host, Android 16 host over NetBird controlled from Windows, screen timeout/lock while
-  hosting (connection stays alive, capture may go black), auto-hyphen typing/paste.
+  and app code-entry auto-hyphen (`ed26642`; `ConnectRulesTests`); cursor fix (`e785a33`:
+  security field uses `TextFieldValue` and forces the selection to the end after formatting so
+  fast typing does not insert characters before the inserted hyphen; CI green run
+  `52086572034`); keep-awake (`8599449`: `KeepAwakeRules`, `FLAG_KEEP_SCREEN_ON` while viewer
+  `Connected` or host `isRunning` in `DrishtiRoot`, `WAKE_LOCK` permission, non-ref-counted
+  `PARTIAL_WAKE_LOCK` in `AndroidHostService` released on stop/failure; `KeepAwakeRulesTests`);
+  test import fixes (`6b82100`, `6db13da`), docs (`1386309`). Device QA pending: Android 9 on
+  same LAN with Windows host (controller connect verified; auto-hyphen typing/paste verified;
+  host keep-awake/screen timeout still pending), Android 16 host over NetBird controlled from
+  Windows, screen timeout/lock while hosting (connection stays alive, capture may go black).
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,
@@ -574,6 +577,10 @@ uploads the debug APK artifact. Release workflow runs on tags `v*` and `workflow
   file_paths.xml`); keep `AndroidClipboard` image reads/encoding off the main thread.
 - App unit tests for JUnit 4: use `: Unit = runTest { ... }` when the last expression returns a
   value; verify sort expectations carefully (favorites + group ordering tripped one test).
+- Compose OTP fields that reformat text must hold `TextFieldValue` and set the selection to the
+  end when the formatted value differs; keeping only a `String` leaves the old cursor position
+  after the automatic hyphen is inserted, so subsequent key events insert characters in the wrong
+  place and authentication fails (observed on Android 9, fixed in `e785a33`).
 - Android host pitfalls: `AndroidHostService` must call `startForeground(... mediaProjection ...)`
   before `HostEngine` calls `MediaProjectionManager.getMediaProjection`, register a
   `MediaProjection.Callback` before `createVirtualDisplay`, and create the projection on the

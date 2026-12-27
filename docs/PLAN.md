@@ -528,11 +528,13 @@ and control this device (attended one-time code + approval; no new protocol vers
 
 Follow-up polish after connecting Windows and Android across networks with a NetBird mesh VPN.
 
-- **One-time code input formatting** (`4b7fa83`, `ed26642`): core `OneTimeCode.formatInput`
-  keeps letters/digits, strips whitespace/hyphens, uppercases, caps at 8 characters and inserts the
-  `XXXX-XXXX` hyphen once the fifth character arrives; the Connect security-code field calls it on
-  every change. Password entry is untouched. Tests: `SrpTests.OneTimeCodeTests` formatting cases
-  and `ConnectRulesTests` formatted-code validation.
+- **One-time code input formatting** (`4b7fa83`, `ed26642`, fix `e785a33`): core
+  `OneTimeCode.formatInput` keeps letters/digits, strips whitespace/hyphens, uppercases, caps at 8
+  characters and inserts the `XXXX-XXXX` hyphen once the fifth character arrives; the Connect
+  security-code field stores a Compose `TextFieldValue` and places the cursor at the end after
+  formatting, because a plain `String` field let fast typing insert characters before the newly
+  inserted hyphen (`e785a33`; CI run `52086572034`). Password entry is untouched. Tests:
+  `SrpTests.OneTimeCodeTests` formatting cases and `ConnectRulesTests` formatted-code validation.
 - **Keep Android alive during active use** (`8599449`): `KeepAwakeRules.shouldKeepScreenOn`
   drives `FLAG_KEEP_SCREEN_ON` in `DrishtiRoot` while `SessionUiState.Connected` or
   `HostRuntime.state.isRunning`; `AndroidHostService` acquires a non-reference-counted
