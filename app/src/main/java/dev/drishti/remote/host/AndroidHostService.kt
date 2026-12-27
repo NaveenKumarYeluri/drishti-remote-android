@@ -81,6 +81,7 @@ class AndroidHostService : Service() {
             return START_NOT_STICKY
         }
         acquireWakeLock()
+        HostScreenTimeout.enable(applicationContext)
         stopEngineOnly()
         val newEngine = HostEngine(
             context = applicationContext,
@@ -189,6 +190,7 @@ class AndroidHostService : Service() {
 
     private fun stopHosting() {
         releaseWakeLock()
+        HostScreenTimeout.restore(applicationContext)
         stopEngineOnly()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
