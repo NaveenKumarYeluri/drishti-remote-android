@@ -524,6 +524,26 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 14 - Cross-network polish and device-test fixes (in progress)
+
+Follow-up polish after connecting Windows and Android across networks with a NetBird mesh VPN.
+
+- **One-time code input formatting** (`4b7fa83`, `ed26642`): core `OneTimeCode.formatInput`
+  keeps letters/digits, strips whitespace/hyphens, uppercases, caps at 8 characters and inserts the
+  `XXXX-XXXX` hyphen once the fifth character arrives; the Connect security-code field calls it on
+  every change. Password entry is untouched. Tests: `SrpTests.OneTimeCodeTests` formatting cases
+  and `ConnectRulesTests` formatted-code validation.
+- **Keep Android alive during active use** (`8599449`): `KeepAwakeRules.shouldKeepScreenOn`
+  drives `FLAG_KEEP_SCREEN_ON` in `DrishtiRoot` while `SessionUiState.Connected` or
+  `HostRuntime.state.isRunning`; `AndroidHostService` acquires a non-reference-counted
+  `PARTIAL_WAKE_LOCK` (`WAKE_LOCK` permission) after `startForeground` and releases it on stop or
+  failure so Android host sessions survive screen timeout/lock. Tests: `KeepAwakeRulesTests`.
+  Limits: MediaProjection may render black frames while the physical screen is locked; aggressive
+  OEM battery optimization can still stop background services (document exemption). Manual QA
+  pending on Android 9 (same LAN) and Android 16 (NetBird cross-network).
+- **Docs**: README (NetBird + JetBird steps, code-entry and keep-awake behavior), `AGENTS.md`,
+  `docs/WINDOWS-PARITY.md` (cross-network test notes + QA), Windows README (NetBird section).
+
 ## Later / ideas
 
 - Android host extensions: unattended password verifier, host clipboard/file transfer/audio,

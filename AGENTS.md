@@ -503,6 +503,14 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     `docs/ARCHITECTURE.md` (host flow/package), `docs/PRIVACY.md` (host capture/accessibility/
     settings rows + permissions), `docs/WINDOWS-PARITY.md` (matrix, limitation #11, QA
     checklist), AGENTS.md.
+- **Cross-network polish (in progress, 2026-12-27):** core `OneTimeCode.formatInput` (`4b7fa83`)
+  and app code-entry auto-hyphen (`ed26642`; `ConnectRulesTests`); keep-awake (`8599449`:
+  `KeepAwakeRules`, `FLAG_KEEP_SCREEN_ON` while viewer `Connected` or host `isRunning` in
+  `DrishtiRoot`, `WAKE_LOCK` permission, non-ref-counted `PARTIAL_WAKE_LOCK` in
+  `AndroidHostService` released on stop/failure; `KeepAwakeRulesTests`); test import fixes
+  (`6b82100`, `6db13da`). CI green pending; device QA pending: Android 9 on same LAN with
+  Windows host, Android 16 host over NetBird controlled from Windows, screen timeout/lock while
+  hosting (connection stays alive, capture may go black), auto-hyphen typing/paste.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,

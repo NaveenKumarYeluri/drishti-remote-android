@@ -41,7 +41,15 @@ the clipboard, and transfer files, with end-to-end encryption.
   **Direct P2P** (IPv4 only; no mid-session fallback).
 - **End-to-end security** - SRP-6a (RFC 3526 2048-bit group, SHA-256) with the host's one-time code
   or unattended password, then AES-256-GCM session packets with directional keys and counter
-  nonces. The relay only forwards ciphertext.
+  nonces. The relay only forwards ciphertext. The security-code field auto-inserts the
+  `XXXX-XXXX` hyphen, uppercases letters, ignores spaces/extra hyphens, caps at eight characters
+  and accepts pasted formatted codes; the unattended-password field is unchanged.
+- **Keeps the device awake while active** - the viewer keeps the screen on while a session is
+  connected, and Host mode keeps the screen on while the app is visible and holds a partial wake
+  lock in its foreground service so the host connection survives screen timeout/lock. Android
+  MediaProjection may still show black frames while the physical screen is locked; connection and
+  input stay alive. Exempt Drishti (and NetBird/JetBird) from aggressive OEM battery optimization
+  if background sessions are still suspended.
 - **Modern Compose UI** - Material 3 with dynamic color, dark/light/system theme, adaptive
   navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
 - **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,
@@ -64,6 +72,45 @@ the clipboard, and transfer files, with end-to-end encryption.
   or file contents logged.
 - **Auto-update from GitHub Releases** - optional, with daily, weekly (default), monthly, or custom
   every-N-days checks; SHA-256 verified APK; in-place updates with no package conflicts.
+
+## Connect across networks without a VPS or public IP (NetBird mesh VPN)
+
+If the Windows host and this Android phone are on different networks (for example phone on mobile
+data and laptop on a mobile hotspot) and neither has a public IPv4 address, use a private
+[NetBird](https://netbird.io) mesh VPN. It is a free/open-source WireGuard-based overlay (Cloud
+Free tier: up to 5 users and 100 machines, no VPS or public IP needed). NetBird sees connection
+metadata, but WireGuard and Drishti's SRP-6a + AES-256-GCM encryption protect your screen, input,
+clipboard, files, chat and audio end to end.
+
+1. **Create the network:** sign up at `https://app.netbird.io` and choose **Peer-to-Peer Network**
+   (not Remote Network Access; that mode is for reaching a whole LAN with a routing peer).
+2. **Windows host:** install the official NetBird Windows client and connect it. Find the PC's
+   NetBird IP with `netbird status --ipv4` (for example `100.112.185.212`; the `/16` shown in the
+   app is only the prefix length). Then allow Drishti's direct port (PowerShell as Administrator):
+   ```powershell
+   New-NetFirewallRule -DisplayName "Drishti Host 47821 (NetBird)" `
+     -Direction Inbound -Protocol TCP -LocalPort 47821 `
+     -RemoteAddress 100.64.0.0/10 -Action Allow
+   ```
+3. **Android controller:** install **JetBird** from F-Droid (`dev.bg.jetbird`; the official NetBird
+   app also works, but do not mix signing sources). In the NetBird dashboard create a setup key
+   (**Setup Keys -> Create**). In JetBird enter the management server URL
+   `https://api.netbird.io` (not `app.netbird.io`), choose **Add this device with a setup key**,
+   paste the key, connect, and accept Android's VPN permission. Android permits only one active
+   VPN at a time.
+4. **Connect with Drishti:** start the Windows host, then in this app open **Connect -> Direct**,
+   enter `<Windows NetBird IP>:47821` (for example `100.112.185.212:47821`), enter the host's
+   one-time code and approve the request on the PC. No relay server, Caddy, domain, certificate,
+   DDNS, public IP, or router port forwarding is needed.
+5. **Reverse direction (Android as host):** start hosting from the **Host** tab and approve
+   MediaProjection/Accessibility, then on Windows Drishti choose **Connect -> Direct** and enter
+   `<phone NetBird IP>:47821`. Keep the Android host awake: Drishti now holds the screen on and a
+   host wake lock while hosting; also disable aggressive battery optimization for Drishti and
+   JetBird if the tunnel drops while the screen is off.
+
+If NetBird cannot punch through carrier NAT it automatically falls back to its own encrypted
+relay; sessions still work with slightly higher latency and mobile-data usage. Keep JetBird
+connected for the duration of the session.
 
 ## Install and updates
 

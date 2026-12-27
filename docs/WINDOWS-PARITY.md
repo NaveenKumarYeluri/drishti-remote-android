@@ -347,6 +347,27 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 - The player decodes frames on demand with BitmapFactory and keeps one frame in memory; very large
   resolutions use corresponding memory, and playback does not loop automatically.
 
+## Cross-network testing (NetBird)
+
+- Topology: Windows laptop on one mobile hotspot and Android 16 on mobile data (different
+  networks, both behind carrier NAT) joined through a NetBird mesh network (Windows NetBird client
+  + F-Droid **JetBird** with management server URL `https://api.netbird.io`, a setup key from the
+  NetBird dashboard, and Android VPN permission). Android 9 and the laptop share the same LAN and
+  use direct TCP `47821` without NetBird.
+- NetBird setup: onboarding **Peer-to-Peer Network**; Windows `netbird status --ipv4` gives the
+  host address (ignore `/16`); allow inbound TCP `47821` from `100.64.0.0/10`; connect in Drishti
+  with **Connect -> Direct** and `<Windows NetBird IP>:47821` (or the reverse: Android **Host**
+  tab -> Windows **Connect -> Direct** to `<phone NetBird IP>:47821`).
+- Keep-awake / sleep: while the Android host is hosting, its foreground service holds a partial
+  wake lock so screen timeout/lock does not drop the connection (MediaProjection frames may be
+  black while the physical screen is locked); an active Android viewer session keeps the screen
+  on via `FLAG_KEEP_SCREEN_ON`. Verify on Android 9/16 that screen timeout and pressing power do
+  not disconnect an active host session, and record any OEM battery-optimization exemptions
+  needed for Drishti/JetBird.
+- Security code entry: typing letters/digits without a separator auto-inserts the `XXXX-XXXX`
+  hyphen after the fourth character; lowercase, spaces, extra hyphens and pasted formatted codes
+  are accepted on both Android and Windows; password mode is unchanged.
+
 ## Manual QA checklist before the next preview tag
 
 - Resumable round-trip both directions with a file > 64 KiB: cancel mid-transfer, reconnect, send
