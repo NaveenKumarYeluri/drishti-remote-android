@@ -9,19 +9,28 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android controller feature-complete for v1 (Milestones 1-12 implemented and covered
-> by JVM tests plus CI build/lint/R8 checks). The latest Windows controller-visible features
-> through Direct P2P UDP hole punching (`86ccdf2`) are mirrored, plus Android release polish
-> (cancellable resume-hash progress with an in-memory key cache, cancellable final-copy progress,
-> and audio-focus pause/duck/resume handling); manual QA on a real phone + Windows host and the
-> `v0.1.0` tag are the remaining release steps. A signed preview APK is available on the
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-13
+> implemented and covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
+> the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
+> plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
+> final-copy progress, audio-focus handling), and Android can now **host** screen-sharing
+> sessions for controllers (attended one-time code + approval, direct TCP, LAN discovery and
+> self-hosted relay, MediaProjection screen capture, Accessibility gesture/text input). Manual QA
+> on a real phone + Windows host and the `v0.1.0` tag are the remaining release steps. A signed
+> preview APK is available on the
 > [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
 > (`v0.1.0-preview.1`, pre-release).
 
 ## What the app does
 
-- **Controller for Drishti Remote hosts** (Windows today, Linux when available). Android-as-host is
-  a later milestone.
+- **Controller for Drishti Remote hosts** (Windows today, Linux when available). Android can also
+  host screen-sharing sessions for Windows/Android controllers from the **Host** tab.
+- **Host this device (MVP)** - 9-digit device ID and rotating one-time code, approval dialog,
+  direct TCP (`47821`) + LAN discovery + optional relay (`/ws/host`), MediaProjection screen
+  capture (JPEG, quality/FPS/scale/pause from `set_stream`, longest side capped at 1280),
+  AccessibilityService tap/swipe/long-press/wheel/Back/Home/Recents/best-effort text input, and
+  an ongoing foreground-service notification. Clipboard, file transfer, host audio and P2P are
+  not offered by the Android host yet; view-only controllers are supported.
 - **All three connection routes** from the Windows app:
   - **LAN discovery** - nearby PCs appear automatically (UDP `47825`, `DRISHTI_DISCOVERY_V1`).
   - **Direct TCP** - `host` or `host:port` (default `47821`).

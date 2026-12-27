@@ -8,13 +8,13 @@ before the `v0.1.0` release.
 
 | Data | Location | Notes |
 |---|---|---|
-| Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. |
+| Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences, host device ID/name/optional relay URL/direct port) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. Host settings only configure this device as a host. |
 | Saved PCs (custom name, group, route, address/9-digit ID, optional relay URL, favorite) | App-private DataStore JSON | No passwords or one-time codes are stored; they are re-entered for each connection. Clearable per row in Connect. |
 | Session history (host name, route, target, relay URL, timestamps, outcome, stats, view-only flag) | App-private DataStore JSON | Capped at 100 entries; Clear button in Sessions. |
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
 | Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. |
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Only after the user accepts an offer or clipboard auto-sync is enabled. |
-| Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), removed on uninstall; no in-app delete yet. |
+| Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable from Settings, removed on uninstall. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
 | Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; never written to disk, recordings, clipboard or logs. No microphone access or recording permission. |
 | File-transfer resume-key cache | Memory only (LRU, max 32 entries) | SHA-256 resume hashes keyed by SAF URI + file size + positive last-modified timestamp; never persisted or logged; cleared when the process ends or entries are evicted. |
@@ -61,7 +61,8 @@ cloud backup. Uninstalling the app removes the app-private data.
 |---|---|
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Sessions, relay, LAN discovery, update checks. |
 | `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` | Receive LAN multicast announcements while discovery is active. |
-| `POST_NOTIFICATIONS` | Optional file-transfer/update notifications (requested only when needed). |
+| `POST_NOTIFICATIONS` | Optional file-transfer/update notifications and the ongoing host-mode foreground notification (requested only when needed). |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Keep Android host screen capture alive while hosting; the service starts only after the user approves the system screen-capture prompt and shows an ongoing notification with Stop. |
 | `REQUEST_INSTALL_PACKAGES` | User-confirmed in-app update install through `PackageInstaller`. |
 | `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion=28`) | Save received files to Downloads on Android 8-9 only. |
 
@@ -100,6 +101,26 @@ and never captures audio from the phone's microphone or speakers.
 - No new permissions, dependencies, analytics or network traffic were added. Audio remains
   available in view-only sessions because it is host output, not remote control; the viewer shows
   Mute/Unmute only when the host advertises audio.
+
+## Android host privacy (Milestone 13)
+
+- Hosting is opt-in per session from the Host tab, requires the system MediaProjection screen
+  capture consent prompt and keeps a foreground notification visible with a Stop action. Screen
+  frames are captured in memory, JPEG-encoded, and sent only inside the end-to-end encrypted
+  session; frames are never written to disk, recordings, clipboard, diagnostics or logs.
+- Connections require the rotating one-time code and an explicit Allow/Deny consent prompt in
+  the app (60 s timeout while backgrounded). The host advertises clipboard, file transfer and
+  host audio as unsupported and ignores/rejects those packets; no microphone, contacts, storage
+  or location access is added.
+- Input injection uses `HostAccessibilityService`, enabled explicitly by the user in Android
+  Accessibility settings. It can read the focused editable node for best-effort text append and
+  perform gestures/global Back/Home/Recents actions only while hosting; no accessibility data is
+  stored, logged or sent anywhere. Input is ignored in view-only sessions and when the service is
+  disabled.
+- The 9-digit host device ID, display name, optional relay URL and direct port are stored in the
+  same app-private DataStore settings; the one-time code lives only in memory. Host logs contain
+  generic lifecycle/transport/error metadata only (no device ID, code, controller input, chat or
+  screen content).
 
 ## Review checks (2026-12-26)
 

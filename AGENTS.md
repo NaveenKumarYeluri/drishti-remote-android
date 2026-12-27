@@ -31,6 +31,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval (no unattended password), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, foreground `mediaProjection` service + Stop notification. Advertises clipboard/file/audio false; no P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -80,6 +81,10 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
               AudioFocusManager/AudioFocusChange/NoOpAudioFocusManager, AndroidAudioFocusManager
               (API 26 AudioFocusRequest, main-looper callbacks), SessionAudioController
               (mute/start/notice/focus/lifecycle state)
+  host/       HostRuntime (shared UI/consent StateFlow), HostEngine (capture/TCP/LAN/relay/OTP/
+              sessions), HostScreenCapture (MediaProjection JPEG), AndroidHostService
+              (foreground mediaProjection service) + HostStopReceiver, HostAccessibilityService
+              (gestures/global actions/text), AndroidHostInput (protocol mouse/wheel/key/text)
   ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
@@ -87,13 +92,14 @@ core/src/main/kotlin/dev/drishti/core/
   input/      VirtualKeys.kt, InputControls.kt
   protocol/   ControlMessage.kt, SessionPackets.kt, ChatRules.kt, ClipboardRules.kt,
               FileSessionEvent.kt, FileTransferRules.kt, Signaling.kt, UdpReflection.kt, UuidWire.kt
-  session/    Handshake.kt (ControllerHandshake, HandshakeErrors), ControllerSession.kt,
-              SecureSession.kt
+  session/    Handshake.kt (ControllerHandshake, HandshakeErrors), HostHandshake.kt,
+              ControllerSession.kt, HostSession.kt (HostStreamConfig/HostInputSink), SecureSession.kt
   transfer/   FileTransfer.kt (models, sources, targets, FileTransferCopy, FileTransferHash,
               ResumeKeyCache), FileTransferEngine.kt
   recording/  SessionRecording.kt (.drishtirec writer/reader, limits, corruption checks)
   transport/  Transport.kt (+ P2PRelayEndpoint), TcpTransport.kt, RelaySession.kt, LanDiscovery.kt,
-              UdpTransport.kt (reliable DRU1), P2PNegotiator.kt (drishti-p2p:/DRP1 + ReplayTransport)
+              UdpTransport.kt (reliable DRU1), P2PNegotiator.kt (drishti-p2p:/DRP1 + ReplayTransport),
+              HostTcpServer.kt, LanDiscoveryAnnouncer.kt, RelayHost.kt (host /ws/host + session transport)
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
 docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, PRIVACY.md, CONTRIBUTING.md
 .github/workflows/  ci.yml (push/PR), release.yml (tags v*, workflow_dispatch)
@@ -458,16 +464,46 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     QA. Docs updated: README, `docs/PLAN.md` (Milestone 12), `docs/ARCHITECTURE.md`,
     `docs/PRIVACY.md`, `docs/WINDOWS-PARITY.md` (matrix, audio limitations, bullet, QA checklist),
     AGENTS.md.
-- **Next:** run the manual QA checklist in `docs/WINDOWS-PARITY.md` on a real phone + Windows host
-  (including Direct P2P cross-network/fallback, large resumable final-copy progress/cancel,
-  resume-hash progress/cancel/cache, audio-focus duck/transient/permanent-loss handling, and
-  device-level clipboard/MediaStore QA) and R8 release smoke, then tag `v0.1.0` with release
-  notes. See `docs/PLAN.md`, `docs/UPDATES.md`, `docs/PRIVACY.md`, and `docs/WINDOWS-PARITY.md`.
-  Windows `main` is at `42ed555`: recording, host system audio and Direct P2P UDP hole punching
-  (`80d9fd5`/`fd403d9`/`86ccdf2`) are mirrored on Android. All code-level Android polish
-  candidates are implemented; remaining polish work is on-device clipboard/MediaStore QA and the
-  manual QA checklist. Next possible feature work: NAT refinements (IPv6 UDP, port prediction,
-  mid-session fallback) or Android release QA/tag.
+- **Milestone 13 (Android host MVP) implementation complete; manual QA pending.**
+  - Core (`29230e7`, fixes `88bc25d`/`8a77a6b`/`ed248ec`, green CI run `52030103689` on
+    `9cfe010`): `HostHandshake` (host SRP-6a over one-time code; rejects password with
+    `unattended_disabled`; consent callback + timeout; encrypted `accepted`/`rejected`;
+    view-only negotiation); `HostSession` (controller hello -> `session_info` with platform
+    android/display(s)/capabilities false; ping/pong, `set_stream` -> `HostStreamConfig`,
+    `select_display`, mouse/wheel/key/text input via `HostInputSink` blocked in view-only, chat
+    callback, `file_start` -> `file_error`, video frame sender, disconnect/abort);
+    `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection` + `RelayHostSessionTransport`
+    (`/ws/host` register/incoming/relay text+binary/close_session). Tests:
+    `HostIntegrationTests` (4: full direct TCP + real ControllerSession handshake/video/ping/
+    input/chat/set_stream/file error/disconnect; view-only blocking; wrong code + decline;
+    password rejection) and `HostTransportTests` (4: host URL/session hex, announcer packet,
+    UDP loopback discovery). Local builds on CI only (no local JDK).
+  - App (`9a514c2`, fix `9cfe010`, green run `52030103689`): `host/` package with
+    `HostScreenCapture` (MediaProjection foreground capture, 1280 px cap, JPEG quality/FPS/scale/
+    paused, cleanup), `HostAccessibilityService` + XML (gestures/global actions/best-effort text)
+    and `AndroidHostInput` (left drag swipes, right long press, wheel swipes, Back/Home/Recents,
+    text), `HostEngine` (direct TCP + LAN announcer + MulticastLock, relay reconnect loop,
+    rotating 5-min OTP also rotated after approval, 60 s consent via `HostRuntime`, session map,
+    frame broadcast, generic logs), `AndroidHostService` (foreground `mediaProjection`
+    notification with Stop receiver, state updates), `HostRuntime`/`HostScreen` Host tab
+    (device ID, code + countdown, direct/relay status, local addresses, accessibility status/
+    settings, active sessions, stop, host settings name/port/optional relay URL), global Allow/
+    Deny dialog in `DrishtiRoot`, DataStore host fields (`hostDeviceId`/`hostName`/`hostRelayUrl`/
+    `hostPort`), `HostRules` + `HostRulesTests` (3), manifest permissions/services
+    (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION`, mediaProjection service,
+    accessibility service `BIND_ACCESSIBILITY_SERVICE`). Host advertises clipboard/file/audio
+    false, no P2P, one-time code only; limitations in `docs/WINDOWS-PARITY.md` #11.
+  - Docs: README, `docs/PLAN.md` (Milestone 13), `docs/PROTOCOL.md` (Android host notes),
+    `docs/ARCHITECTURE.md` (host flow/package), `docs/PRIVACY.md` (host capture/accessibility/
+    settings rows + permissions), `docs/WINDOWS-PARITY.md` (matrix, limitation #11, QA
+    checklist), AGENTS.md.
+- **Next:** manual QA on real Android devices + Windows/Android controllers using
+  `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
+  then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,
+  host clipboard/file transfer/audio, host P2P, raw key injection, host session history) are
+  tracked in `docs/PLAN.md`; remaining controller polish is device-level clipboard/MediaStore QA.
+  Next feature work: NAT refinements (IPv6 UDP, port prediction, mid-session fallback) or
+  release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
@@ -517,6 +553,15 @@ uploads the debug APK artifact. Release workflow runs on tags `v*` and `workflow
   file_paths.xml`); keep `AndroidClipboard` image reads/encoding off the main thread.
 - App unit tests for JUnit 4: use `: Unit = runTest { ... }` when the last expression returns a
   value; verify sort expectations carefully (favorites + group ordering tripped one test).
+- Android host pitfalls: `AndroidHostService` must call `startForeground(... mediaProjection ...)`
+  before `HostEngine` calls `MediaProjectionManager.getMediaProjection`, register a
+  `MediaProjection.Callback` before `createVirtualDisplay`, and create the projection on the
+  main thread. Use `stopService` (not startForegroundService) for stopping from UI/notification
+  to avoid the 5 s FGS contract. Accessibility gestures use screen coordinates (full display)
+  while capture advertises capped 1280-px dimensions, so input stays normalized (0..1) and does
+  not depend on capture scaling. `HostRuntime` stores pending consent `CompletableDeferred`s in
+  process memory; service stop denies/clears them. The host advertises capabilities false, so
+  controllers hide clipboard/file UI; still reply `file_error` to unexpected `file_start`.
 - Release R8 rules live in `app/proguard-rules.pro`: keep kotlinx.serialization models/enums
   (`ConnectionRoute`, `SessionOutcome` are persisted JSON strings), app/core enum names,
   `UpdateCheckWorker`/`UpdateDownloadWorker` constructors (WorkManager instantiates by persisted

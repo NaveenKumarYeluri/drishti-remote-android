@@ -9,8 +9,9 @@ Last synced: **2026-12-26**, Windows `main` at `42ed555` (local session recordin
 `81a9b00`, opt-in host system audio `fa63138` / `490fa2f`, and Direct P2P UDP hole punching
 `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`). Recording, host audio and Direct P2P are
 mirrored on Android (Milestone 9 in `docs/PLAN.md`; manual QA pending). Android `main` includes
-the Milestone 8 polish, Milestone 9 P2P and Milestone 10 resumable final-copy polish commits
-listed below; verify the latest CI run with `gh run list --limit 5`.
+the Milestone 8 polish, Milestone 9 P2P, Milestone 10-12 controller polish and the Android host
+MVP (Milestone 13, an Android-specific extension) listed below; verify the latest CI run with
+`gh run list --limit 5`.
 
 ## How to sync again
 
@@ -42,6 +43,7 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
 | Host-to-controller system audio (`fa63138`, docs `490fa2f`) | Done (manual QA pending) | Controller only (Android is not a host). Core `f463b80`: `AudioRules`, packet kind 6 PCM decode validation/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. Milestone 12 (`f165d82`, run `51927870552`) adds `AudioFocusManager`/`AndroidAudioFocusManager` (API 26 `AudioFocusRequest`, main-looper callbacks) and `SessionAudioController` focus request/abandon/duck/transient-pause-resume/permanent-loss behavior + 4 JVM tests. See details/deviations below. |
 | Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Done (manual QA pending) | Milestone 9: core `c52dc36` (run `51910791768`) adds `UdpReflection` (`DRR1`/`DRA1`), reliable `UdpTransport` (`DRU1`), `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, `DRP1` probes, SHA-256 token, candidates) and `SignalMessage` P2P fields; `38996c8` (run `51912519904`) wires `RelaySession` capability parsing + `ControllerSession.connect` upgrade/fallback before SRP with tests; app `879668d` (run `51912977713`) shows Direct P2P in viewer header, ended overlay, diagnostics and session history (`SessionRecord.p2p`) while preserving relay reconnect target/URL. IPv4 only, no mid-session fallback; legacy relays/hosts stay on relay. |
+| Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` (4) + `HostTransportTests` (4); app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Host advertises clipboard/file/Audio false, attended one-time code only, no P2P. See details below. |
 
 ## Feature details and follow-ups
 
@@ -187,6 +189,22 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
     behavior, injectable `SessionViewModel.audioFocus` seam, and 4 new
     `SessionAudioControllerTests`. Permanent focus loss requires Mute -> Unmute (or reconnect) to
     resume; on-device focus callbacks still need manual QA (see audio limitations).
+  - Milestone 13 Android host MVP (Android-specific): core `HostHandshake` (SRP host side,
+    one-time code, consent callback, `accepted`/`rejected`, view-only), `HostSession`
+    (`session_info` for platform android with clipboard/file/audio false; ping/pong, set_stream,
+    select_display, mouse/key/text input blocked in view-only, chat callback, file_start
+    rejection, outbound JPEG frames), `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHost`
+    (`/ws/host` registration, `incoming`, per-session transport, `close_session`, reconnect
+    handled in app). App `host/` adds `HostScreenCapture` (MediaProjection foreground capture
+    capped at 1280 px longest side, JPEG config from set_stream), `HostAccessibilityService` +
+    `AndroidHostInput` (tap/swipe/long-press/wheel/Back/Home/Recents/best-effort text),
+    `HostEngine` (rotating 5-min OTP, direct/LAN/relay, consent 60 s, frame broadcast, active
+    sessions), `HostRuntime` + `AndroidHostService` foreground `mediaProjection` service with
+    Stop notification action, `HostScreen` Host tab + global consent dialog, DataStore host
+    settings/device ID and `HostRules`. Green run `52030103689` on `9cfe010` (core tests, debug
+    APK, app unit tests, lint, unsigned R8). Host limitations (no unattended password, no host
+    clipboard/file/audio, no host P2P, gesture-only input, no controller host history) are
+    tracked in known limitation #11 and the QA checklist. Manual device QA pending.
 
 ### Direct P2P implementation notes (Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`)
 
@@ -287,6 +305,18 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
     Windows host and a relay advertising `udpPort`. P2P is IPv4 only, has no mid-session fallback
     to relay, and does not support HTTP proxies; `ControllerSession.connect` adds up to
     `p2pTimeoutMs` (3 s) before falling back when hole punching is impossible.
+11. **Android host MVP limitations**: attended one-time-code sessions only (password auth gets
+    `unattended_disabled`); host advertises `supportsClipboard=false`, `supportsFileTransfer=false`
+    and `supportsAudio=false`; `host_file_*`/clipboard packets are ignored and `file_start`
+    returns `file_error`; no host P2P (`supportsP2P` omitted, relay-only for NAT); screen capture
+    is capped at 1280 px longest side with current config applied on encode (rotation/display
+    size changes are not re-announced); input relies on AccessibilityService gestures (tap/swipe,
+    right-click long press, wheel swipes, Back/Home/Recents, best-effort text append on focused
+    editable fields; no raw key injection), so it does nothing until the user enables
+    Accessibility; controller chat only updates a transient Host status line; host sessions are
+    not stored in the controller session history; consent requires the app UI (60 s timeout while
+    backgrounded); Android 14+ requires the foreground media-projection service order implemented
+    in `AndroidHostService` and still needs real-device verification.
 
 ### Audio limitations (Android)
 
@@ -385,6 +415,16 @@ listed below; verify the latest CI run with `gh run list --limit 5`.
   **Direct P2P** while Reconnect still uses the relay device ID/URL. Block UDP or use a
   symmetric-NAT network and confirm the session falls back to Relay within ~3 s; toggle Windows
   P2P off and confirm Relay; test a legacy relay without `udpPort`.
+- Android host (Milestone 13): enable Accessibility, open the Host tab, save name/port/optional
+  relay URL, Start hosting, approve screen capture, then connect from a Windows and/or Android
+  controller via a shown direct address (LAN discovery), and via the relay 9-digit device ID;
+  verify consent Allow, Deny and timeout, view-only input blocking, screen update and rotation,
+  quality/FPS/scale/paused from controller presets, tap/swipe/drag/right-long-press/wheel/
+  Back/Home/Recents/text input, chat status line, `file_start` rejection, code rotation after
+  approval and 5-minute expiry, session end/disconnect, system-UI screen-share stop cleaning up
+  hosting, notification Stop action, host settings/device ID persistence after restart, and no
+  UI/ANR when hosting in background or while Android 14+ requires the mediaProjection foreground
+  service.
 - Release (R8) build smoke test: install the signed release APK, then verify saved devices/history
   load after restart (kotlinx.serialization keep rules), update Check now/download/install
   (serialization + WorkManager worker keep rules), and one connect/view/input transfer session.

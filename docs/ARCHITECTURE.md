@@ -19,9 +19,9 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 |---|---|---|
 | `crypto` | `Srp`, `SrpClientSession`, `SrpHostSession`, `SecureChannel`, `OneTimeCode` | SRP-6a over RFC 3526 group 14 with SHA-256; HKDF directional keys; AES-256-GCM with counter nonces; one-time code normalization. |
 | `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `AudioRules`, `SignalMessage`, `UdpReflection`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images and host system audio PCM), chat/clipboard/audio rules, relay signaling (including optional P2P capability fields), UDP reflection, and .NET-compatible GUID bytes. |
-| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat, clipboard images and gated audio chunks, ordered file events, latency probe, graceful disconnect, pre-handshake P2P upgrade/fallback). |
+| `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `HostHandshake`, `HostHandshakeResult`, `HostConsentRequest`, `HostSession`, `HostStreamConfig`, `HostInputSink`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat, clipboard images and gated audio chunks, ordered file events, latency probe, graceful disconnect, pre-handshake P2P upgrade/fallback); host-side SRP handshake with consent/view-only and the host session loop (video send, ping/pong, stream config, input sink, file-error rejection). |
 | `transfer` | `FileTransferEngine`, `FileTransferSource`, `FileTransferTarget`, `LocalFileSource`, `LocalFileReceiveTargets`, `FileTransferCopy`, `FileTransferHash`, `ResumeKeyCache`, `FileTransferProgress`, `FileTransferEvent` | Sequential 64 KiB file send/receive, resumable partial staging (`resumeKey`/`resumeOffset`), offer accept/decline/expiry, validation, cancel and partial cleanup, cancellable resume-hash and final-copy progress (`preparing`/`finalizing` stages), and in-memory resume-key caching. |
-| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `RelaySession`, `RelayException`, `P2PRelayEndpoint`, `UdpTransport`, `P2PNegotiator`, `LanDiscoveryListener`, `DiscoveryPacket` | Byte transport abstraction for direct TCP, relay WebSocket and reliable UDP (`DirectUdp`), P2P hole-punch negotiation with relay fallback, plus LAN discovery. |
+| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `HostTcpServer`, `RelaySession`, `RelayHostConnection`, `RelayHostSessionTransport`, `RelayException`, `P2PRelayEndpoint`, `UdpTransport`, `P2PNegotiator`, `LanDiscoveryListener`, `LanDiscoveryAnnouncer`, `DiscoveryPacket` | Byte transport abstraction for direct TCP, relay WebSocket (controller and host `/ws/host`) and reliable UDP (`DirectUdp`), P2P hole-punch negotiation with relay fallback, plus LAN discovery listening/announcing. |
 
 ### Transport abstraction
 
@@ -121,6 +121,28 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
 - One reader coroutine per session owns `transport.receive()`; sends are serialized with a `Mutex`
   inside `SecureSession` (AES-GCM counter order must match the transport order).
 
+### Android host
+
+- Core: `HostHandshake` mirrors the host side of the existing SRP-6a wire handshake (one-time
+  code only; password requests get `unattended_disabled`; approval callback with timeout;
+  encrypted `accepted`/`rejected` with `viewOnly`); `HostSession` receives `hello`, sends
+  `session_info` (platform `android`, display list, `supportsClipboard/FileTransfer/Audio =
+  false`), handles ping/pong, `set_stream` (`HostStreamConfig` quality 30-95, maxFps 5-30, scale
+  0.25-1.0, paused), `select_display`, input controls through `HostInputSink` (ignored in
+  view-only), chat callback, `file_start` -> `file_error` and outbound JPEG `VideoFramePacket`s.
+  `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
+  uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
+  `RelayHostSessionTransport` per session.
+- App `host/`: `AndroidHostService` is a foreground `mediaProjection` service with a Stop
+  notification action; `HostEngine` owns the rotating 5-minute OTP (also rotated after approval),
+  direct/LAN/relay listeners, consent prompts (`HostRuntime`, 60 s), active session map and frame
+  broadcast; `HostScreenCapture` captures MediaProjection frames capped at 1280 px longest side
+  with a conflated ImageReader -> background JPEG encoder honoring stream config;
+  `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures, Back/Home/Recents and
+  best-effort focused text; `HostScreen` is the Host tab (start permission flow, device ID, code
+  and countdown, addresses/relay status, active sessions, settings) and `DrishtiRoot` shows the
+  global consent dialog. Host settings/device ID live in DataStore via `HostRules`.
+
 ## App layers (`dev.drishti.remote`)
 
 ```
@@ -132,6 +154,7 @@ data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore
 transfer/      ContentUriFileSource (progress/cancel + cached resume keys), AndroidReceiveTargets (MediaStore/legacy + resumable partials; finalizing copy uses FileTransferCopy with progress/cancel), TransferFileNames, notifications
 recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
 audio/         AudioPlayback/AudioFocusManager interfaces, AndroidAudioPlayback (AudioTrack PCM16 stereo), AndroidAudioFocusManager (AudioFocusRequest), SessionAudioController (mute/start/notice/focus/lifecycle state)
+host/          HostRuntime, HostEngine, HostScreenCapture (MediaProjection), AndroidHostService + HostStopReceiver, HostAccessibilityService, AndroidHostInput
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 

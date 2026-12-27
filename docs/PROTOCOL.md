@@ -171,6 +171,22 @@ supportsFileTransfer, supportsAudio?, viewOnly, protocolVersion}`, `accepted {vi
 
 `displays[]` entries: `{index, name, x, y, width, height, primary}`.
 
+## Android host implementation notes
+
+The Android host uses the same v1 wire protocol as the Windows host; no new control or packet
+types were added. Direct TCP uses `[kind:1][length:4 BE][payload]` on port `47821` (editable in
+Hosting settings), LAN discovery emits `DRISHTI_DISCOVERY_V1` announcements with
+`platform: "android"`, and relay hosting connects to `/ws/host` with `register {deviceId, name,
+platform:"android", version}` (no `supportsP2P`, so relay sessions stay on the relay), handles
+`registered`, `incoming {sessionId, controllerName}`, `relay` text (base64), binary
+`[16-byte .NET GUID][sealed packet]`, `peer_left` and sends `close_session`. `HostHandshake`
+accepts only `auth: "code"` and answers password attempts with `unattended_disabled`; unlike the
+Windows host there is no stored verifier. `session_info` advertises `supportsClipboard: false`,
+`supportsFileTransfer: false`, `supportsAudio: false`, one display (capped capture dimensions)
+and negotiated `viewOnly`. `file_start` receives `file_error`; mouse/key/text controls are
+mapped to Accessibility gestures/global actions or ignored in view-only sessions. `set_stream`
+quality/FPS/scale/paused apply to JPEG capture/encoding (longest side capped at 1280 px).
+
 ## View-only
 
 Requested in `hello.viewOnly`. The host answers `accepted {viewOnly}` and `session_info {viewOnly,

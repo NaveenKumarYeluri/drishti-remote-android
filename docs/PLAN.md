@@ -455,10 +455,82 @@ takes media audio focus and reacts to other apps and calls instead of playing bl
   until Mute -> Unmute), mute releases focus so another app can play, and disconnect stops audio
   and releases focus.
 
+## Milestone 13 - Android host MVP (implementation complete; manual QA pending)
+
+Implements Android-as-a-host for the existing protocol so Windows/Android controllers can view
+and control this device (attended one-time code + approval; no new protocol version).
+
+- **Core host protocol/transports** (`29230e7`, fixes `88bc25d`/`8a77a6b`/`ed248ec`, green CI
+  run `52030103689` on `9cfe010`):
+  - `HostHandshake`: host side of SRP-6a (one-time code only; password returns
+    `unattended_disabled`), `hello`/`challenge`/`proof`/`ok`, encrypted `accepted`/`rejected`
+    with consent callback + approval timeout, `viewOnly` negotiation, safe error/cleanup paths.
+  - `HostSession`: receives controller `hello`, sends `session_info` (`platform: "android"`,
+    displays, `supportsClipboard`/`supportsFileTransfer`/`supportsAudio` false, `viewOnly`),
+    handles ping/pong, `set_stream` (`HostStreamConfig`: quality 30-95, maxFps 5-30, scale
+    0.25-1.0, paused), `select_display`, mouse/key/text input via `HostInputSink` (blocked in
+    view-only), chat callback, `file_start` rejection (`file_error`), graceful disconnect and
+    outbound JPEG video frames.
+  - `HostTcpServer` (accept loop with per-connection jobs, port 0 support, clean close),
+    `LanDiscoveryAnnouncer` (`DRISHTI_DISCOVERY_V1` multicast/broadcast/loopback every 2 s) and
+    `RelayHost` (`RelayHostConnection` persistent `/ws/host` register + `incoming` routing +
+    reconnect-friendly close; `RelayHostSessionTransport` per-session relay text/binary framing
+    and `close_session`).
+  - Tests: `HostIntegrationTests` (4: full direct TCP host + real `ControllerSession` handshake,
+    video frame, ping latency, input controls, chat, `set_stream`, file error rejection and
+    disconnect; view-only input blocking; wrong code/declined approval; password rejection) and
+    `HostTransportTests` (4: relay host URL normalization/session ID parsing, announcer packet
+    shape, UDP loopback discovery round-trip).
+- **App host runtime** (`9a514c2`, fix `9cfe010`):
+  - `host/HostScreenCapture` MediaProjection foreground capture (API 26+, callback registered
+    before virtual display, capped 1280 longest side, conflated ImageReader frames, background
+    JPEG encode applying quality/FPS/scale/paused config, cleanup on stop/system stop), pinned
+    to main-thread start from the service.
+  - `host/HostAccessibilityService` + XML config (tap/swipe/long press via `dispatchGesture`,
+    Back/Home/Recents global actions, best-effort append text via `ACTION_SET_TEXT` on focused
+    editable node; `isEnabled` check and open Accessibility settings helper) and
+    `host/AndroidHostInput` mapping protocol mouse/wheel/key/text controls (left drag as swipe,
+    right click as long press, wheel as vertical swipes, pointer tracking). Input is ignored when
+    the service is not enabled.
+  - `host/HostEngine`: rotating 8-char one-time code (5 min and after each approved session),
+    direct TCP server + LAN announcer with `MulticastLock`, relay reconnect loop
+    (`RelayHostConnection` every 5 s after disconnect/failure), consent prompts via
+    `HostRuntime.askConsent` (60 s), per-session `HostSession` map, capture frame broadcast,
+    active-session UI updates, generic metadata-only `AppLog` messages, clean stop on capture
+    stop or service stop.
+  - `host/HostRuntime` process-wide `HostUiState`/`HostConsentUi` StateFlow, `host/AndroidHostService`
+    foreground service (`mediaProjection` type, notification channel with Stop action via
+    `HostStopReceiver`, notification text updates for consent/connected state) and `HostScreen`
+    Host tab UI (start screen-capture permission, device ID, large one-time code + countdown,
+    direct/relay status, local addresses, accessibility status/open settings, active sessions,
+    stop, host settings: display name/port/optional relay URL; global consent Allow/Deny dialog
+    in `DrishtiRoot`).
+  - Settings: `AppSettings.hostDeviceId`/`hostName`/`hostRelayUrl`/`hostPort` persisted in
+    DataStore; `HostRules` (9-digit ID generation/format, name/port/relay validation, local IPv4
+    addresses) with `HostRulesTests` (3). Manifest adds `FOREGROUND_SERVICE`,
+    `FOREGROUND_SERVICE_MEDIA_PROJECTION`, `AndroidHostService` (`mediaProjection`) and
+    `HostAccessibilityService` (`BIND_ACCESSIBILITY_SERVICE`) + XML metadata.
+- **Host scope/limits**: attended one-time code only (no unattended password verifier yet);
+  screen capture capped at 1280 px longest side; input is accessibility-gesture based (no raw
+  key events; text insertion best-effort on focused editable fields; Accessibility must be
+  enabled by the user); host `supportsClipboard=false`, `supportsFileTransfer=false`,
+  `supportsAudio=false`; Android host omits `supportsP2P` so relay sessions stay on relay (no
+  host UDP hole punching yet); controller chat messages appear only as a transient Host status
+  line; connected controller history is not recorded into the controller session history.
+- **Manual QA** - pending on real devices: enable Accessibility, start hosting from the Host tab,
+  approve screen capture, connect from Windows/Android controller over LAN/direct, relay, and
+  view-only; verify code rotation/expiry, consent Allow/Deny/timeout, screen frames/rotation,
+  tap/swipe/drag/right-long-press/wheel/Back/Home/Recents/text input, `set_stream`
+  quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
+  and host settings persistence.
+
 ## Later / ideas
 
-- Android as a host (MediaProjection + Accessibility input + foreground service, including optional
-  host audio capture).
+- Android host extensions: unattended password verifier, host clipboard/file transfer/audio,
+  host-side P2P UDP hole punching, raw keyboard injection (IME/key event strategy), controller
+  host-session history, and configurable capture resolution/rotation handling.
+- MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
+  recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
   support.
 - Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
