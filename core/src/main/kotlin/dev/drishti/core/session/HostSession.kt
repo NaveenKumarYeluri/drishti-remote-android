@@ -2,6 +2,7 @@ package dev.drishti.core.session
 
 import dev.drishti.core.crypto.SecureChannelException
 import dev.drishti.core.protocol.ChatRules
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
@@ -10,9 +11,14 @@ import dev.drishti.core.transport.TransportKind
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /** Stream settings requested by the active controller via `set_stream`. */
 data class HostStreamConfig(
@@ -50,14 +56,23 @@ interface HostInputSink {
     fun onText(text: String) {}
 }
 
+/** Platform clipboard bridge used for plain-text host clipboard sync. */
+interface HostClipboardSink {
+    /** Returns the current clipboard text, or null when unavailable/empty. */
+    fun readText(): String? = null
+
+    /** Replaces the local clipboard with [text]. */
+    fun writeText(text: String) {}
+}
+
 /** Result of a host session loop, reported after the session ends. */
 data class HostSessionEnd(val reason: String, val durationMs: Long)
 
 /**
  * Host-side encrypted session after [HostHandshake] approval: handles the controller `hello`,
  * sends `session_info`, serves control/input traffic and forwards outbound JPEG video frames.
- * Clipboard, file transfer and host audio are not offered by the Android host yet
- * (`supportsClipboard`/`supportsFileTransfer`/`supportsAudio` are advertised as false).
+ * Plain-text host clipboard sync is supported when not view-only; clipboard images, file
+ * transfer and host audio are not offered by the Android host yet.
  */
 class HostSession(
     private val secure: SecureSession,
@@ -68,11 +83,18 @@ class HostSession(
     private val version: String = "0.1.0",
     val displays: List<DisplayInfo>,
     private val input: HostInputSink = object : HostInputSink {},
+    private val clipboard: HostClipboardSink = object : HostClipboardSink {},
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
 ) {
     private val closed = AtomicBoolean(false)
     private val startedAtMs = System.currentTimeMillis()
+
+    @Volatile
+    private var clipboardSignature: String? = null
+
+    @Volatile
+    private var clipboardAppliedAtNanos: Long = 0L
 
     private val _streamConfig = MutableStateFlow(HostStreamConfig())
     val streamConfig: StateFlow<HostStreamConfig> = _streamConfig.asStateFlow()
@@ -90,14 +112,14 @@ class HostSession(
      * Runs the host session until disconnect, transport close or cancellation, then disposes the
      * secure session and returns the end reason metadata.
      */
-    suspend fun run(): HostSessionEnd {
+    suspend fun run(): HostSessionEnd = coroutineScope {
         var reason = "connection_lost"
+        var clipboardJob: Job? = null
         try {
-            val helloPacket = secure.receive() ?: return finish(reason)
+            val helloPacket = secure.receive() ?: return@coroutineScope finish(reason)
             val hello = (helloPacket as? SessionPacket.Control)?.message
             if (hello == null || hello.type != ControlTypes.HELLO) {
-                reason = "protocol_error"
-                return finish(reason)
+                return@coroutineScope finish("protocol_error")
             }
             val controllerVersion = hello.version
             sendControl(
@@ -109,7 +131,7 @@ class HostSession(
                     protocolVersion = HostHandshake.PROTOCOL_VERSION,
                     displays = displays,
                     viewOnly = viewOnly,
-                    supportsClipboard = false,
+                    supportsClipboard = !viewOnly,
                     supportsFileTransfer = false,
                     supportsAudio = false,
                 ),
@@ -117,6 +139,12 @@ class HostSession(
             if (controllerVersion != null) {
                 // Controller version is informational only; protocol compatibility is negotiated
                 // by the handshake version.
+            }
+            if (!viewOnly) {
+                // Snapshot the current clipboard so polling only pushes changes made after connect;
+                // the controller asks for the initial value with clipboard_get.
+                readLocalClipboardText()?.let { clipboardSignature = ClipboardRules.textSignature(it) }
+                clipboardJob = launch { clipboardLoop() }
             }
 
             loop@ while (!closed.get()) {
@@ -130,27 +158,31 @@ class HostSession(
                         }
                     }
 
-                    is SessionPacket.ClipboardText -> Unit
+                    is SessionPacket.ClipboardText -> {
+                        if (!viewOnly) {
+                            applyClipboardFromController(packet.text)
+                        }
+                    }
+
                     is SessionPacket.ClipboardImage -> Unit
                     is SessionPacket.FileChunk -> Unit
                     is SessionPacket.Video -> Unit
                     is SessionPacket.Audio -> Unit
                 }
             }
-            return finish(reason)
         } catch (e: CancellationException) {
             finish("disconnected")
             throw e
         } catch (_: SecureChannelException) {
             reason = "security_error"
-            return finish(reason)
         } catch (_: IOException) {
             reason = "connection_lost"
-            return finish(reason)
         } catch (_: Exception) {
             reason = "connection_lost"
-            return finish(reason)
+        } finally {
+            clipboardJob?.cancel()
         }
+        finish(reason)
     }
 
     /** Sends one JPEG video frame to the controller. Safe to call from a capture coroutine. */
@@ -269,6 +301,18 @@ class HostSession(
                 }
             }
 
+            ControlTypes.CLIPBOARD_GET -> {
+                if (!viewOnly) {
+                    answerClipboardGet()
+                }
+            }
+
+            ControlTypes.CLIPBOARD_SET -> {
+                if (!viewOnly) {
+                    applyClipboardFromController(message.text ?: "")
+                }
+            }
+
             ControlTypes.FILE_START -> {
                 sendControl(
                     ControlMessage(
@@ -293,6 +337,70 @@ class HostSession(
         return null
     }
 
+    private fun truncateClipboardText(text: String): String =
+        if (text.length > MAX_CLIPBOARD_CHARS) text.substring(0, MAX_CLIPBOARD_CHARS) else text
+
+    private fun readLocalClipboardText(): String? {
+        return try {
+            val text = clipboard.readText()
+            if (text.isNullOrEmpty()) null else truncateClipboardText(text)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun answerClipboardGet() {
+        val text = readLocalClipboardText() ?: return
+        try {
+            clipboardSignature = ClipboardRules.textSignature(text)
+            secure.sendClipboard(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort; the receive loop reports transport failures.
+        }
+    }
+
+    private fun applyClipboardFromController(raw: String) {
+        if (viewOnly) {
+            return
+        }
+        val text = truncateClipboardText(raw)
+        if (text.isEmpty()) {
+            return
+        }
+        clipboardSignature = ClipboardRules.textSignature(text)
+        clipboardAppliedAtNanos = System.nanoTime()
+        try {
+            clipboard.writeText(text)
+        } catch (_: Exception) {
+            // Best effort; OEM clipboard restrictions are ignored.
+        }
+    }
+
+    private suspend fun clipboardLoop() {
+        while (isActive && !closed.get()) {
+            delay(CLIPBOARD_POLL_MS)
+            val text = readLocalClipboardText() ?: continue
+            val signature = ClipboardRules.textSignature(text)
+            if (signature == clipboardSignature) {
+                continue
+            }
+            val appliedAt = clipboardAppliedAtNanos
+            if (appliedAt != 0L && (System.nanoTime() - appliedAt) / 1_000_000 <= 1500L) {
+                continue
+            }
+            clipboardSignature = signature
+            try {
+                secure.sendClipboard(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+        }
+    }
+
     private suspend fun sendControl(message: ControlMessage) {
         secure.sendControl(message)
     }
@@ -307,5 +415,10 @@ class HostSession(
         }
         val duration = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         return HostSessionEnd(reason = reason, durationMs = duration)
+    }
+
+    companion object {
+        const val MAX_CLIPBOARD_CHARS = 1024 * 1024
+        private const val CLIPBOARD_POLL_MS = 700L
     }
 }

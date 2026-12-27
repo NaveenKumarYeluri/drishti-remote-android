@@ -55,11 +55,25 @@ class HostIntegrationTests {
         }
     }
 
+    private class FakeClipboard(initial: String?) : HostClipboardSink {
+        @Volatile
+        var text: String? = initial
+        val writes = CopyOnWriteArrayList<String>()
+
+        override fun readText(): String? = text
+
+        override fun writeText(text: String) {
+            this.text = text
+            writes += text
+        }
+    }
+
     private data class HostFixture(
         val server: HostTcpServer,
         val scope: CoroutineScope,
         val consentRequests: CopyOnWriteArrayList<HostConsentRequest>,
         val input: RecordingInput,
+        val clipboard: FakeClipboard,
         val chats: CopyOnWriteArrayList<String>,
         val hostSession: CompletableDeferred<HostSession>,
         val hostEnd: CompletableDeferred<HostSessionEnd>,
@@ -73,10 +87,12 @@ class HostIntegrationTests {
 
     private fun startHost(
         approve: suspend (HostConsentRequest) -> Boolean = { true },
+        clipboardText: String? = "host initial",
     ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
         val input = RecordingInput()
+        val clipboard = FakeClipboard(clipboardText)
         val chats = CopyOnWriteArrayList<String>()
         val hostSession = CompletableDeferred<HostSession>()
         val hostEnd = CompletableDeferred<HostSessionEnd>()
@@ -99,6 +115,7 @@ class HostIntegrationTests {
                     hostName = "Android Phone",
                     displays = displays,
                     input = input,
+                    clipboard = clipboard,
                     onChat = { chats += it },
                 )
                 hostSession.complete(session)
@@ -106,7 +123,17 @@ class HostIntegrationTests {
             }
         }
         server.start()
-        return HostFixture(server, scope, consentRequests, input, chats, hostSession, hostEnd, hostHandshake)
+        return HostFixture(
+            server,
+            scope,
+            consentRequests,
+            input,
+            clipboard,
+            chats,
+            hostSession,
+            hostEnd,
+            hostHandshake,
+        )
     }
 
     private suspend fun connect(fixture: HostFixture, viewOnly: Boolean = false): ControllerSessionResult {
@@ -137,7 +164,7 @@ class HostIntegrationTests {
             assertEquals("android", session.info.platform)
             assertEquals(displays, session.info.displays)
             assertFalse(session.info.viewOnly)
-            assertFalse(session.info.supportsClipboard)
+            assertTrue(session.info.supportsClipboard)
             assertFalse(session.info.supportsFileTransfer)
             assertFalse(session.info.supportsAudio)
             assertEquals(TransportKind.DirectTcp, session.transportKind)
@@ -231,6 +258,82 @@ class HostIntegrationTests {
             assertTrue(handshake.success)
         } finally {
             fixture.close()
+        }
+    }
+
+    @Test
+    fun hostClipboardTextSyncsBothWaysAndViewOnlyBlocksIt() = runBlocking {
+        val fixture = startHost(clipboardText = "host initial")
+        try {
+            val result = connect(fixture)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertTrue(session.info.supportsClipboard)
+
+            val received = CopyOnWriteArrayList<String>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch { session.clipboard.collect { received += it } }
+            delay(100)
+
+            session.requestClipboard()
+            withTimeout(5_000) {
+                while (received.none { it == "host initial" }) {
+                    delay(20)
+                }
+            }
+
+            session.setClipboard("from controller")
+            withTimeout(5_000) {
+                while (fixture.clipboard.text != "from controller") {
+                    delay(20)
+                }
+            }
+            assertEquals(listOf("from controller"), fixture.clipboard.writes.toList())
+
+            // Host-applied controller text must not be echoed back by the clipboard poller.
+            delay(1_600)
+            assertTrue(received.none { it == "from controller" })
+
+            fixture.clipboard.text = "host changed"
+            withTimeout(5_000) {
+                while (received.none { it == "host changed" }) {
+                    delay(20)
+                }
+            }
+
+            collector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { fixture.hostEnd.await() }
+        } finally {
+            fixture.close()
+        }
+
+        val viewOnlyFixture = startHost(clipboardText = "keep me")
+        try {
+            val result = connect(viewOnlyFixture, viewOnly = true)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertFalse(session.info.supportsClipboard)
+            val received = CopyOnWriteArrayList<String>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch { session.clipboard.collect { received += it } }
+            delay(100)
+
+            session.requestClipboard()
+            session.setClipboard("blocked")
+            delay(1_000)
+
+            assertEquals("keep me", viewOnlyFixture.clipboard.text)
+            assertTrue(viewOnlyFixture.clipboard.writes.isEmpty())
+            assertTrue(received.isEmpty())
+
+            collector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
+        } finally {
+            viewOnlyFixture.close()
         }
     }
 
