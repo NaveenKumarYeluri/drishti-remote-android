@@ -10,6 +10,7 @@ import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.TransportKind
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -55,16 +56,30 @@ class HostIntegrationTests {
         }
     }
 
-    private class FakeClipboard(initial: String?) : HostClipboardSink {
+    private class FakeClipboard(
+        initial: String?,
+        initialImagePng: ByteArray? = null,
+    ) : HostClipboardSink {
         @Volatile
         var text: String? = initial
         val writes = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var imagePng: ByteArray? = initialImagePng?.copyOf()
+        val imageWrites = CopyOnWriteArrayList<ByteArray>()
 
         override fun readText(): String? = text
 
         override fun writeText(text: String) {
             this.text = text
             writes += text
+        }
+
+        override fun readImagePng(): ByteArray? = imagePng?.copyOf()
+
+        override fun writeImagePng(png: ByteArray) {
+            imagePng = png.copyOf()
+            imageWrites += png.copyOf()
         }
     }
 
@@ -88,11 +103,12 @@ class HostIntegrationTests {
     private fun startHost(
         approve: suspend (HostConsentRequest) -> Boolean = { true },
         clipboardText: String? = "host initial",
+        clipboardImagePng: ByteArray? = null,
     ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
         val input = RecordingInput()
-        val clipboard = FakeClipboard(clipboardText)
+        val clipboard = FakeClipboard(clipboardText, clipboardImagePng)
         val chats = CopyOnWriteArrayList<String>()
         val hostSession = CompletableDeferred<HostSession>()
         val hostEnd = CompletableDeferred<HostSessionEnd>()
@@ -327,6 +343,93 @@ class HostIntegrationTests {
             assertEquals("keep me", viewOnlyFixture.clipboard.text)
             assertTrue(viewOnlyFixture.clipboard.writes.isEmpty())
             assertTrue(received.isEmpty())
+
+            collector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
+        } finally {
+            viewOnlyFixture.close()
+        }
+    }
+
+    private fun png(marker: Int): ByteArray = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, marker.toByte(),
+    )
+
+    @Test
+    fun hostClipboardImageSyncsBothWaysAndViewOnlyBlocksIt(): Unit = runBlocking {
+        val hostPng = png(1)
+        val fixture = startHost(clipboardText = null, clipboardImagePng = hostPng)
+        try {
+            val result = connect(fixture)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertTrue(session.info.supportsClipboard)
+
+            val receivedImages = CopyOnWriteArrayList<ByteArray>()
+            val receivedTexts = CopyOnWriteArrayList<String>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val imageCollector = collectorScope.launch { session.clipboardImages.collect { receivedImages += it } }
+            val textCollector = collectorScope.launch { session.clipboard.collect { receivedTexts += it } }
+            delay(100)
+
+            session.requestClipboard()
+            withTimeout(5_000) {
+                while (receivedImages.none { it.contentEquals(hostPng) }) {
+                    delay(20)
+                }
+            }
+            assertTrue(receivedTexts.isEmpty())
+
+            val fromController = png(2)
+            session.sendClipboardImage(fromController)
+            withTimeout(5_000) {
+                while (fixture.clipboard.imagePng?.contentEquals(fromController) != true) {
+                    delay(20)
+                }
+            }
+            assertEquals(1, fixture.clipboard.imageWrites.size)
+
+            // Host-applied controller image must not be echoed back by the clipboard poller.
+            delay(1_600)
+            assertTrue(receivedImages.none { it.contentEquals(fromController) })
+
+            val changed = png(3)
+            fixture.clipboard.imagePng = changed
+            withTimeout(5_000) {
+                while (receivedImages.none { it.contentEquals(changed) }) {
+                    delay(20)
+                }
+            }
+
+            imageCollector.cancel()
+            textCollector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { fixture.hostEnd.await() }
+        } finally {
+            fixture.close()
+        }
+
+        val viewOnlyFixture = startHost(clipboardText = null, clipboardImagePng = png(4))
+        try {
+            val result = connect(viewOnlyFixture, viewOnly = true)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertFalse(session.info.supportsClipboard)
+            val receivedImages = CopyOnWriteArrayList<ByteArray>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch { session.clipboardImages.collect { receivedImages += it } }
+            delay(100)
+
+            session.requestClipboard()
+            session.sendClipboardImage(png(5))
+            delay(1_000)
+
+            assertEquals(0, viewOnlyFixture.clipboard.imageWrites.size)
+            assertContentEquals(png(4), viewOnlyFixture.clipboard.imagePng)
+            assertTrue(receivedImages.isEmpty())
 
             collector.cancel()
             collectorScope.cancel()

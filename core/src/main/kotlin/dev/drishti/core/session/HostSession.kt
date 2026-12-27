@@ -56,13 +56,19 @@ interface HostInputSink {
     fun onText(text: String) {}
 }
 
-/** Platform clipboard bridge used for plain-text host clipboard sync. */
+/** Platform clipboard bridge used for plain-text and PNG image host clipboard sync. */
 interface HostClipboardSink {
     /** Returns the current clipboard text, or null when unavailable/empty. */
     fun readText(): String? = null
 
     /** Replaces the local clipboard with [text]. */
     fun writeText(text: String) {}
+
+    /** Returns the current clipboard image as PNG bytes, or null when unavailable. */
+    fun readImagePng(): ByteArray? = null
+
+    /** Replaces the local clipboard with a PNG image (validated by the caller). */
+    fun writeImagePng(png: ByteArray) {}
 }
 
 /** Result of a host session loop, reported after the session ends. */
@@ -71,8 +77,8 @@ data class HostSessionEnd(val reason: String, val durationMs: Long)
 /**
  * Host-side encrypted session after [HostHandshake] approval: handles the controller `hello`,
  * sends `session_info`, serves control/input traffic and forwards outbound JPEG video frames.
- * Plain-text host clipboard sync is supported when not view-only; clipboard images, file
- * transfer and host audio are not offered by the Android host yet.
+ * Plain-text and PNG image host clipboard sync is supported when not view-only; copied-file
+ * clipboard batches, file transfer and host audio are not offered by the Android host yet.
  */
 class HostSession(
     private val secure: SecureSession,
@@ -143,7 +149,7 @@ class HostSession(
             if (!viewOnly) {
                 // Snapshot the current clipboard so polling only pushes changes made after connect;
                 // the controller asks for the initial value with clipboard_get.
-                readLocalClipboardText()?.let { clipboardSignature = ClipboardRules.textSignature(it) }
+                readLocalClipboardSnapshot()?.let { clipboardSignature = it.signature }
                 clipboardJob = launch { clipboardLoop() }
             }
 
@@ -164,7 +170,12 @@ class HostSession(
                         }
                     }
 
-                    is SessionPacket.ClipboardImage -> Unit
+                    is SessionPacket.ClipboardImage -> {
+                        if (!viewOnly) {
+                            applyClipboardImageFromController(packet.png)
+                        }
+                    }
+
                     is SessionPacket.FileChunk -> Unit
                     is SessionPacket.Video -> Unit
                     is SessionPacket.Audio -> Unit
@@ -337,23 +348,55 @@ class HostSession(
         return null
     }
 
+    private data class ClipboardSnapshot(
+        val signature: String,
+        val text: String? = null,
+        val imagePng: ByteArray? = null,
+    )
+
     private fun truncateClipboardText(text: String): String =
         if (text.length > MAX_CLIPBOARD_CHARS) text.substring(0, MAX_CLIPBOARD_CHARS) else text
 
-    private fun readLocalClipboardText(): String? {
+    private fun readLocalClipboardSnapshot(): ClipboardSnapshot? {
+        // Match Windows clipboard precedence: image before text (copied-file batches are not
+        // offered by the Android host yet).
+        try {
+            val image = clipboard.readImagePng()
+            if (image != null && ClipboardRules.isValidImage(image)) {
+                return ClipboardSnapshot(
+                    signature = ClipboardRules.imageSignature(image),
+                    imagePng = image,
+                )
+            }
+        } catch (_: Exception) {
+            // Fall through to text.
+        }
         return try {
             val text = clipboard.readText()
-            if (text.isNullOrEmpty()) null else truncateClipboardText(text)
+            if (text.isNullOrEmpty()) {
+                null
+            } else {
+                val truncated = truncateClipboardText(text)
+                ClipboardSnapshot(
+                    signature = ClipboardRules.textSignature(truncated),
+                    text = truncated,
+                )
+            }
         } catch (_: Exception) {
             null
         }
     }
 
     private suspend fun answerClipboardGet() {
-        val text = readLocalClipboardText() ?: return
+        val snapshot = readLocalClipboardSnapshot() ?: return
         try {
-            clipboardSignature = ClipboardRules.textSignature(text)
-            secure.sendClipboard(text)
+            clipboardSignature = snapshot.signature
+            val image = snapshot.imagePng
+            if (image != null) {
+                secure.sendClipboardImage(image)
+            } else {
+                snapshot.text?.let { secure.sendClipboard(it) }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -378,21 +421,38 @@ class HostSession(
         }
     }
 
+    private fun applyClipboardImageFromController(png: ByteArray) {
+        if (viewOnly || !ClipboardRules.isValidImage(png)) {
+            return
+        }
+        clipboardSignature = ClipboardRules.imageSignature(png)
+        clipboardAppliedAtNanos = System.nanoTime()
+        try {
+            clipboard.writeImagePng(png)
+        } catch (_: Exception) {
+            // Best effort; OEM clipboard restrictions are ignored.
+        }
+    }
+
     private suspend fun clipboardLoop() {
         while (kotlinx.coroutines.currentCoroutineContext().isActive && !closed.get()) {
             delay(CLIPBOARD_POLL_MS)
-            val text = readLocalClipboardText() ?: continue
-            val signature = ClipboardRules.textSignature(text)
-            if (signature == clipboardSignature) {
+            val snapshot = readLocalClipboardSnapshot() ?: continue
+            if (snapshot.signature == clipboardSignature) {
                 continue
             }
             val appliedAt = clipboardAppliedAtNanos
             if (appliedAt != 0L && (System.nanoTime() - appliedAt) / 1_000_000 <= 1500L) {
                 continue
             }
-            clipboardSignature = signature
+            clipboardSignature = snapshot.signature
             try {
-                secure.sendClipboard(text)
+                val image = snapshot.imagePng
+                if (image != null) {
+                    secure.sendClipboardImage(image)
+                } else {
+                    snapshot.text?.let { secure.sendClipboard(it) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
