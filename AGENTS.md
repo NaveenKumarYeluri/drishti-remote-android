@@ -170,7 +170,13 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   - Release workflow verified with `workflow_dispatch` (run `50728523773`) and by publishing the
     first preview: tag `v0.1.0-preview.1` (run `50728924607`) produced a signed prerelease with
     `DrishtiRemote-android-0.1.0-preview.1.apk` + `.sha256`; `apksigner` cert SHA-256
-    `AF:80:0C:D9:...:F7:83:26`.
+    `AF:80:0C:D9:...:F7:83:26`. A second prerelease `v0.1.0-preview.2` was published 2026-12-27
+    from `2994f87` (release run `52040910175`, versionCode 10002) with today's Android host/P2P/
+    controller polish; it updates preview.1 in place (same release key). After a user-reported
+    package conflict on Android 16, CI debug artifacts moved from ephemeral runner debug keys and
+    `versionCode=1` to the persistent `ANDROID_DEBUG_KEYSTORE_*` secrets, `versionName
+    0.1.0-dev.<run>`, and `versionCode = 100000 + run number` (commit `1449298`, CI run
+    `52040431281` green; old pre-2026-12-27 debug APKs require one-time uninstall).
   - Release keystore backup + credentials live outside git in an offline owner backup folder
     (never inside the repo); GitHub repo secrets
     `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`drishti-release`),

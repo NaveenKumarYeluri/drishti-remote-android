@@ -19,7 +19,7 @@ the clipboard, and transfer files, with end-to-end encryption.
 > on a real phone + Windows host and the `v0.1.0` tag are the remaining release steps. A signed
 > preview APK is available on the
 > [Releases page](https://github.com/NaveenKumarYeluri/drishti-remote-android/releases)
-> (`v0.1.0-preview.1`, pre-release).
+> (`v0.1.0-preview.2`, pre-release).
 
 ## What the app does
 
