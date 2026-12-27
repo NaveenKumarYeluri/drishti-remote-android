@@ -262,7 +262,7 @@ class HostIntegrationTests {
     }
 
     @Test
-    fun hostClipboardTextSyncsBothWaysAndViewOnlyBlocksIt() = runBlocking {
+    fun hostClipboardTextSyncsBothWaysAndViewOnlyBlocksIt(): Unit = runBlocking {
         val fixture = startHost(clipboardText = "host initial")
         try {
             val result = connect(fixture)
