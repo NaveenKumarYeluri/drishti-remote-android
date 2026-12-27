@@ -61,6 +61,7 @@ class HostEngine(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val input = AndroidHostInput()
+    private val clipboard = AndroidHostClipboard(appContext)
     private val sessions = ConcurrentHashMap<String, ActiveSessionEntry>()
 
     private val effectiveHostName: String = HostRules.normalizeHostName(
@@ -379,6 +380,7 @@ class HostEngine(
                 version = BuildConfig.VERSION_NAME,
                 displays = listOf(display),
                 input = input,
+                clipboard = clipboard,
                 onChat = { message ->
                     HostRuntime.update {
                         it.copy(statusMessage = "Chat from ${handshake.controllerName}: ${message.take(80)}")
