@@ -54,7 +54,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
 - **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,
   keyboard/IME text and sticky modifiers, multi-monitor switching, quality presets, connection
-  quality labels and copyable diagnostics.
+  quality labels and copyable diagnostics. The viewer keeps the Android status bar (clock,
+  battery, connectivity) visible with light icons on the black background and hides only the
+  navigation bar.
 - **Clipboard and chat** - clipboard text, PNG images and copied-file batches with optional
   auto-sync and echo suppression; encrypted in-session chat with unread badge and focus isolation.
 - **File transfer both ways** - 2 GiB limit, 64 KiB chunks, progress and cancel, safe file names,

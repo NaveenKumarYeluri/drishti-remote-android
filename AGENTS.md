@@ -510,10 +510,14 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   `52086572034`); keep-awake (`8599449`: `KeepAwakeRules`, `FLAG_KEEP_SCREEN_ON` while viewer
   `Connected` or host `isRunning` in `DrishtiRoot`, `WAKE_LOCK` permission, non-ref-counted
   `PARTIAL_WAKE_LOCK` in `AndroidHostService` released on stop/failure; `KeepAwakeRulesTests`);
-  test import fixes (`6b82100`, `6db13da`), docs (`1386309`). Device QA pending: Android 9 on
-  same LAN with Windows host (controller connect verified; auto-hyphen typing/paste verified;
-  host keep-awake/screen timeout still pending), Android 16 host over NetBird controlled from
-  Windows, screen timeout/lock while hosting (connection stays alive, capture may go black).
+  test import fixes (`6b82100`, `6db13da`), docs (`1386309`), viewer status bar fix (`826a6a6`:
+  `ViewerImmersive` shows the status bar with light icons over the black viewer background,
+  hides only the navigation bar, keeps `FLAG_KEEP_SCREEN_ON`, and restores the previous status
+  bar appearance on dispose; docs `597ba64`). Device QA pending: Android 9 on same LAN with
+  Windows host (controller connect with auto-hyphen code verified; keep-screen-on window flag
+  verified; host keep-awake/screen timeout still pending), Android 16 host over NetBird
+  controlled from Windows, screen timeout/lock while hosting (connection stays alive, capture may
+  go black).
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,

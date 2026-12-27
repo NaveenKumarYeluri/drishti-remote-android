@@ -367,6 +367,10 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 - Security code entry: typing letters/digits without a separator auto-inserts the `XXXX-XXXX`
   hyphen after the fourth character; lowercase, spaces, extra hyphens and pasted formatted codes
   are accepted on both Android and Windows; password mode is unchanged.
+- Viewer chrome: during a connected session the Android status bar stays visible (clock, battery,
+  connectivity) with light icons over the black background while only the navigation bar is
+  hidden; check on Android 9 and Android 16, including dark/light themes and after disconnect
+  (status-bar icon color restores).
 
 ## Manual QA checklist before the next preview tag
 

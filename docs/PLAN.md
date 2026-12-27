@@ -543,6 +543,11 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   Limits: MediaProjection may render black frames while the physical screen is locked; aggressive
   OEM battery optimization can still stop background services (document exemption). Manual QA
   pending on Android 9 (same LAN) and Android 16 (NetBird cross-network).
+- **Viewer status bar** (`826a6a6`): `ViewerImmersive` keeps `FLAG_KEEP_SCREEN_ON`, shows the
+  status bar (clock/battery/connectivity) with light icons over the black video background, hides
+  only the navigation bar, and restores the previous status-bar appearance on dispose. Content
+  uses `systemBarsPadding()` so the top toolbar sits below the visible status bar. Manual QA:
+  verify status bar time/icons remain visible on Android 9/16 during a connected viewer session.
 - **Docs**: README (NetBird + JetBird steps, code-entry and keep-awake behavior), `AGENTS.md`,
   `docs/WINDOWS-PARITY.md` (cross-network test notes + QA), Windows README (NetBird section).
 
