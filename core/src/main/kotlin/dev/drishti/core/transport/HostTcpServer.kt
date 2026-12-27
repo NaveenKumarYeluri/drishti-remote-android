@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -56,7 +57,7 @@ class HostTcpServer(
     }
 
     private suspend fun acceptLoop(socket: ServerSocket) {
-        while (isActive && !socket.isClosed) {
+        while (currentCoroutineContext().isActive && !socket.isClosed) {
             val client = try {
                 socket.accept()
             } catch (e: IOException) {
