@@ -51,9 +51,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -94,6 +96,8 @@ fun ConnectScreen(
     var authMode by rememberSaveable { mutableStateOf(ControlTypes.AUTH_CODE) }
     // Never save secrets into the saved-instance-state bundle; keep them in memory only.
     var secret by remember { mutableStateOf("") }
+    // TextFieldValue keeps the cursor at the end when formatInput inserts the automatic hyphen.
+    var codeSecret by remember { mutableStateOf(TextFieldValue("")) }
     var viewOnly by rememberSaveable { mutableStateOf(false) }
     var saveDevice by rememberSaveable { mutableStateOf(true) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -162,25 +166,26 @@ fun ConnectScreen(
 
     fun submit() {
         validationError = null
+        val secretValue = if (authMode == ControlTypes.AUTH_CODE) codeSecret.text else secret
         val error = when (route) {
             ConnectionRoute.Relay -> when {
                 !ConnectRules.isValidDeviceId(deviceId) ->
                     "Enter the remote device's 9-digit ID."
 
                 ConnectRules.relayUrlError(relayUrl) != null -> ConnectRules.relayUrlError(relayUrl)
-                else -> ConnectRules.validateSecret(authMode, secret)
+                else -> ConnectRules.validateSecret(authMode, secretValue)
             }
 
             ConnectionRoute.Direct -> if (ConnectRules.parseDirectAddress(directAddress) == null) {
                 "Enter a valid address, for example 192.168.1.20:47821."
             } else {
-                ConnectRules.validateSecret(authMode, secret)
+                ConnectRules.validateSecret(authMode, secretValue)
             }
 
             ConnectionRoute.Lan -> if (ConnectRules.parseDirectAddress(directAddress) == null) {
                 "Enter a valid address for the local PC, for example 192.168.1.20:47821."
             } else {
-                ConnectRules.validateSecret(authMode, secret)
+                ConnectRules.validateSecret(authMode, secretValue)
             }
         }
         if (error != null) {
@@ -200,7 +205,7 @@ fun ConnectScreen(
                 deviceId = targetId,
                 relayUrl = relayUrl.trim(),
                 authMode = authMode,
-                secret = secret,
+                secret = secretValue,
                 viewOnly = viewOnly,
                 saveDevice = saveDevice,
                 fallbackHostName = when (route) {
@@ -472,6 +477,7 @@ fun ConnectScreen(
                             if (authMode != ControlTypes.AUTH_CODE) {
                                 authMode = ControlTypes.AUTH_CODE
                                 secret = ""
+                                codeSecret = TextFieldValue("")
                                 validationError = null
                             }
                         },
@@ -483,6 +489,7 @@ fun ConnectScreen(
                             if (authMode != ControlTypes.AUTH_PASSWORD) {
                                 authMode = ControlTypes.AUTH_PASSWORD
                                 secret = ""
+                                codeSecret = TextFieldValue("")
                                 validationError = null
                             }
                         },
@@ -492,9 +499,13 @@ fun ConnectScreen(
 
                 if (authMode == ControlTypes.AUTH_CODE) {
                     OutlinedTextField(
-                        value = secret,
+                        value = codeSecret,
                         onValueChange = { value ->
-                            secret = OneTimeCode.formatInput(value)
+                            val formatted = OneTimeCode.formatInput(value.text)
+                            codeSecret = TextFieldValue(
+                                text = formatted,
+                                selection = TextRange(formatted.length),
+                            )
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Security code") },
