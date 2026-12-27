@@ -42,8 +42,8 @@ import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.host.AndroidHostService
 import dev.drishti.remote.host.HostAccessibilityService
 import dev.drishti.remote.host.HostEngine
+import dev.drishti.remote.host.HostKeepAwakeOverlay
 import dev.drishti.remote.host.HostRuntime
-import dev.drishti.remote.host.HostScreenTimeout
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
@@ -66,7 +66,7 @@ fun HostScreen(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
     var accessibilityEnabled by remember { mutableStateOf(HostAccessibilityService.isEnabled(context)) }
-    var canWriteSettings by remember { mutableStateOf(HostScreenTimeout.canWrite(context)) }
+    var canWriteSettings by remember { mutableStateOf(HostKeepAwakeOverlay.canDrawOverlays(context)) }
     var pendingStart by remember { mutableStateOf<HostStartRequest?>(null) }
 
     LaunchedEffect(settings.hostDeviceId) {
@@ -77,7 +77,7 @@ fun HostScreen(
     LaunchedEffect(Unit) {
         while (true) {
             accessibilityEnabled = HostAccessibilityService.isEnabled(context)
-            canWriteSettings = HostScreenTimeout.canWrite(context)
+            canWriteSettings = HostKeepAwakeOverlay.canDrawOverlays(context)
             delay(1_000L)
         }
     }
@@ -289,14 +289,14 @@ fun HostScreen(
                     InfoRow(
                         label = "Background keep-awake",
                         value = if (canWriteSettings) {
-                            "Enabled: screen timeout is extended while hosting, so minimized hosting stays awake"
+                            "Enabled: a tiny invisible overlay keeps the screen on while hosting, even when Drishti is minimized"
                         } else {
-                            "Optional: allow Modify system settings so the phone stays awake when minimized"
+                            "Optional: allow Display over other apps so the screen stays on when Drishti is minimized"
                         },
                     )
                     if (!canWriteSettings) {
                         OutlinedButton(
-                            onClick = { HostScreenTimeout.openPermissionSettings(context) },
+                            onClick = { HostKeepAwakeOverlay.openPermissionSettings(context) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Allow background keep-awake")
@@ -339,7 +339,7 @@ fun HostScreen(
                         Text(if (hostState.isStarting) "Starting\u2026" else "Start hosting")
                     }
                     Text(
-                        text = "Android will ask for screen sharing permission. Starting hosting keeps a foreground notification visible until you stop. Keep the phone unlocked and Drishti Remote open; locking the screen or pressing the power button ends screen sharing on Android 15 and newer. With Modify system settings allowed, Drishti temporarily extends the screen timeout so minimizing it to use another app does not let the phone sleep.",
+                        text = "Android will ask for screen sharing permission. Starting hosting keeps a foreground notification visible until you stop. Keep the phone unlocked and Drishti Remote open; locking the screen or pressing the power button ends screen sharing on Android 15 and newer. With Display over other apps allowed, Drishti shows a tiny invisible keep-awake overlay while hosting so minimizing it to use another app does not let the phone sleep.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

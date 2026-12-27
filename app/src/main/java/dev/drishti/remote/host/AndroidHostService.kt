@@ -36,6 +36,7 @@ class AndroidHostService : Service() {
     private var engine: HostEngine? = null
     private var notificationJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var keepAwakeOverlay: HostKeepAwakeOverlay? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -81,7 +82,7 @@ class AndroidHostService : Service() {
             return START_NOT_STICKY
         }
         acquireWakeLock()
-        HostScreenTimeout.enable(applicationContext)
+        enableKeepAwakeOverlay()
         stopEngineOnly()
         val newEngine = HostEngine(
             context = applicationContext,
@@ -188,9 +189,24 @@ class AndroidHostService : Service() {
         }
     }
 
+    private fun enableKeepAwakeOverlay() {
+        if (keepAwakeOverlay?.enable() == true) {
+            return
+        }
+        val overlay = HostKeepAwakeOverlay(applicationContext)
+        keepAwakeOverlay = overlay
+        overlay.enable()
+    }
+
+    private fun disableKeepAwakeOverlay() {
+        val overlay = keepAwakeOverlay
+        keepAwakeOverlay = null
+        overlay?.disable()
+    }
+
     private fun stopHosting() {
         releaseWakeLock()
-        HostScreenTimeout.restore(applicationContext)
+        disableKeepAwakeOverlay()
         stopEngineOnly()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)

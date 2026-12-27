@@ -13,8 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.drishti.remote.data.SettingsStore
-import dev.drishti.remote.host.HostRuntime
-import dev.drishti.remote.host.HostScreenTimeout
 import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.recording.AppRecordings
 import dev.drishti.remote.ui.DrishtiRoot
@@ -33,11 +31,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AppLog.initialize(applicationContext)
         AppLog.info("App", "Drishti Remote ${BuildConfig.VERSION_NAME} started.")
-        // If a previous hosting process died without restoring the screen timeout, repair it
-        // once the app is opened while hosting is not active.
-        if (!HostRuntime.state.value.isRunning && !HostRuntime.state.value.isStarting) {
-            HostScreenTimeout.restoreIfStale(applicationContext)
-        }
         openUpdatesRequest = intent
             ?.getBooleanExtra(UpdateNotifications.EXTRA_OPEN_UPDATES, false) == true
         enableEdgeToEdge()
