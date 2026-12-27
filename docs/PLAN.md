@@ -13,7 +13,7 @@ fix, test group or doc update per commit. Never mix unrelated work.
 |---|---|
 | Repo hygiene | `.gitignore`, `.gitattributes`, `.editorconfig`, AGPL-3.0 license, branding assets |
 | Docs | `README.md`, `AGENTS.md`, `docs/PLAN.md`, `ARCHITECTURE.md`, `PROTOCOL.md`, `UPDATES.md`, `CONTRIBUTING.md` |
-| Build skeleton | Gradle 9.6.0 wrapper, version catalog, AGP 9.5.3, Kotlin 2.5.0, Compose BOM 2026.12.00, `:core` and `:app` modules |
+| Build skeleton | Gradle wrapper (now 9.9.4; originally 9.6.0), version catalog, AGP 9.5.3, Kotlin 2.5.0, Compose BOM 2026.12.00, `:core` and `:app` modules |
 | Core primitives | SRP-6a client/host, HKDF key derivation, AES-256-GCM secure channel, one-time code rules + tests |
 | Core codecs | Control messages, session packets (video/control/clipboard/file chunk), file rules, signaling, .NET GUID wire layout + tests |
 | Core session | Controller handshake state machine, secure session wrapper, in-memory handshake tests |

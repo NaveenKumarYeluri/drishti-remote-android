@@ -55,7 +55,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 
 | Component | Version |
 |---|---|
-| Gradle wrapper | 9.6.0 (sha256 pinned in wrapper properties) |
+| Gradle wrapper | 9.9.4 (distribution + wrapper jar sha256 pinned; warning-free current release) |
 | Android Gradle Plugin | 9.5.3 (built-in Kotlin; do **not** apply `org.jetbrains.kotlin.android`) |
 | Kotlin / Compose compiler / serialization plugin | 2.5.0 (declared via root plugins, aligns AGP's built-in KGP) |
 | compileSdk / targetSdk / minSdk | 37.1 (minorApiLevel 1) / 36 / 26 |
