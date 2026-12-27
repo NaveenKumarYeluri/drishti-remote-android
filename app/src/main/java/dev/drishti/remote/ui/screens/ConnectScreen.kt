@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.crypto.OneTimeCode
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.remote.data.AddressBookRules
 import dev.drishti.remote.data.ConnectRules
@@ -493,14 +494,12 @@ fun ConnectScreen(
                     OutlinedTextField(
                         value = secret,
                         onValueChange = { value ->
-                            secret = value.uppercase()
-                                .filter { it.isLetterOrDigit() || it == '-' || it == ' ' }
-                                .take(12)
+                            secret = OneTimeCode.formatInput(value)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Security code") },
                         placeholder = { Text("ABCD-2345") },
-                        supportingText = { Text("8 characters shown on the PC screen.") },
+                        supportingText = { Text("8 characters shown on the other device; the hyphen is added for you.") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     )

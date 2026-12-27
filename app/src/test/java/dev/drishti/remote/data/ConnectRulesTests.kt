@@ -1,5 +1,6 @@
 package dev.drishti.remote.data
 
+import dev.drishti.core.crypto.OneTimeCode
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.session.HandshakeErrors
 import dev.drishti.core.transport.RelayException
@@ -102,6 +103,8 @@ class ConnectRulesTests {
     @Test
     fun secretValidationMatchesAuthMode(): Unit {
         assertNull(ConnectRules.validateSecret(ControlTypes.AUTH_CODE, "abcd-2345"))
+        assertNull(ConnectRules.validateSecret(ControlTypes.AUTH_CODE, OneTimeCode.formatInput("abcd2345")))
+        assertNull(ConnectRules.validateSecret(ControlTypes.AUTH_CODE, "ABCD2345"))
         assertNotNull(ConnectRules.validateSecret(ControlTypes.AUTH_CODE, "abcd-234"))
         assertNotNull(ConnectRules.validateSecret(ControlTypes.AUTH_CODE, "   "))
         assertNull(ConnectRules.validateSecret(ControlTypes.AUTH_PASSWORD, "correct horse"))
