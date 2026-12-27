@@ -1,6 +1,5 @@
 package dev.drishti.core.transport
 
-import dev.drishti.core.protocol.DiscoveryPacketCodec
 import dev.drishti.core.transport.RelayHostConnection.Companion.buildHostUrl
 import dev.drishti.core.transport.RelayHostConnection.Companion.normalizeSessionHex
 import java.net.DatagramSocket
