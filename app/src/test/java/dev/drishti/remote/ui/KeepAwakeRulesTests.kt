@@ -1,22 +1,22 @@
 package dev.drishti.remote.ui
 
-import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class KeepAwakeRulesTests {
     @Test
-    fun connectedSessionKeepsScreenOn(): Unit {
+    fun connectedSessionKeepsScreenOn() {
         assertTrue(KeepAwakeRules.shouldKeepScreenOn(sessionConnected = true, hosting = false))
     }
 
     @Test
-    fun hostingKeepsScreenOn(): Unit {
+    fun hostingKeepsScreenOn() {
         assertTrue(KeepAwakeRules.shouldKeepScreenOn(sessionConnected = false, hosting = true))
     }
 
     @Test
-    fun idleAndClosedSessionsAllowSleep(): Unit {
+    fun idleAndClosedSessionsAllowSleep() {
         assertFalse(KeepAwakeRules.shouldKeepScreenOn(sessionConnected = false, hosting = false))
     }
 }
