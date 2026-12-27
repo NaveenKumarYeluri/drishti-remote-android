@@ -35,4 +35,34 @@ object OneTimeCode {
         }
         return builder.toString()
     }
+
+    /**
+     * Formats free-form input while the user types: keeps letters/digits, strips separators,
+     * uppercases, caps at [LENGTH] characters, and inserts the `XXXX-XXXX` hyphen once the fifth
+     * character is present. Pasting an already formatted code ("abcd-2345") yields "ABCD-2345".
+     */
+    fun formatInput(code: String?): String {
+        if (code.isNullOrEmpty()) {
+            return ""
+        }
+        val builder = StringBuilder(LENGTH)
+        for (ch in code) {
+            if (ch.isWhitespace() || ch == '-') {
+                continue
+            }
+            if (!ch.isLetterOrDigit()) {
+                continue
+            }
+            if (builder.length >= LENGTH) {
+                break
+            }
+            builder.append(ch.uppercaseChar())
+        }
+        val normalized = builder.toString()
+        return if (normalized.length <= 4) {
+            normalized
+        } else {
+            normalized.substring(0, 4) + "-" + normalized.substring(4)
+        }
+    }
 }
