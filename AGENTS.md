@@ -535,9 +535,12 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   `FLAG_KEEP_SCREEN_ON` while hosting and removes it on stop/destroy, keeping the screen on when
   Drishti is minimized behind another app (manual power/lock still stops MediaProjection on
   Android 15 QPR1+/16). HostScreen shows "Background keep-awake" status and an "Allow background
-  keep-awake" button opening the overlay permission screen. Android 9 QA pending for overlay
-  window/keep-awake and touch coordinates; Android 16 QA pending after installing the new debug
-  build.
+  keep-awake" button opening the overlay permission screen. Android 9 QA (2026-12-27): with
+  `SYSTEM_ALERT_WINDOW` allowed, hosting showed the 1x1 `TYPE_APPLICATION_OVERLAY` window with
+  `FLAG_KEEP_SCREEN_ON`/`FLAG_NOT_TOUCHABLE` alongside the `DrishtiRemote:host` partial wake lock;
+  the overlay stayed present after pressing Home and force-stop removed it and released the wake
+  lock. Touch coordinate accuracy still needs device QA on Android 16 after installing the new
+  debug build.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,

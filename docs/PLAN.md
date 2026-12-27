@@ -561,8 +561,10 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   stop/destroy, so minimizing Drishti to use another app does not let the phone sleep (manual
   power/lock still ends projection on Android 15 QPR1+/16). An earlier `WRITE_SETTINGS` /
   `SCREEN_OFF_TIMEOUT` approach (`4715df6`, `148c28e`) was replaced after the ColorOS Android 9
-  device refused/ignored the write. Host UI shows permission status/button. Manual QA pending on
-  Android 9/16 for overlay keep-awake while minimized, tap accuracy, and overlay removal on stop.
+  device refused/ignored the write. Host UI shows permission status/button. Android 9
+  verification (2026-12-27): the 1x1 `TYPE_APPLICATION_OVERLAY` with `KEEP_SCREEN_ON` stays
+  present after Home (minimized), the partial wake lock remains held, and force-stop removes
+  both. Manual QA pending on Android 16 for minimized keep-awake and tap accuracy.
 - **Docs**: README (NetBird + JetBird steps, code-entry and keep-awake behavior), `AGENTS.md`,
   `docs/WINDOWS-PARITY.md` (cross-network test notes + QA), Windows README (NetBird section).
 
