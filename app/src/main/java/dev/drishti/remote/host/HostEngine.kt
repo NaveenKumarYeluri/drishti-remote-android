@@ -347,7 +347,8 @@ class HostEngine(
                 },
                 approvalTimeoutMs = HOST_APPROVAL_TIMEOUT_MS,
             )
-            if (!handshake.success || handshake.session == null) {
+            val secure = handshake.session
+            if (!handshake.success || secure == null) {
                 AppLog.info(
                     "Host",
                     "Controller connection rejected (${handshake.errorCode ?: "unknown"}).",
@@ -356,7 +357,7 @@ class HostEngine(
             }
             if (!running) {
                 try {
-                    handshake.session.dispose()
+                    secure.dispose()
                 } catch (_: Exception) {
                     // ignored
                 }
@@ -370,7 +371,7 @@ class HostEngine(
             val display = capture?.displayInfo ?: defaultDisplayInfo()
             val sessionId = UUID.randomUUID().toString()
             val session = HostSession(
-                secure = handshake.session,
+                secure = secure,
                 controllerName = handshake.controllerName,
                 viewOnly = handshake.viewOnly,
                 hostName = effectiveHostName,

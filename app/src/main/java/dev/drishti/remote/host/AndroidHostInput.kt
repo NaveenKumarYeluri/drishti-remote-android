@@ -1,6 +1,6 @@
 package dev.drishti.remote.host
 
-import android.view.accessibility.AccessibilityService
+import android.accessibilityservice.AccessibilityService
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.HostInputSink
 import kotlin.math.abs

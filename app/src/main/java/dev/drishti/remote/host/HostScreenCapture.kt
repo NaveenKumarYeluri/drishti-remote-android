@@ -126,7 +126,7 @@ class HostScreenCapture(
             reader.setOnImageAvailableListener(
                 object : ImageReader.OnImageAvailableListener {
                     override fun onImageAvailable(imageReader: ImageReader) {
-                        val image: Image? = try {
+                        val image: Image = try {
                             imageReader.acquireLatestImage()
                         } catch (_: Exception) {
                             null
