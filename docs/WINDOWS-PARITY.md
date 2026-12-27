@@ -359,13 +359,19 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
   with **Connect -> Direct** and `<Windows NetBird IP>:47821` (or the reverse: Android **Host**
   tab -> Windows **Connect -> Direct** to `<phone NetBird IP>:47821`).
 - Keep-awake / sleep: while the Android host is hosting, its foreground service holds a partial
-  wake lock so screen timeout/lock does not drop the connection (MediaProjection frames may be
-  black while the physical screen is locked); an active Android viewer session keeps the screen
-  on via `FLAG_KEEP_SCREEN_ON`. Verify on Android 9/16 that screen timeout and pressing power do
-  not disconnect an active host session, and record any OEM battery-optimization exemptions
-  needed for Drishti/JetBird. Android 9 verified 2026-12-27: viewer `KEEP_SCREEN_ON` flag present;
-  hosting `PARTIAL_WAKE_LOCK 'DrishtiRemote:host'` remained held while the screen was asleep and
-  released on stop; status bar clock/icons visible in viewer.
+  wake lock so CPU and network stay alive when the screen sleeps; an active Android viewer
+  session keeps the screen on via `FLAG_KEEP_SCREEN_ON`. **Android 15 QPR1+ / Android 16 OS
+  policy:** locking the phone or pressing the power button makes the system automatically stop
+  MediaProjection and call `MediaProjection.Callback.onStop()` (the same happens if the phone
+  auto-locks in the background); Drishti then stops hosting by design. Foreground service, partial
+  wake lock, background-unrestricted battery status, and JetBird staying connected cannot override
+  this. Keep the Host screen open and the phone unlocked, lower brightness manually if needed, and
+  do not press power during a hosted session. Android 9 does not have this lock-stop policy and
+  was verified 2026-12-27: viewer `KEEP_SCREEN_ON` flag present; hosting `PARTIAL_WAKE_LOCK
+  'DrishtiRemote:host'` remained held while the screen was asleep and released on stop; status bar
+  clock/icons visible in viewer. On Android 16, confirm manual power/lock stops projection as
+  documented and that the app shows the keep-unlocked warning; record any OEM battery-optimization
+  exemptions needed for Drishti/JetBird (host still requires unlocked/foreground operation).
 - Security code entry: typing letters/digits without a separator auto-inserts the `XXXX-XXXX`
   hyphen after the fourth character; lowercase, spaces, extra hyphens and pasted formatted codes
   are accepted on both Android and Windows; password mode is unchanged.

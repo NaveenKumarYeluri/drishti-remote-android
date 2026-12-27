@@ -30,7 +30,12 @@ the clipboard, and transfer files, with end-to-end encryption.
   capture (JPEG, quality/FPS/scale/pause from `set_stream`, longest side capped at 1280),
   AccessibilityService tap/swipe/long-press/wheel/Back/Home/Recents/best-effort text input, and
   an ongoing foreground-service notification. Clipboard, file transfer, host audio and P2P are
-  not offered by the Android host yet; view-only controllers are supported.
+  not offered by the Android host yet; view-only controllers are supported. **Keep the phone
+  unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
+  automatically stops MediaProjection when the screen is locked or the power button is pressed,
+  ending the hosted session; a partial wake lock and battery-unrestricted background status keep
+  the CPU and network alive but cannot override this OS policy. MediaProjection may also show
+  black frames while the physical screen is locked.
 - **All three connection routes** from the Windows app:
   - **LAN discovery** - nearby PCs appear automatically (UDP `47825`, `DRISHTI_DISCOVERY_V1`).
   - **Direct TCP** - `host` or `host:port` (default `47821`).
@@ -46,10 +51,11 @@ the clipboard, and transfer files, with end-to-end encryption.
   and accepts pasted formatted codes; the unattended-password field is unchanged.
 - **Keeps the device awake while active** - the viewer keeps the screen on while a session is
   connected, and Host mode keeps the screen on while the app is visible and holds a partial wake
-  lock in its foreground service so the host connection survives screen timeout/lock. Android
-  MediaProjection may still show black frames while the physical screen is locked; connection and
-  input stay alive. Exempt Drishti (and NetBird/JetBird) from aggressive OEM battery optimization
-  if background sessions are still suspended.
+  lock in its foreground service so CPU/network work survives screen timeout. **Android 15 QPR1+ /
+  Android 16 policy:** locking the phone or pressing the power button stops MediaProjection and
+  therefore ends Android hosting; keep the Host screen open and the phone unlocked while hosting
+  (background/battery settings cannot override this). Exempt Drishti (and NetBird/JetBird) from
+  aggressive OEM battery optimization if background sessions are still suspended.
 - **Modern Compose UI** - Material 3 with dynamic color, dark/light/system theme, adaptive
   navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
 - **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,

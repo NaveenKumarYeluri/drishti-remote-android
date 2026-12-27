@@ -234,6 +234,11 @@ fun HostScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        text = "Keep this screen open and the phone unlocked while hosting. On Android 15 and newer, locking the phone or pressing the power button makes Android stop screen sharing immediately; background and battery settings cannot prevent that.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     val error = hostState.errorMessage
                     if (!error.isNullOrBlank()) {
                         Text(
@@ -315,7 +320,7 @@ fun HostScreen(
                         Text(if (hostState.isStarting) "Starting\u2026" else "Start hosting")
                     }
                     Text(
-                        text = "Android will ask for screen sharing permission. Starting hosting keeps a foreground notification visible until you stop.",
+                        text = "Android will ask for screen sharing permission. Starting hosting keeps a foreground notification visible until you stop. Keep the phone unlocked and Drishti Remote open; locking the screen or pressing the power button ends screen sharing on Android 15 and newer.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

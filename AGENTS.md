@@ -519,7 +519,11 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   Android 9 host started via MediaProjection, `PARTIAL_WAKE_LOCK 'DrishtiRemote:host'` remained
   held with the screen asleep and the process alive, and released on force-stop. Still pending:
   Android 16 host over NetBird controlled from Windows, host connection surviving screen
-  timeout/lock with an actual controller, and OEM battery-optimization exemptions.
+  timeout/lock with an actual controller, and OEM battery-optimization exemptions. Android 16
+  device finding (2026-12-27): pressing power while hosting stops MediaProjection by Android 15
+  QPR1+/16 OS policy and ends hosting (battery-unrestricted background did not help; expected).
+  Host screen now warns to keep the phone unlocked and Drishti Remote open; wake lock cannot
+  override system projection stop. Manual power/lock test on Android 16 confirms OS behavior.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,

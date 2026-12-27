@@ -541,8 +541,11 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   `PARTIAL_WAKE_LOCK` (`WAKE_LOCK` permission) after `startForeground` and releases it on stop or
   failure so Android host sessions survive screen timeout/lock. Tests: `KeepAwakeRulesTests`.
   Limits: MediaProjection may render black frames while the physical screen is locked; aggressive
-  OEM battery optimization can still stop background services (document exemption). Manual QA
-  pending on Android 9 (same LAN) and Android 16 (NetBird cross-network).
+  OEM battery optimization can still stop background services (document exemption). **Android 15
+  QPR1+/Android 16 OS policy (confirmed on Android 16 host, 2026-12-27):** locking the phone or
+  pressing the power button automatically stops MediaProjection (`onStop`), so hosting ends even
+  with the partial wake lock and unrestricted background; HostScreen now warns to keep the screen
+  open/unlocked. Manual QA pending on Android 16 as controller and host with updated APK.
 - **Viewer status bar** (`826a6a6`): `ViewerImmersive` keeps `FLAG_KEEP_SCREEN_ON`, shows the
   status bar (clock/battery/connectivity) with light icons over the black video background, hides
   only the navigation bar, and restores the previous status-bar appearance on dispose. Content
