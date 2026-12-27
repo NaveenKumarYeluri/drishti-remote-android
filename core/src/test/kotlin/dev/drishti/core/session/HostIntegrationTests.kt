@@ -73,7 +73,7 @@ class HostIntegrationTests {
 
     private fun startHost(
         approve: suspend (HostConsentRequest) -> Boolean = { true },
-    ): HostFixture = runBlocking {
+    ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
         val input = RecordingInput()
@@ -106,7 +106,7 @@ class HostIntegrationTests {
             }
         }
         server.start()
-        HostFixture(server, scope, consentRequests, input, chats, hostSession, hostEnd, hostHandshake)
+        return HostFixture(server, scope, consentRequests, input, chats, hostSession, hostEnd, hostHandshake)
     }
 
     private suspend fun connect(fixture: HostFixture, viewOnly: Boolean = false): ControllerSessionResult {
