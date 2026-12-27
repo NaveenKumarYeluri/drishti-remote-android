@@ -1,0 +1,117 @@
+package dev.drishti.remote.data
+
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.security.SecureRandom
+import java.util.Locale
+
+/** Pure rules for the Android host: device ID, host name, port, relay URL and local addresses. */
+object HostRules {
+    const val DEFAULT_PORT = 47821
+    const val MIN_PORT = 1024
+    const val MAX_PORT = 65535
+    const val DEVICE_ID_LENGTH = 9
+    const val MAX_HOST_NAME_LENGTH = 64
+    const val MAX_RELAY_URL_LENGTH = 512
+
+    private val random = SecureRandom()
+
+    fun generateDeviceId(): String =
+        (100_000_000 + random.nextInt(900_000_000)).toString()
+
+    fun isValidDeviceId(raw: String?): Boolean {
+        val value = raw?.trim().orEmpty()
+        return value.length == DEVICE_ID_LENGTH && value.all { it in '0'..'9' }
+    }
+
+    fun formatDeviceId(raw: String?): String {
+        val value = raw?.trim().orEmpty()
+        return if (value.length == DEVICE_ID_LENGTH) {
+            "${value.substring(0, 3)} ${value.substring(3, 6)} ${value.substring(6)}"
+        } else {
+            value
+        }
+    }
+
+    fun normalizeHostName(raw: String?, fallback: String = "Android device"): String {
+        val trimmed = raw?.trim().orEmpty()
+        val safeFallback = fallback.trim().ifEmpty { "Android device" }
+        return (trimmed.ifEmpty { safeFallback }).take(MAX_HOST_NAME_LENGTH)
+    }
+
+    fun normalizePort(port: Int?): Int =
+        if (port != null && port in MIN_PORT..MAX_PORT) port else DEFAULT_PORT
+
+    fun parsePort(raw: String?): Int? {
+        val value = raw?.trim()?.toIntOrNull() ?: return null
+        return value.takeIf { it in MIN_PORT..MAX_PORT }
+    }
+
+    fun portError(raw: String?): String? =
+        if (parsePort(raw) == null) {
+            "Enter a port between $MIN_PORT and $MAX_PORT (default $DEFAULT_PORT)."
+        } else {
+            null
+        }
+
+    /**
+     * Empty input means "do not connect to a relay" and returns "". Otherwise normalizes to a
+     * ws:// or wss:// base URL, matching the controller relay URL rules.
+     */
+    fun normalizeRelayUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return ""
+        }
+        val normalized = ConnectRules.normalizeRelayBaseUrl(trimmed) ?: return null
+        return normalized.take(MAX_RELAY_URL_LENGTH)
+    }
+
+    fun relayUrlError(raw: String?): String? =
+        if (normalizeRelayUrl(raw) == null) {
+            "Enter a valid relay URL such as wss://relay.example.com, or leave blank for LAN/direct only."
+        } else {
+            null
+        }
+
+    /** Local IPv4 direct-address candidates, private ranges first, formatted `ip:port`. */
+    fun localAddresses(port: Int = DEFAULT_PORT): List<String> {
+        val safePort = normalizePort(port)
+        val entries = LinkedHashSet<Pair<String, Boolean>>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            while (interfaces.hasMoreElements()) {
+                val networkInterface = interfaces.nextElement()
+                if (!networkInterface.isUp || networkInterface.isLoopback) {
+                    continue
+                }
+                val addresses = networkInterface.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement() as? Inet4Address ?: continue
+                    if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isAnyLocalAddress) {
+                        continue
+                    }
+                    val host = address.hostAddress ?: continue
+                    entries += host to address.isSiteLocalAddress
+                }
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return entries
+            .sortedWith(compareByDescending<Pair<String, Boolean>> { it.second }.thenBy { it.first })
+            .map { (host, _) -> "$host:$safePort" }
+            .distinct()
+    }
+
+    fun normalizeDeviceId(raw: String?): String {
+        val value = raw?.trim().orEmpty()
+        return value.filter { it in '0'..'9' }.take(DEVICE_ID_LENGTH)
+    }
+
+    fun displayName(raw: String?, fallback: String): String =
+        normalizeHostName(raw, fallback).ifBlank { "Android device" }
+
+    fun platformLabel(platform: String?): String =
+        platform?.trim()?.lowercase(Locale.ROOT).orEmpty().ifEmpty { "android" }
+}

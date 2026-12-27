@@ -1,0 +1,425 @@
+package dev.drishti.remote.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.remote.data.HostRules
+import dev.drishti.remote.host.AndroidHostService
+import dev.drishti.remote.host.HostAccessibilityService
+import dev.drishti.remote.host.HostEngine
+import dev.drishti.remote.host.HostRuntime
+import dev.drishti.remote.ui.SettingsViewModel
+import dev.drishti.remote.ui.components.InfoRow
+import dev.drishti.remote.ui.components.SectionCard
+import java.util.Locale
+import kotlinx.coroutines.delay
+
+private data class HostStartRequest(
+    val deviceId: String,
+    val hostName: String,
+    val port: Int,
+    val relayUrl: String,
+)
+
+@Composable
+fun HostScreen(
+    settingsViewModel: SettingsViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val hostState by HostRuntime.state.collectAsStateWithLifecycle()
+    var accessibilityEnabled by remember { mutableStateOf(HostAccessibilityService.isEnabled(context)) }
+    var pendingStart by remember { mutableStateOf<HostStartRequest?>(null) }
+
+    LaunchedEffect(settings.hostDeviceId) {
+        if (!HostRules.isValidDeviceId(settings.hostDeviceId)) {
+            settingsViewModel.ensureHostDeviceId()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            accessibilityEnabled = HostAccessibilityService.isEnabled(context)
+            delay(1_000L)
+        }
+    }
+
+    val captureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val request = pendingStart
+        pendingStart = null
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null && request != null) {
+            AndroidHostService.start(
+                context = context,
+                resultCode = result.resultCode,
+                resultData = data,
+                deviceId = request.deviceId,
+                hostName = request.hostName,
+                port = request.port,
+                relayUrl = request.relayUrl,
+            )
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            Text(
+                text = "Host this device",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+
+        if (hostState.isRunning || hostState.isStarting) {
+            item {
+                SectionCard(title = "Hosting", icon = Icons.Filled.PlayArrow) {
+                    Text(
+                        text = hostState.statusMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val error = hostState.errorMessage
+                    if (!error.isNullOrBlank()) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (hostState.isRunning) {
+                        InfoRow(
+                            label = "DEVICE ID",
+                            value = HostRules.formatDeviceId(hostState.deviceId),
+                        )
+                        Text(
+                            text = "ONE-TIME CODE",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = hostState.oneTimeCode.ifBlank { "\u2014" },
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        val now by produceState(
+                            initialValue = System.currentTimeMillis(),
+                            key1 = hostState.oneTimeCodeExpiresAtMs,
+                        ) {
+                            while (true) {
+                                value = System.currentTimeMillis()
+                                delay(1_000L)
+                            }
+                        }
+                        val remainingSeconds = ((hostState.oneTimeCodeExpiresAtMs - now) / 1000L)
+                            .coerceAtLeast(0L)
+                        val minutes = remainingSeconds / 60L
+                        val seconds = remainingSeconds % 60L
+                        Text(
+                            text = "Code expires in " + String.format(Locale.US, "%d:%02d", minutes, seconds),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        InfoRow(
+                            label = "Direct TCP",
+                            value = if (hostState.directListening) {
+                                "Listening on port ${hostState.directPort}"
+                            } else {
+                                "Not listening"
+                            },
+                        )
+                        if (hostState.localAddresses.isNotEmpty()) {
+                            InfoRow(
+                                label = "DIRECT ADDRESSES",
+                                value = hostState.localAddresses.joinToString("\n"),
+                            )
+                        }
+                        InfoRow(
+                            label = "Relay",
+                            value = hostState.relayStatus,
+                        )
+                        InfoRow(
+                            label = "Input control",
+                            value = if (accessibilityEnabled) {
+                                "Accessibility input enabled"
+                            } else {
+                                "Enable Accessibility for touch/key input"
+                            },
+                        )
+                        if (!accessibilityEnabled) {
+                            OutlinedButton(
+                                onClick = { HostAccessibilityService.openAccessibilitySettings(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Open Accessibility settings")
+                            }
+                        }
+                        if (hostState.streamSummary.isNotBlank()) {
+                            InfoRow(label = "Stream", value = hostState.streamSummary)
+                        }
+                        if (hostState.activeSessions.isNotEmpty()) {
+                            Text(
+                                text = "ACTIVE SESSIONS",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            hostState.activeSessions.forEach { session ->
+                                val details = buildString {
+                                    append(session.controllerName)
+                                    if (session.viewOnly) append(" \u2022 view only")
+                                    append(" \u2022 ${session.transport}")
+                                }
+                                Text(
+                                    text = details,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { AndroidHostService.stop(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Stop hosting")
+                    }
+                }
+            }
+        } else {
+            item {
+                SectionCard(title = "Share this screen", icon = Icons.Filled.PlayArrow) {
+                    Text(
+                        text = "Hosting shares this device's screen with an approved controller using end-to-end encryption. Enable Accessibility below so the controller can tap, swipe and type; view-only controllers never send input.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val error = hostState.errorMessage
+                    if (!error.isNullOrBlank()) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+
+            item {
+                HostSettingsCard(
+                    settingsViewModel = settingsViewModel,
+                    defaultHostName = HostEngine.defaultHostName(),
+                )
+            }
+
+            item {
+                SectionCard(title = "This device as host", icon = Icons.Filled.Place) {
+                    InfoRow(
+                        label = "DEVICE ID",
+                        value = if (HostRules.isValidDeviceId(settings.hostDeviceId)) {
+                            HostRules.formatDeviceId(settings.hostDeviceId)
+                        } else {
+                            "Generating\u2026"
+                        },
+                    )
+                    InfoRow(
+                        label = "Input control",
+                        value = if (accessibilityEnabled) {
+                            "Accessibility input enabled"
+                        } else {
+                            "Not enabled (view-only works)"
+                        },
+                    )
+                    if (!accessibilityEnabled) {
+                        OutlinedButton(
+                            onClick = { HostAccessibilityService.openAccessibilitySettings(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Open Accessibility settings")
+                        }
+                    }
+                    val deviceId = settings.hostDeviceId
+                    val canStart = HostRules.isValidDeviceId(deviceId) && !hostState.isStarting
+                    Button(
+                        onClick = {
+                            if (!canStart) return@Button
+                            val hostName = HostRules.normalizeHostName(
+                                settings.hostName,
+                                HostEngine.defaultHostName(),
+                            )
+                            val port = HostRules.normalizePort(settings.hostPort)
+                            val relayUrl = HostRules.normalizeRelayUrl(settings.hostRelayUrl).orEmpty()
+                            val request = HostStartRequest(
+                                deviceId = deviceId,
+                                hostName = hostName,
+                                port = port,
+                                relayUrl = relayUrl,
+                            )
+                            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                as? MediaProjectionManager
+                            if (manager != null) {
+                                pendingStart = request
+                                try {
+                                    captureLauncher.launch(manager.createScreenCaptureIntent())
+                                } catch (_: Exception) {
+                                    pendingStart = null
+                                    HostRuntime.update {
+                                        it.copy(errorMessage = "Could not open screen capture permission.")
+                                    }
+                                }
+                            }
+                        },
+                        enabled = canStart,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (hostState.isStarting) "Starting\u2026" else "Start hosting")
+                    }
+                    Text(
+                        text = "Android will ask for screen sharing permission. Starting hosting keeps a foreground notification visible until you stop.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        item { Text("") }
+    }
+}
+
+@Composable
+private fun HostSettingsCard(
+    settingsViewModel: SettingsViewModel,
+    defaultHostName: String,
+) {
+    val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    var nameInput by rememberSaveable(settings.hostName) {
+        mutableStateOf(settings.hostName.ifBlank { defaultHostName })
+    }
+    var portInput by rememberSaveable(settings.hostPort) {
+        mutableStateOf(settings.hostPort.toString())
+    }
+    var relayInput by rememberSaveable(settings.hostRelayUrl) {
+        mutableStateOf(settings.hostRelayUrl)
+    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var savedMessage by remember { mutableStateOf<String?>(null) }
+
+    SectionCard(title = "Hosting settings", icon = Icons.Filled.Refresh) {
+        OutlinedTextField(
+            value = nameInput,
+            onValueChange = { value ->
+                if (value.length <= HostRules.MAX_HOST_NAME_LENGTH) {
+                    nameInput = value
+                    savedMessage = null
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Host display name") },
+            supportingText = { Text("Shown to controllers on the approval prompt.") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = portInput,
+            onValueChange = { value ->
+                portInput = value.filter { it.isDigit() }.take(5)
+                savedMessage = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Direct TCP port") },
+            supportingText = { Text("Default ${HostRules.DEFAULT_PORT}; ${HostRules.MIN_PORT}-${HostRules.MAX_PORT}") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        OutlinedTextField(
+            value = relayInput,
+            onValueChange = { value ->
+                if (value.length <= HostRules.MAX_RELAY_URL_LENGTH) {
+                    relayInput = value
+                    savedMessage = null
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Relay URL (optional)") },
+            supportingText = { Text("Leave blank for LAN/direct only, or enter ws:// or wss:// self-hosted relay URL.") },
+            singleLine = true,
+        )
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (!savedMessage.isNullOrBlank()) {
+            Text(
+                text = savedMessage!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val portErrorValue = HostRules.portError(portInput)
+                    val relayErrorValue = HostRules.relayUrlError(relayInput)
+                    val normalizedRelay = HostRules.normalizeRelayUrl(relayInput)
+                    when {
+                        portErrorValue != null -> errorMessage = portErrorValue
+                        relayErrorValue != null || normalizedRelay == null -> errorMessage = relayErrorValue
+                        else -> {
+                            val port = HostRules.parsePort(portInput) ?: HostRules.DEFAULT_PORT
+                            val name = HostRules.normalizeHostName(nameInput, defaultHostName)
+                            settingsViewModel.saveHostSettings(name, port, normalizedRelay)
+                            errorMessage = null
+                            savedMessage = "Host settings saved."
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Save host settings")
+            }
+        }
+    }
+}

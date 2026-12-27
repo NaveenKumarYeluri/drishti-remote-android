@@ -11,7 +11,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -19,6 +21,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,14 +33,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.remote.host.HostConsentUi
+import dev.drishti.remote.host.HostRuntime
 import dev.drishti.remote.ui.screens.ConnectScreen
 import dev.drishti.remote.ui.screens.HomeScreen
+import dev.drishti.remote.ui.screens.HostScreen
 import dev.drishti.remote.ui.screens.SessionsScreen
 import dev.drishti.remote.ui.screens.SettingsScreen
 import dev.drishti.remote.ui.screens.ViewerScreen
 
 enum class DrishtiDestination(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
+    Host("Host", Icons.Filled.Place),
     Connect("Connect", Icons.Filled.Add),
     Sessions("Sessions", Icons.Filled.List),
     Settings("Settings", Icons.Filled.Settings),
@@ -51,6 +58,7 @@ fun DrishtiRoot(
     onUpdatesRequestHandled: () -> Unit = {},
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    val hostState by HostRuntime.state.collectAsStateWithLifecycle()
     // Keep the selected destination above the viewer branch so closing the viewer returns to
     // Connect (where the session was started) instead of resetting to Home.
     var selectedName by rememberSaveable { mutableStateOf(DrishtiDestination.Home.name) }
@@ -60,71 +68,115 @@ fun DrishtiRoot(
             onUpdatesRequestHandled()
         }
     }
-    if (sessionState is SessionUiState.Connected || sessionState is SessionUiState.Closed) {
-        ViewerScreen(
-            sessionViewModel = sessionViewModel,
-            settingsViewModel = settingsViewModel,
-        )
-        return
-    }
 
-    val selected = DrishtiDestination.valueOf(selectedName)
-    val select: (DrishtiDestination) -> Unit = { selectedName = it.name }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (sessionState is SessionUiState.Connected || sessionState is SessionUiState.Closed) {
+            ViewerScreen(
+                sessionViewModel = sessionViewModel,
+                settingsViewModel = settingsViewModel,
+            )
+        } else {
+            val selected = DrishtiDestination.valueOf(selectedName)
+            val select: (DrishtiDestination) -> Unit = { selectedName = it.name }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val compact = maxWidth < 600.dp
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val compact = maxWidth < 600.dp
 
-        if (compact) {
-            Scaffold(
-                bottomBar = {
-                    NavigationBar {
-                        DrishtiDestination.entries.forEach { destination ->
-                            NavigationBarItem(
-                                selected = destination == selected,
-                                onClick = { select(destination) },
-                                icon = { Icon(destination.icon, contentDescription = null) },
-                                label = { Text(destination.label) },
+                if (compact) {
+                    Scaffold(
+                        bottomBar = {
+                            NavigationBar {
+                                DrishtiDestination.entries.forEach { destination ->
+                                    NavigationBarItem(
+                                        selected = destination == selected,
+                                        onClick = { select(destination) },
+                                        icon = { Icon(destination.icon, contentDescription = null) },
+                                        label = { Text(destination.label) },
+                                    )
+                                }
+                            }
+                        },
+                    ) { innerPadding ->
+                        DestinationContent(
+                            destination = selected,
+                            modifier = Modifier.padding(innerPadding),
+                            onOpenConnect = { select(DrishtiDestination.Connect) },
+                            settingsViewModel = settingsViewModel,
+                            sessionViewModel = sessionViewModel,
+                        )
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+                        NavigationRail {
+                            DrishtiDestination.entries.forEach { destination ->
+                                NavigationRailItem(
+                                    selected = destination == selected,
+                                    onClick = { select(destination) },
+                                    icon = { Icon(destination.icon, contentDescription = null) },
+                                    label = { Text(destination.label) },
+                                )
+                            }
+                        }
+                        // Keep phone/tablet list content readable instead of stretching across wide screens.
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            DestinationContent(
+                                destination = selected,
+                                modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+                                onOpenConnect = { select(DrishtiDestination.Connect) },
+                                settingsViewModel = settingsViewModel,
+                                sessionViewModel = sessionViewModel,
                             )
                         }
                     }
-                },
-            ) { innerPadding ->
-                DestinationContent(
-                    destination = selected,
-                    modifier = Modifier.padding(innerPadding),
-                    onOpenConnect = { select(DrishtiDestination.Connect) },
-                    settingsViewModel = settingsViewModel,
-                    sessionViewModel = sessionViewModel,
-                )
-            }
-        } else {
-            Row(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-                NavigationRail {
-                    DrishtiDestination.entries.forEach { destination ->
-                        NavigationRailItem(
-                            selected = destination == selected,
-                            onClick = { select(destination) },
-                            icon = { Icon(destination.icon, contentDescription = null) },
-                            label = { Text(destination.label) },
-                        )
-                    }
-                }
-                // Keep phone/tablet list content readable instead of stretching across wide screens.
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    DestinationContent(
-                        destination = selected,
-                        modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
-                        onOpenConnect = { select(DrishtiDestination.Connect) },
-                        settingsViewModel = settingsViewModel,
-                        sessionViewModel = sessionViewModel,
-                    )
                 }
             }
         }
+        HostConsentDialog(hostState.pendingConsent)
     }
+}
+
+@Composable
+private fun HostConsentDialog(consent: HostConsentUi?) {
+    if (consent == null) {
+        return
+    }
+    AlertDialog(
+        onDismissRequest = { HostRuntime.respondConsent(consent.id, false) },
+        title = {
+            Text(
+                if (consent.viewOnly) {
+                    "Connection request \u2014 view only"
+                } else {
+                    "Connection request"
+                },
+            )
+        },
+        text = {
+            Text(
+                buildString {
+                    append(consent.controllerName)
+                    append(" wants to ")
+                    append(if (consent.viewOnly) "view" else "view and control")
+                    append(" this device.\n")
+                    append(consent.transport)
+                    append(" \u2022 one-time code")
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { HostRuntime.respondConsent(consent.id, true) }) {
+                Text("Allow")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { HostRuntime.respondConsent(consent.id, false) }) {
+                Text("Deny")
+            }
+        },
+    )
 }
 
 @Composable
@@ -137,6 +189,11 @@ private fun DestinationContent(
 ) {
     when (destination) {
         DrishtiDestination.Home -> HomeScreen(modifier = modifier, onOpenConnect = onOpenConnect)
+        DrishtiDestination.Host -> HostScreen(
+            settingsViewModel = settingsViewModel,
+            modifier = modifier,
+        )
+
         DrishtiDestination.Connect -> ConnectScreen(
             sessionViewModel = sessionViewModel,
             settingsViewModel = settingsViewModel,

@@ -1,0 +1,264 @@
+package dev.drishti.remote.host
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import dev.drishti.remote.MainActivity
+import dev.drishti.remote.R
+import dev.drishti.remote.data.HostRules
+import dev.drishti.remote.logging.AppLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground service for Android hosting. Keeps MediaProjection screen capture alive, runs the
+ * host engine, shows the ongoing notification with a Stop action and mirrors [HostRuntime] state.
+ */
+class AndroidHostService : Service() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var engine: HostEngine? = null
+    private var notificationJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != ACTION_START) {
+            stopHosting()
+            return START_NOT_STICKY
+        }
+        @Suppress("DEPRECATION")
+        val resultData = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        val deviceId = HostRules.normalizeDeviceId(intent.getStringExtra(EXTRA_DEVICE_ID))
+            .takeIf { HostRules.isValidDeviceId(it) } ?: HostRules.generateDeviceId()
+        val hostName = HostRules.normalizeHostName(
+            intent.getStringExtra(EXTRA_HOST_NAME),
+            HostEngine.defaultHostName(),
+        )
+        val port = HostRules.normalizePort(intent.getIntExtra(EXTRA_PORT, HostRules.DEFAULT_PORT))
+        val relayUrl = HostRules.normalizeRelayUrl(intent.getStringExtra(EXTRA_RELAY_URL)) ?: ""
+        HostRuntime.markStarting(deviceId, hostName, port, relayUrl)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Starting host\u2026"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification("Starting host\u2026"))
+            }
+        } catch (_: Exception) {
+            AppLog.warn("Host", "Could not start host foreground notification.")
+            HostRuntime.resetStopped(deviceId, hostName)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (resultData == null) {
+            HostRuntime.resetStopped(deviceId, hostName)
+            stopHosting()
+            return START_NOT_STICKY
+        }
+        stopEngineOnly()
+        val newEngine = HostEngine(
+            context = applicationContext,
+            config = HostEngine.HostLaunchConfig(
+                deviceId = deviceId,
+                hostName = hostName,
+                directPort = port,
+                relayUrl = relayUrl,
+                resultCode = resultCode,
+                resultData = resultData,
+            ),
+            onHostStopped = { stopHosting() },
+        )
+        engine = newEngine
+        val started = try {
+            newEngine.start()
+        } catch (e: Exception) {
+            AppLog.warn("Host", "Host engine failed to start: ${e.javaClass.simpleName}")
+            false
+        }
+        if (!started) {
+            HostRuntime.resetStopped(deviceId, hostName)
+            stopHosting()
+            return START_NOT_STICKY
+        }
+        startNotificationObserver()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopHosting()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startNotificationObserver() {
+        notificationJob?.cancel()
+        notificationJob = serviceScope.launch {
+            HostRuntime.state.collect { state ->
+                val text = when {
+                    state.pendingConsent != null && state.isRunning -> {
+                        val consent = state.pendingConsent
+                        "Connection request from ${consent.controllerName} \u2014 open Drishti Remote to approve"
+                    }
+
+                    state.activeSessions.isNotEmpty() -> {
+                        "Hosting \u2022 ${state.activeSessions.size} controller(s) connected"
+                    }
+
+                    state.relayConnected -> "Hosting \u2022 waiting for a controller (relay connected)"
+                    state.isRunning -> "Hosting \u2022 waiting for a controller"
+                    else -> state.statusMessage
+                }
+                try {
+                    NotificationManagerCompat.from(this@AndroidHostService)
+                        .notify(NOTIFICATION_ID, buildNotification(text))
+                } catch (_: SecurityException) {
+                    // Notification permission can be missing; hosting continues.
+                }
+            }
+        }
+    }
+
+    private fun stopEngineOnly() {
+        notificationJob?.cancel()
+        notificationJob = null
+        val current = engine
+        engine = null
+        try {
+            current?.stop()
+        } catch (_: Exception) {
+            // ignored
+        }
+    }
+
+    private fun stopHosting() {
+        stopEngineOnly()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    private fun createNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Host mode",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Shown while this device shares its screen with a controller"
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            1,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = Intent(this, HostStopReceiver::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getBroadcast(
+            this,
+            2,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_transfer)
+            .setContentTitle("Drishti Remote host")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(openPending)
+            .addAction(0, "Stop", stopPending)
+            .build()
+    }
+
+    companion object {
+        const val ACTION_START = "dev.drishti.remote.action.HOST_START"
+        const val ACTION_STOP = "dev.drishti.remote.action.HOST_STOP"
+        const val EXTRA_RESULT_CODE = "host_result_code"
+        const val EXTRA_RESULT_DATA = "host_result_data"
+        const val EXTRA_DEVICE_ID = "host_device_id"
+        const val EXTRA_HOST_NAME = "host_name"
+        const val EXTRA_PORT = "host_port"
+        const val EXTRA_RELAY_URL = "host_relay_url"
+        private const val CHANNEL_ID = "host_mode"
+        private const val NOTIFICATION_ID = 4201
+
+        fun start(
+            context: Context,
+            resultCode: Int,
+            resultData: Intent,
+            deviceId: String,
+            hostName: String,
+            port: Int,
+            relayUrl: String,
+        ) {
+            val intent = Intent(context, AndroidHostService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, resultData)
+                putExtra(EXTRA_DEVICE_ID, deviceId)
+                putExtra(EXTRA_HOST_NAME, hostName)
+                putExtra(EXTRA_PORT, port)
+                putExtra(EXTRA_RELAY_URL, relayUrl)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            try {
+                context.stopService(Intent(context, AndroidHostService::class.java))
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+    }
+}
+
+/** Handles the notification Stop action without opening the app. */
+class HostStopReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        if (intent?.action != AndroidHostService.ACTION_STOP) {
+            return
+        }
+        context?.let { AndroidHostService.stop(it) }
+    }
+}

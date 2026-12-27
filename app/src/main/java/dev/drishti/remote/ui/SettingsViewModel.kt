@@ -230,6 +230,14 @@ class SettingsViewModel(
         viewModelScope.launch { store.setControllerName(name) }
     }
 
+    fun ensureHostDeviceId() {
+        viewModelScope.launch { store.ensureHostDeviceId() }
+    }
+
+    fun saveHostSettings(name: String, port: Int, relayUrl: String) {
+        viewModelScope.launch { store.saveHostSettings(name, port, relayUrl) }
+    }
+
     fun setDeviceFavorite(id: String, favorite: Boolean) {
         viewModelScope.launch { store.setDeviceFavorite(id, favorite) }
     }

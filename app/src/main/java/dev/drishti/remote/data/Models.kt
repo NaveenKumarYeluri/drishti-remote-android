@@ -275,6 +275,14 @@ data class AppSettings(
     val savedDevices: List<SavedDevice> = emptyList(),
     val sessionHistory: List<SessionRecord> = emptyList(),
     val updates: UpdatePreferences = UpdatePreferences(),
+    /** Persistent 9-digit device ID used when this phone hosts a session. */
+    val hostDeviceId: String = "",
+    /** Display name shown to controllers when hosting. */
+    val hostName: String = "",
+    /** Optional self-hosted relay base URL for hosting; blank keeps hosting LAN/direct only. */
+    val hostRelayUrl: String = "",
+    /** Direct TCP listen port while hosting. */
+    val hostPort: Int = HostRules.DEFAULT_PORT,
 ) {
     companion object {
         const val DEFAULT_CONTROLLER_NAME = "Android"

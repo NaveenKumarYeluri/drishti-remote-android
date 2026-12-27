@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Drishti Remote</string>
+    <string name="host_accessibility_description">Lets Drishti Remote send touch, swipe and text input while this device hosts a remote-control session. Only used during an approved session you start from the Host screen.</string>
 </resources>

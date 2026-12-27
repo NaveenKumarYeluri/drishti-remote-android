@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -113,7 +114,36 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         update { current -> current.copy(updates = transform(current.updates).normalized()) }
     }
 
+    suspend fun saveHostSettings(name: String, port: Int, relayUrl: String) {
+        update { current ->
+            current.copy(
+                hostName = HostRules.normalizeHostName(name, DEFAULT_FALLBACK_HOST_NAME)
+                    .takeUnless { it == DEFAULT_FALLBACK_HOST_NAME } ?: "",
+                hostPort = HostRules.normalizePort(port),
+                hostRelayUrl = (HostRules.normalizeRelayUrl(relayUrl) ?: "").trim(),
+            )
+        }
+    }
+
+    suspend fun ensureHostDeviceId(): String {
+        val existing = settings.first().hostDeviceId
+        if (HostRules.isValidDeviceId(existing)) {
+            return existing
+        }
+        val generated = HostRules.generateDeviceId()
+        update { current ->
+            if (HostRules.isValidDeviceId(current.hostDeviceId)) {
+                current
+            } else {
+                current.copy(hostDeviceId = generated)
+            }
+        }
+        return settings.first().hostDeviceId.ifEmpty { generated }
+    }
+
     companion object {
+        private const val DEFAULT_FALLBACK_HOST_NAME = "Android device"
+
         fun from(context: Context): SettingsStore =
             SettingsStore(context.applicationContext.drishtiSettingsDataStore)
     }
@@ -141,6 +171,11 @@ private object Keys {
     val UPDATE_LAST_CHECKED_AT = longPreferencesKey("update.lastCheckedAt")
     val UPDATE_LAST_NOTIFIED_CODE = intPreferencesKey("update.lastNotifiedVersionCode")
     val UPDATE_SKIPPED_CODE = intPreferencesKey("update.skippedVersionCode")
+
+    val HOST_DEVICE_ID = stringPreferencesKey("host.deviceId")
+    val HOST_NAME = stringPreferencesKey("host.name")
+    val HOST_RELAY_URL = stringPreferencesKey("host.relayUrl")
+    val HOST_PORT = intPreferencesKey("host.port")
 }
 
 private fun Preferences.toAppSettings(): AppSettings {
@@ -170,6 +205,12 @@ private fun Preferences.toAppSettings(): AppSettings {
         sessionHistory = decodeList<SessionRecord>(this[Keys.SESSION_HISTORY])
             .take(AppSettings.MAX_HISTORY_ENTRIES),
         updates = updates,
+        hostDeviceId = HostRules.normalizeDeviceId(this[Keys.HOST_DEVICE_ID])
+            .takeIf { HostRules.isValidDeviceId(it) } ?: "",
+        hostName = HostRules.normalizeHostName(this[Keys.HOST_NAME], "")
+            .takeUnless { it == "Android device" && this[Keys.HOST_NAME].isNullOrBlank() } ?: "",
+        hostRelayUrl = this[Keys.HOST_RELAY_URL]?.trim()?.take(HostRules.MAX_RELAY_URL_LENGTH) ?: "",
+        hostPort = HostRules.normalizePort(this[Keys.HOST_PORT]),
     )
 }
 
@@ -201,6 +242,14 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.UPDATE_LAST_CHECKED_AT] = updates.lastCheckedAt
     this[Keys.UPDATE_LAST_NOTIFIED_CODE] = updates.lastNotifiedVersionCode
     this[Keys.UPDATE_SKIPPED_CODE] = updates.skippedVersionCode
+
+    this[Keys.HOST_DEVICE_ID] = HostRules.normalizeDeviceId(settings.hostDeviceId)
+        .takeIf { HostRules.isValidDeviceId(it) } ?: ""
+    this[Keys.HOST_NAME] = HostRules.normalizeHostName(settings.hostName, "").takeUnless {
+        it == "Android device" && settings.hostName.isBlank()
+    } ?: ""
+    this[Keys.HOST_RELAY_URL] = settings.hostRelayUrl.trim().take(HostRules.MAX_RELAY_URL_LENGTH)
+    this[Keys.HOST_PORT] = HostRules.normalizePort(settings.hostPort)
 }
 
 internal fun normalizeControllerName(raw: String?): String {
