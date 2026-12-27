@@ -379,7 +379,7 @@ class HostSession(
     }
 
     private suspend fun clipboardLoop() {
-        while (isActive && !closed.get()) {
+        while (kotlinx.coroutines.currentCoroutineContext().isActive && !closed.get()) {
             delay(CLIPBOARD_POLL_MS)
             val text = readLocalClipboardText() ?: continue
             val signature = ClipboardRules.textSignature(text)
