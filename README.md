@@ -9,7 +9,7 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-20
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-21
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
@@ -40,8 +40,11 @@ the clipboard, and transfer files, with end-to-end encryption.
   after the final file) saved to `Downloads/DrishtiRemote` (resumable, 2 GiB cap, unique
   names, view-only blocked; Android 8-9 asks for storage permission in the Host tab), **Send
   file** per active controller from the Host tab (SAF picker, progress/cancel, resumable 2 GiB
-  cap, hidden and blocked for view-only sessions), and an ongoing foreground-service
-  notification. Host audio and P2P are not offered by the Android
+  cap, hidden and blocked for view-only sessions), optional **Share system audio** for the host
+  (off by default; Android 10+, requires audio capture permission; streams media/game playback
+  capture as 48 kHz stereo PCM to controllers, works in view-only, never recorded or logged),
+  and an ongoing foreground-service
+  notification. Host P2P is not offered by the Android
   host yet; view-only controllers are supported (and clipboard/file transfer is blocked in
   view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
@@ -88,9 +91,10 @@ the clipboard, and transfer files, with end-to-end encryption.
   saves, and clipboard copied-file batches.
 - **Session recording and playback** - local video-only `.drishtirec` recordings with REC
   indicator, auto-save, Settings list, in-app player and FileProvider sharing.
-- **Host system audio playback** - optional host **Share system audio**; 48 kHz stereo PCM over
+- **Host system audio playback and sharing** - optional host **Share system audio** (Windows, or
+  Android 10+ hosts via Host tab playback capture with `RECORD_AUDIO`); 48 kHz stereo PCM over
   packet kind 6, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume handling,
-  view-only allowed, never recorded.
+  view-only allowed, never recorded or logged.
 - **Address book and history** - saved PCs with names, groups, favorites, search/filter, inline
   editing, per-device relay URL overrides, stable target ids, and session history.
 - **Diagnostics** - rotating privacy-safe logs with SAF export; no secrets, clipboard, chat, screen

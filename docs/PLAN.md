@@ -525,6 +525,33 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 21 - Android host system audio sharing (implementation complete; manual QA pending)
+
+- **Core** (`b409def`): `SecureSession.sendAudio(pcm)` encodes packet kind 6 via
+  `SessionPacketCodec.encodeAudio`. `HostSession` takes optional `audioSupported` (advertised as
+  `session_info.supportsAudio`) and exposes `sendAudio(pcm)`, which ignores closed/unsupported or
+  invalid chunks (`AudioRules.isValidChunk`) and sends valid 48 kHz/16-bit/stereo chunks. Audio is
+  allowed in view-only sessions. Tests: `HostIntegrationTests.hostAudioStreamsChunksAndWorksInViewOnly`.
+- **App** (`29b904b`, green CI run `52214983101`): `HostAudioCapture` (Android 10+, requires
+  `RECORD_AUDIO` and the active host MediaProjection) captures media/game/unknown playback via
+  `AudioPlaybackCaptureConfiguration` + `AudioRecord` at 48 kHz/16-bit/stereo and emits 20 ms PCM
+  chunks; failures disable audio without ending hosting. `HostScreenCapture.activeProjection`
+  exposes the projection; `HostEngine` starts one shared capture when the opt-in
+  `HostLaunchConfig.shareAudio` is enabled, feeds a 32-slot drop-oldest channel into
+  `broadcastAudio` to all active sessions, tells new sessions `audioSupported`, and stops capture
+  on stop/start failure. `HostRuntime.audioSharing` shows status in the Host card.
+  `AppSettings.hostShareAudio` (default off) + `SettingsStore.setHostShareAudio` +
+  `SettingsViewModel.setHostShareAudio`; `AndroidHostService` forwards the `share_audio` extra; Host
+  tab **Share system audio** card handles Android-version gating, permission state/request, toggle,
+  and applies the change on the next hosting start. Manifest adds `RECORD_AUDIO`;
+  `SettingsStoreTests.hostShareAudioDefaultsOffAndPersists`.
+- **Limits / manual QA**: Android 10+ only (older devices show a disabled note); playback capture
+  excludes apps that block capture (DRM/protected audio) and does not capture the microphone; off
+  by default; view-only sessions receive audio; chunks are memory-only and never recorded/logged.
+  Host P2P, raw key injection and host session history remain unimplemented. Manual QA pending on
+  Android 10+/16 + Windows/Android controller: toggle/permission flow, audio heard, mute/unmute,
+  view-only audio, restart-to-apply, stop releases capture.
+
 ## Milestone 20 - Android host copied-file clipboard batches (implementation complete; manual QA pending)
 
 - **Core** (`55cd14e`): `HostClipboardFile`/`HostClipboardFileBatch` and
@@ -714,12 +741,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: host audio, host-side P2P UDP hole punching, raw keyboard injection
-  (IME/key event strategy), controller host-session history, and configurable capture
-  resolution/rotation handling. Plain-text clipboard sync is implemented in Milestone 15, PNG
-  clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
-  controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19
-  and copied-file clipboard batches in Milestone 20.
+- Android host extensions: host-side P2P UDP hole punching, raw keyboard injection (IME/key event
+  strategy), controller host-session history, and configurable capture resolution/rotation
+  handling. Plain-text clipboard sync is implemented in Milestone 15, PNG clipboard images in
+  Milestone 16, the unattended password verifier in Milestone 17, controller->host file receiving
+  in Milestone 18, host->controller file sending in Milestone 19, copied-file clipboard batches
+  in Milestone 20 and host system audio sharing in Milestone 21.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

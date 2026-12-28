@@ -186,8 +186,11 @@ the approval callback, missing verifier returns `unattended_disabled`, wrong pas
 `auth_failed`. `session_info` advertises `supportsClipboard: true`
 when not view-only (plain text ≤1 MiB, PNG images ≤12 MiB, copied-file batches ≤8 files/≤16 MiB
 each/≤32 MiB total), `supportsFileTransfer` true when not view-only (regular files and clipboard
-file batches in both directions), `supportsAudio: false`, one display
-(capped capture dimensions) and negotiated `viewOnly`. Clipboard follows the Windows wire flow with
+file batches in both directions), `supportsAudio = audioSupported` (true only while the opt-in
+Android 10+ playback capture is running), one display
+(capped capture dimensions) and negotiated `viewOnly`. Host audio uses packet kind 6 raw PCM
+chunks from `HostSession.sendAudio` (invalid/oversized/unsupported/closed chunks ignored; audio
+works in view-only). Clipboard follows the Windows wire flow with
 files → image → text precedence: controller `clipboard_set {text}` or binary packet kind 3
 updates the Android clipboard (truncated to 1 MiB, echo suppressed); binary packet kind 5 updates
 the Android clipboard image when it passes `ClipboardRules.isValidImage` (PNG ≤12 MiB);
@@ -297,9 +300,11 @@ off; `supportsAudio` is taken only from `session_info.supportsAudio ?: false`.
 - `AudioRules`: 48 kHz, 16-bit signed little-endian stereo (`FRAME_BYTES` = 4), `BYTES_PER_SECOND`
   = 192000, 20 ms `CHUNK_BYTES` = 3840, `MAX_CHUNK_BYTES` = 16 KiB, volume 0..100 with default 80.
   There is no controller -> host audio.
-- The Windows host only streams when its user enables **Settings -> Hosting & network -> Share
-  system audio** (off by default) and capture starts; `session_info.supportsAudio` is omitted/false
-  otherwise. Legacy hosts omit the field and the controller keeps audio silent.
+- The Windows host streams when its user enables **Settings -> Hosting & network -> Share system
+  audio** (off by default) and capture starts; the Android 10+ host streams when its user enables
+  Host tab **Share system audio** (off by default), grants `RECORD_AUDIO`, and the MediaProjection
+  playback capture starts. `session_info.supportsAudio` is omitted/false otherwise. Legacy hosts
+  omit the field and the controller keeps audio silent.
 - Packet kind 6 carries raw PCM; `AudioRules.isValidChunk` / `SessionPacketCodec` enforce non-empty,
   whole stereo frames and the 16 KiB cap. Invalid packets are skipped, not fatal. The core
   `ControllerSession.audioChunks` flow emits chunks (bounded drop-oldest buffer) only when the host

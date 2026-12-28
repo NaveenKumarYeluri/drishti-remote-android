@@ -29,9 +29,9 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Signing | Release keystore generated locally, backed up outside the repo, stored as encrypted GitHub Actions secrets. CI signs every release with it. CI debug artifacts use a separate persistent debug keystore secret (`ANDROID_DEBUG_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_DEBUG_KEY_ALIAS`/`_PASSWORD`) with monotonic debug `versionCode` (`100000 + run number`) so debug updates install across runs; debug and release tracks cannot cross-update (one-time uninstall required; pre-2026-12-27 debug artifacts used ephemeral keys). Never commit any keystore. |
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
-| Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
+| Host system audio | Host-to-controller playback: Windows host opt-in **Share system audio**, and Android 10+ host opt-in Host tab **Share system audio** (AudioPlaybackCapture via MediaProjection + `RECORD_AUDIO`, off by default, 48 kHz stereo PCM packet kind 6, `session_info.supportsAudio` gate). Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone capture. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Milestone 21 adds Android host capture. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
-| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, clipboard sync both directions (plain text ≤1 MiB, PNG images ≤12 MiB, copied-file batches ≤8 files/≤16 MiB each/≤32 MiB total applied after final file; precedence files → image → text; foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked) and host→controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text, images and copied-file batches) and file transfer true when not view-only (regular files both directions), audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`). |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, clipboard sync both directions (plain text ≤1 MiB, PNG images ≤12 MiB, copied-file batches ≤8 files/≤16 MiB each/≤32 MiB total applied after final file; precedence files → image → text; foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), host→controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), and optional host system audio sharing (Android 10+, Host tab **Share system audio** off by default, `RECORD_AUDIO` playback capture via MediaProjection, 48 kHz stereo PCM packet kind 6 to all controllers, view-only allowed, never recorded/logged), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text, images and copied-file batches), file transfer true when not view-only (regular files both directions), audio true only while audio sharing capture is active; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`) + Milestone 21 host audio (`b409def`/`29b904b`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -85,8 +85,9 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
               sessions), HostScreenCapture (MediaProjection JPEG), AndroidHostService
               (foreground mediaProjection service) + HostStopReceiver, HostAccessibilityService
               (gestures/global actions/text), AndroidHostInput (protocol mouse/wheel/key/text),
-              AndroidHostClipboard (text/PNG images), AndroidHostFileReceive (Downloads receive
-              targets), HostKeepAwakeOverlay, HostUnattended
+              AndroidHostClipboard (text/PNG images/copied files), AndroidHostFileReceive (Downloads receive
+              targets), HostAudioCapture (MediaProjection playback capture), HostKeepAwakeOverlay,
+              HostUnattended
   ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
@@ -143,10 +144,12 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
 - Clipboard images: packet kind 5 PNG <= 12 MiB; `ClipboardRules` signatures (`t:`/`i:`/`f:` +
   SHA-256) drive echo suppression in the app's clipboard listener.
 - Audio: packet kind 6 PCM only when `session_info.supportsAudio`; `AudioRules` (48 kHz, 2ch,
-  16-bit LE, 20 ms = 3840 bytes, max 16 KiB, volume 0..100 default 80). Core emits
-  `audioChunks` only when advertised; app plays lazily at volume 80, Mute/Unmute drops chunks or
-  restores 80, start failure notices once ("Audio playback is unavailable on this PC."), stops on
-  session close/dispose. Allowed in view-only; never recorded/logged.
+  16-bit LE, 20 ms = 3840 bytes, max 16 KiB, volume 0..100 default 80). Core receives
+  `audioChunks` only when advertised; Android host encodes `sendAudio(pcm)` only when its
+  `audioSupported` flag is true (opt-in playback capture active) and ignores invalid chunks. App
+  plays lazily at volume 80, Mute/Unmute drops chunks or restores 80, start failure notices once
+  ("Audio playback is unavailable on this PC."), stops on session close/dispose. Allowed in
+  view-only; never recorded/logged.
 - **GUID byte order is .NET's**: `Guid.TryWriteBytes` writes Data1/Data2/Data3 little-endian, then
   Data4 as-is. This applies to relay binary session IDs and file-chunk transfer IDs. Use
   `UuidWire` in `core/protocol`; never `ByteBuffer.putLong(uuid.mostSignificantBits)`.
@@ -609,11 +612,33 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   text/images). Manual QA pending on Android 9/16 + Windows/Android controller: copy files on
   Android → paste on controller, copy files on controller → paste on Android, >8 files/oversized
   rejected, echo suppression, view-only block.
+- **Milestone 21 (2026-12-28): Android host system audio sharing (Android 10+).** Core `b409def`:
+  `SecureSession.sendAudio(pcm)` (packet kind 6 via `SessionPacketCodec.encodeAudio`);
+  `HostSession` optional `audioSupported` parameter sets `session_info.supportsAudio` and exposes
+  `sendAudio(pcm)` which ignores invalid/oversized/closed/unsupported chunks and sends valid 20 ms
+  chunks; audio remains available in view-only sessions. Tests:
+  `HostIntegrationTests.hostAudioStreamsChunksAndWorksInViewOnly` (valid chunk delivered in normal
+  and view-only sessions, invalid 3-byte chunk ignored). CI green on app run `52214983101`.
+  App `29b904b`: `HostAudioCapture` uses `AudioPlaybackCaptureConfiguration` (API 29+) bound to the
+  host `MediaProjection` with `RECORD_AUDIO` permission, `AudioRecord` 48 kHz/16-bit/stereo,
+  accumulates 3840-byte chunks on a daemon thread; best-effort failure disables audio without
+  affecting hosting. `HostScreenCapture.activeProjection` exposes the active projection;
+  `HostEngine` starts a shared capture only when `HostLaunchConfig.shareAudio` is true and API >=
+  29, feeds a bounded drop-oldest 32-slot channel to `broadcastAudio` over active sessions, passes
+  `audioSupported = audioCapture?.isRunning == true` to new `HostSession`s, logs generic start/
+  failure metadata, and stops capture/job/channel on stop/start failure. `HostRuntime` adds
+  `audioSharing`; `AppSettings.hostShareAudio` defaults false in DataStore (`setHostShareAudio`,
+  `SettingsViewModel.setHostShareAudio`); `AndroidHostService` passes the share-audio extra; Host
+  tab adds a **Share system audio** card with Android-version note, permission status,
+  `RECORD_AUDIO` request and toggle, and shows "Sharing system audio" while active. `AndroidManifest`
+  declares `RECORD_AUDIO`; `SettingsStoreTests.hostShareAudioDefaultsOffAndPersists` added.
+  Manual QA pending (Android 10+/16 host audio capture, permission deny/grant, toggle off,
+  controller Mute/Unmute, view-only audio, Android 9 disabled note).
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
-  then tag `v0.1.0` with release notes. Android host extensions still open: host audio, host P2P,
-  raw key injection, host session history (tracked in `docs/PLAN.md`); remaining controller polish
-  is device-level clipboard/MediaStore QA. Next feature work: host audio or release QA/tag.
+  then tag `v0.1.0` with release notes. Android host extensions still open: host P2P, raw key
+  injection, host session history (tracked in `docs/PLAN.md`); remaining controller polish is
+  device-level clipboard/MediaStore QA. Next feature work: host P2P or release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

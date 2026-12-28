@@ -16,7 +16,7 @@ before the `v0.1.0` release.
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file transfers and copied-file clipboard batches); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
 | Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable from Settings, removed on uninstall. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
-| Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; never written to disk, recordings, clipboard or logs. No microphone access or recording permission. |
+| Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; when this device hosts with opt-in **Share system audio** (Android 10+), captured media/game playback buffers in memory and is encoded only into the encrypted session packets. Never written to disk, recordings, clipboard or logs. No microphone access or recording permission for controller playback. |
 | File-transfer resume-key cache | Memory only (LRU, max 32 entries) | SHA-256 resume hashes keyed by SAF URI + file size + positive last-modified timestamp; never persisted or logged; cleared when the process ends or entries are evicted. |
 | Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; cleared on disconnect/dismiss. Never logged or written to disk. |
 
@@ -65,12 +65,14 @@ cloud backup. Uninstalling the app removes the app-private data.
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Keep Android host screen capture alive while hosting; the service starts only after the user approves the system screen-capture prompt and shows an ongoing notification with Stop. |
 | `REQUEST_INSTALL_PACKAGES` | User-confirmed in-app update install through `PackageInstaller`. |
 | `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion=28`) | Save received files to Downloads on Android 8-9 only. |
+| `RECORD_AUDIO` | Android 10+ host **Share system audio** only (off by default): required by Android's `AudioPlaybackCapture` to stream this device's media/game playback to an approved controller. The microphone is never used or captured. |
 
-No location, camera, microphone, contacts or background clipboard access permissions are declared.
+No location, camera, contacts or background clipboard access permissions are declared.
 Cleartext traffic is enabled only because self-hosted `ws://` relays and direct LAN sessions use
 unencrypted transport framing with end-to-end encrypted payloads. System audio is host-to-controller
-playback only: Android plays what an opted-in Windows host sends through the default media output
-and never captures audio from the phone's microphone or speakers.
+playback: the Android controller plays what an opted-in host sends through the default media
+output; an Android 10+ host with opt-in **Share system audio** captures only media/game playback
+(not the microphone) through `AudioPlaybackCapture` and streams it inside the encrypted session.
 
 ## Session recording privacy (Milestone 6)
 
@@ -89,18 +91,23 @@ and never captures audio from the phone's microphone or speakers.
 
 ## Host system audio privacy (Milestone 7)
 
-- Host-to-controller audio is opt-in on the Windows host (**Share system audio**, off by default)
-  and controlled only there; the Android controller never starts or requests it. Audio arrives only
-  inside the end-to-end encrypted session as raw PCM packet kind 6, only after the host advertises
-  `supportsAudio: true`; legacy hosts stay silent. The Android controller never sends audio.
+- Host-to-controller audio is opt-in on the sending host (**Share system audio**, off by default):
+  on the Windows host under Settings, and on an Android 10+ host under the Host tab (requires
+  `RECORD_AUDIO` and uses MediaProjection playback capture; Android 9 and older cannot send audio).
+  The receiving controller never starts or requests it. Audio arrives only inside the
+  end-to-end encrypted session as raw PCM packet kind 6, only after the host advertises
+  `supportsAudio: true`; legacy hosts stay silent. Neither side sends microphone audio or
+  controller-to-host audio.
 - Playback uses `android.media.AudioTrack` with `USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`; PCM chunks live
   only in memory and are never persisted, written to `.drishtirec` recordings, included in
   clipboard/diagnostics, or logged. Muting drops incoming chunks. Audio focus is requested through
   `AudioManager` (`AndroidAudioFocusManager`) only while playback/mute state needs it and is
   abandoned on mute/stop/dispose; focus handling stores no user data and adds no permissions.
-- No new permissions, dependencies, analytics or network traffic were added. Audio remains
-  available in view-only sessions because it is host output, not remote control; the viewer shows
-  Mute/Unmute only when the host advertises audio.
+- No new permissions for playback. Android host audio sharing additionally declares
+  `RECORD_AUDIO` (referenced only by opt-in Android 10+ `AudioPlaybackCapture`, never the
+  microphone) and adds no analytics or network traffic. Audio remains available in view-only
+  sessions because it is host output, not remote control; the viewer shows Mute/Unmute only when
+  the host advertises audio.
 
 ## Android host privacy (Milestone 13)
 
@@ -119,8 +126,13 @@ and never captures audio from the phone's microphone or speakers.
   Android 10+ uses MediaStore), and host -> controller sends a file the user explicitly picks
   from the Host tab via the Android Storage Access Framework (only the selected URI is streamed,
   read permission is granted by the picker, no extra storage permission is requested, and the
-  picked path/contents are never logged). Host audio stays advertised unsupported and
-  ignored/rejected; plain-text, PNG-image (≤12 MiB) and copied-file clipboard sync (≤8 files,
+  picked path/contents are never logged). Host system audio sharing is off by default; when the
+  user enables **Share system audio** on Android 10+, grants `RECORD_AUDIO`, and starts hosting,
+  `HostAudioCapture` captures this device's media/game playback through
+  `AudioPlaybackCaptureConfiguration` (never the microphone) into memory-only PCM chunks streamed
+  inside the encrypted session to approved controllers, including view-only sessions; audio is
+  never recorded, persisted or logged, and the capture is released when hosting stops. Without
+  opt-in audio, `supportsAudio` is false. Plain-text, PNG-image (≤12 MiB) and copied-file clipboard sync (≤8 files,
   ≤16 MiB each, ≤32 MiB total; files → image → text precedence) is offered when not view-only
   (never logged or persisted, skipped in view-only sessions, and Android 10+ background read
   restrictions apply; clipboard images are staged temporarily under the app cache for the system

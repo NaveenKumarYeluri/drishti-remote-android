@@ -129,7 +129,7 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   with `viewOnly`); `HostSession` receives `hello`, sends
   `session_info` (platform `android`, display list, `supportsClipboard = !viewOnly` for plain
   text, PNG images and copied-file batches, `supportsFileTransfer = !viewOnly && fileReceiver != null`
-  for regular files and clipboard batches both ways, `supportsAudio = false`), handles ping/pong, `set_stream`
+  for regular files and clipboard batches both ways, `supportsAudio = audioSupported`), handles ping/pong, `set_stream`
   (`HostStreamConfig` quality 30-95, maxFps 5-30, scale 0.25-1.0, paused), `select_display`,
   input controls through `HostInputSink` (ignored in view-only), chat callback, clipboard sync
   (`clipboard_get`/`clipboard_set`/binary `ClipboardText` and `ClipboardImage`/700 ms polling with
@@ -145,7 +145,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   (`sendFile(source, clipboardGroup?, clipboardLast?, onProgress)`: `host_file_start`/
   `host_file_accept`/chunks/`host_file_complete`/`host_file_done`/`host_file_error`,
   `host_file_cancel`, preparing progress suppressed for clipboard batches, one active outgoing
-  transfer per session, view-only blocked) and outbound JPEG `VideoFramePacket`s.
+  transfer per session, view-only blocked) and outbound JPEG `VideoFramePacket`s. Host system audio
+  uses `HostSession.sendAudio(pcm)` (packet kind 6, `AudioRules.isValidChunk`, ignored when
+  `audioSupported` is false/closed) and is allowed in view-only sessions.
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.
@@ -158,7 +160,11 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   best-effort focused text; `AndroidHostClipboard` bridges host session clipboard sync to
   `AndroidClipboard` (text, PNG images and copied-file batches; image/file reads cached by clip
   timestamp/URI); `AndroidHostFileReceive` delegates host file receive targets to `AndroidReceiveTargets`
-  (MediaStore/legacy Downloads + app-private resumable partials); `HostUnattended`
+  (MediaStore/legacy Downloads + app-private resumable partials); `HostAudioCapture` captures
+  media/game playback via `AudioPlaybackCaptureConfiguration` bound to the host MediaProjection
+  (Android 10+, `RECORD_AUDIO`) into 20 ms 48 kHz stereo PCM chunks, and `HostEngine` broadcasts
+  them through a bounded drop-oldest channel to every active session when the opt-in
+  `hostShareAudio` setting is enabled (stopped with hosting); `HostUnattended`
   validates/encodes the optional unattended password verifier; `HostScreen` is the Host tab (start permission flow, device ID, code
   and countdown, addresses/relay status, active sessions, settings) and `DrishtiRoot` shows the
   global consent dialog. Host settings/device ID live in DataStore via `HostRules`.

@@ -41,7 +41,7 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 | Rotating privacy-safe app logs / export | Done | `93ea1d2`, fix `1c703fc` (run `51724211965`). App-private `filesDir/logs`, 5 files x 512 KB, timestamped single-line UTF-8 entries with control-char flattening and message caps; `AppLog` used for session connect/failure/ended metadata, startup and update lifecycle events; never logs passwords, one-time codes, SRP material, clipboard/chat contents, screen content or file bytes. Settings "Diagnostics & logs" card shows the folder path and exports via SAF `CreateDocument("text/plain")` as `drishti-logs-yyyyMMdd-HHmmss.txt`. |
 | Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
-| Host-to-controller system audio (`fa63138`, docs `490fa2f`) | Done (manual QA pending) | Controller only (Android is not a host). Core `f463b80`: `AudioRules`, packet kind 6 PCM decode validation/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. Milestone 12 (`f165d82`, run `51927870552`) adds `AudioFocusManager`/`AndroidAudioFocusManager` (API 26 `AudioFocusRequest`, main-looper callbacks) and `SessionAudioController` focus request/abandon/duck/transient-pause-resume/permanent-loss behavior + 4 JVM tests. See details/deviations below. |
+| Host-to-controller system audio (`fa63138`, docs `490fa2f`, Android host Milestone 21 `b409def`, `29b904b`) | Done (manual QA pending) | Controller playback: core `f463b80` `AudioRules`, packet kind 6 decode/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. Milestone 12 (`f165d82`, run `51927870552`) adds `AudioFocusManager`/`AndroidAudioFocusManager` (API 26 `AudioFocusRequest`, main-looper callbacks) and `SessionAudioController` focus request/abandon/duck/transient-pause-resume/permanent-loss behavior + 4 JVM tests. Android host Milestone 21 (`b409def` core, `29b904b` app): `HostSession` `audioSupported`/`sendAudio` packet kind 6, `HostAudioCapture` AudioPlaybackCapture via MediaProjection + `RECORD_AUDIO` on Android 10+, Host tab **Share system audio** opt-in (off by default), shared 32-slot drop-oldest broadcast to sessions, view-only allowed, never recorded/logged, Android 9 and older unsupported. See details/deviations below. |
 | Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Done (manual QA pending) | Milestone 9: core `c52dc36` (run `51910791768`) adds `UdpReflection` (`DRR1`/`DRA1`), reliable `UdpTransport` (`DRU1`), `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, `DRP1` probes, SHA-256 token, candidates) and `SignalMessage` P2P fields; `38996c8` (run `51912519904`) wires `RelaySession` capability parsing + `ControllerSession.connect` upgrade/fallback before SRP with tests; app `879668d` (run `51912977713`) shows Direct P2P in viewer header, ended overlay, diagnostics and session history (`SessionRecord.p2p`) while preserving relay reconnect target/URL. IPv4 only, no mid-session fallback; legacy relays/hosts stay on relay. |
 | Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` + `HostTransportTests`; app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Milestone 15 (`abbe42c`, `9a1643a`) adds plain-text host clipboard sync both directions, and
 Milestone 16 (`254159e`, `a297086`) adds PNG image host clipboard sync both directions
@@ -55,7 +55,11 @@ adds host -> controller **Send file** per active session (SAF picker, progress/c
 view-only hidden/blocked); Milestone 20 (`55cd14e`, `19ae82f`) adds copied-file clipboard batches
 both directions (snapshot precedence files → image → text, `host_file_start`/`file_start`
 `clipboardGroup`/`clipboardLast`, ≤8 files/≤16 MiB each/≤32 MiB total, apply on final file,
-echo suppression, view-only blocked); host audio and P2P remain unavailable. See details below. |
+echo suppression, view-only blocked); Android host system audio sharing (Milestone 21: Host tab
+**Share system audio** off by default, Android 10+ `RECORD_AUDIO` playback capture via
+MediaProjection, 48 kHz stereo PCM packet kind 6, `supportsAudio` only while capture active,
+view-only allowed, never recorded/logged; Android 9 and older show a disabled note); host P2P
+remains unavailable. See details below. |
 
 ## Feature details and follow-ups
 
@@ -336,8 +340,11 @@ echo suppression, view-only blocked); host audio and P2P remain unavailable. See
     `host_file_done`/`host_file_error`, progress + cancel, 2 GiB cap, one active send at a time,
     hidden and blocked in view-only), and host clipboard copied files are sent as a
     `host_file_start` clipboard batch with `clipboardGroup`/`clipboardLast` automatically while
-    the host clipboard poller sees a change (or on `clipboard_get`); host audio
-    (`supportsAudio=false`) and host P2P (`supportsP2P` omitted, relay-only for NAT) are not
+    the host clipboard poller sees a change (or on `clipboard_get`); host system audio sharing is
+    opt-in off by default (Android 10+ only, needs `RECORD_AUDIO`, advertised via
+    `session_info.supportsAudio=true` only while AudioPlaybackCapture started; captures
+    media/game playback, never the microphone, works in view-only, never logged/recorded; Android
+    9 and older report unsupported); host P2P (`supportsP2P` omitted, relay-only for NAT) is not
     offered; controller host-side `host_file_*` receiving works as in Windows;
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
@@ -350,9 +357,14 @@ echo suppression, view-only blocked); host audio and P2P remain unavailable. See
 
 ### Audio limitations (Android)
 
-- Host-to-controller only and host opt-in: audio plays only when a Windows host built with system
-  audio sharing advertises `supportsAudio`. Android never captures or sends audio. Microphone
-  capture, compressed codecs, controller -> host audio and device selection are not implemented.
+- Host-to-controller only and host opt-in: audio plays only when a Windows host or an Android 10+
+  host with **Share system audio** enabled advertises `supportsAudio`. The Android host uses
+  `AudioPlaybackCaptureConfiguration` bound to its MediaProjection (`RECORD_AUDIO` permission,
+  opt-in off by default); it captures media/game/unknown playback, not the microphone, and apps
+  that disallow capture (DRM/protected audio) stay silent. Android 9 and older cannot share host
+  audio and show a disabled note. Microphone capture, compressed codecs, controller -> host audio
+  and device selection are not implemented. Manual QA pending for Android host audio capture,
+  permission denial/grant, restart-to-apply, multiple controllers and Mute/Unmute.
 - Playback uses `AudioTrack` `USAGE_MEDIA` with a 500 ms buffer and non-blocking writes; underruns
   or bursts drop/skip silently. Milestone 12 (`f165d82`, run `51927870552`) adds API 26
   `AudioFocusRequest` handling: can-duck lowers volume to 16 (20% of default) and restores on
@@ -502,7 +514,10 @@ echo suppression, view-only blocked); host audio and P2P remain unavailable. See
   cap, view-only hidden/blocked), copied-file clipboard batches both directions (copy files on
   Android → paste on controller; copy files on controller → paste on Android; ≤8 files, ≤16 MiB
   each, ≤32 MiB total; files → image → text precedence; echoed files suppressed; view-only
-  blocked), host plain-text and
+  blocked), Android host system audio (Host tab **Share system audio** toggle + Android 10+
+  `RECORD_AUDIO` permission, play media on the phone while hosting, verify controller audio and
+  Mute/Unmute, view-only receives audio, permission deny/regrant, toggle off/restart, Android 9
+  disabled note, stop releases capture), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password
