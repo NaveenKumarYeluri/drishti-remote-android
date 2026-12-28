@@ -33,6 +33,8 @@ data class FileTransferProgress(
      * [bytesTransferred] then tracks the hashed bytes (0..totalBytes).
      */
     val preparing: Boolean = false,
+    /** True while an outgoing send is paused by the user; bytes stay at the paused offset. */
+    val paused: Boolean = false,
 ) {
     val percent: Int
         get() = if (totalBytes <= 0L) {

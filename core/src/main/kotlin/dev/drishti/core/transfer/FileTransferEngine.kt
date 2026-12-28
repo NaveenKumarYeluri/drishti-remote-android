@@ -197,6 +197,44 @@ class FileTransferEngine(
         job?.cancel()
     }
 
+    /** Pauses the active outgoing transfer between chunks. Returns true when it was paused. */
+    fun pauseSend(): Boolean {
+        val state = synchronized(lock) { sendState } ?: return false
+        if (state.paused) {
+            return true
+        }
+        state.paused = true
+        updatePausedProgress(state, paused = true)
+        return true
+    }
+
+    /** Resumes the active paused outgoing transfer. Returns true when it was running or resumed. */
+    fun resumeSend(): Boolean {
+        val state = synchronized(lock) { sendState } ?: return false
+        if (!state.paused) {
+            return true
+        }
+        state.paused = false
+        state.resumeSignal.trySend(Unit)
+        updatePausedProgress(state, paused = false)
+        return true
+    }
+
+    /** Toggles pause/resume for the active outgoing transfer. */
+    fun toggleSendPause() {
+        val state = synchronized(lock) { sendState } ?: return
+        if (state.paused) resumeSend() else pauseSend()
+    }
+
+    private fun updatePausedProgress(state: SendState, paused: Boolean) {
+        val current = synchronized(lock) {
+            progressByDirection[FileTransferDirection.Send]?.takeIf { it.transferId == state.id }
+        } ?: return
+        val updated = current.copy(paused = paused)
+        setProgress(updated)
+        emitEvent(FileTransferEvent.Progress(updated))
+    }
+
     /** Accepts [transferId] if it is still the pending host offer. */
     fun acceptOffer(transferId: UUID) {
         commands.trySend(EngineCommand.AcceptOffer(transferId))
@@ -353,6 +391,13 @@ class FileTransferEngine(
                     state.errorMessage?.let { error ->
                         return failSend(state, error, sendCancel = false)
                     }
+                    while (state.paused) {
+                        currentCoroutineContext().ensureActive()
+                        state.errorMessage?.let { error ->
+                            return failSend(state, error, sendCancel = false)
+                        }
+                        withTimeoutOrNull(200L) { state.resumeSignal.receive() }
+                    }
                     val toRead = minOf(buffer.size.toLong(), state.size - offset).toInt()
                     val read = try {
                         stream.read(buffer, 0, toRead)
@@ -484,6 +529,7 @@ class FileTransferEngine(
             bytesTransferred = bytes,
             totalBytes = state.size,
             resumed = state.resumed,
+            paused = state.paused,
         )
         if (state.clipboardGroup == null) {
             setProgress(progress)
@@ -1218,6 +1264,11 @@ class FileTransferEngine(
 
         @Volatile
         var cancelRequested: Boolean = false
+
+        @Volatile
+        var paused: Boolean = false
+
+        val resumeSignal = Channel<Unit>(Channel.CONFLATED)
 
         var lastPreparingBytes: Long = -1L
     }

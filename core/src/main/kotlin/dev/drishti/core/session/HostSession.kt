@@ -515,6 +515,13 @@ class HostSession(
                     state.errorMessage?.let { error ->
                         return FileTransferOutcome.fail(error)
                     }
+                    while (state.paused) {
+                        currentCoroutineContext().ensureActive()
+                        state.errorMessage?.let { error ->
+                            return FileTransferOutcome.fail(error)
+                        }
+                        withTimeoutOrNull(200L) { state.resumeSignal.receive() }
+                    }
                     val toRead = minOf(buffer.size.toLong(), state.size - offset).toInt()
                     val read = try {
                         stream.read(buffer, 0, toRead)
@@ -608,6 +615,21 @@ class HostSession(
                 }
             }
         }
+    }
+
+    /** Pauses the active outgoing host file transfer between chunks. */
+    fun pauseOutgoingFile(): Boolean {
+        val state = synchronized(outgoingLock) { outgoingFile } ?: return false
+        state.paused = true
+        return true
+    }
+
+    /** Resumes the paused outgoing host file transfer. */
+    fun resumeOutgoingFile(): Boolean {
+        val state = synchronized(outgoingLock) { outgoingFile } ?: return false
+        state.paused = false
+        state.resumeSignal.trySend(Unit)
+        return true
     }
 
     /** Aborts the session immediately. */
@@ -793,6 +815,11 @@ class HostSession(
 
         @Volatile
         var lastPreparingBytes: Long = -1L
+
+        @Volatile
+        var paused: Boolean = false
+
+        val resumeSignal = Channel<Unit>(Channel.CONFLATED)
     }
 
     private data class OutgoingAccepted(
