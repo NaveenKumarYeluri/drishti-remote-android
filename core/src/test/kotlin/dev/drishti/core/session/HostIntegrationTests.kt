@@ -5,11 +5,18 @@ import dev.drishti.core.crypto.SrpVerifier
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
+import dev.drishti.core.protocol.FileTransferRules
 import dev.drishti.core.protocol.VideoFramePacket
+import dev.drishti.core.transfer.FileTransferEngine
+import dev.drishti.core.transfer.LocalFileReceiveTargets
+import dev.drishti.core.transfer.LocalFileSource
 import dev.drishti.core.transport.HostTcpServer
 import dev.drishti.core.transport.TcpTransport
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.TransportKind
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -107,6 +114,7 @@ class HostIntegrationTests {
         clipboardText: String? = "host initial",
         clipboardImagePng: ByteArray? = null,
         unattendedVerifier: SrpVerifier? = null,
+        fileReceiver: HostFileReceiveSink? = null,
     ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
@@ -136,6 +144,7 @@ class HostIntegrationTests {
                     displays = displays,
                     input = input,
                     clipboard = clipboard,
+                    fileReceiver = fileReceiver,
                     onChat = { chats += it },
                 )
                 hostSession.complete(session)
@@ -528,6 +537,103 @@ class HostIntegrationTests {
             assertEquals("Pixel", hostResult.controllerName)
         } finally {
             declinedFixture.close()
+        }
+    }
+
+    @Test
+    fun hostReceivesResumableControllerFileAndRejectsViewOnly(): Unit = runBlocking {
+        val receiveDir = Files.createTempDirectory("drishti-host-receive").toFile()
+        val sourceDir = Files.createTempDirectory("drishti-host-source").toFile()
+        try {
+            val targets = LocalFileReceiveTargets(receiveDir)
+            val fixture = startHost(
+                clipboardText = null,
+                fileReceiver = HostFileReceiveSink { name, resumeKey, expected ->
+                    targets.create(name, resumeKey, expected)
+                },
+            )
+            val payload = ByteArray(160 * 1024) { index -> ((index * 17) % 251).toByte() }
+            val resumeKey = FileTransferRules.computeResumeKey(payload.inputStream())
+            val partialDir = File(receiveDir, FileTransferRules.PARTIAL_DIRECTORY_NAME)
+            partialDir.mkdirs()
+            val partial = File(partialDir, "$resumeKey.part")
+            partial.writeBytes(payload.copyOfRange(0, 64 * 1024))
+            try {
+                val result = connect(fixture)
+                assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+                val session = assertNotNull(result.session)
+                assertTrue(session.info.supportsFileTransfer)
+
+                val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val engine = FileTransferEngine.forSession(
+                    session = session,
+                    createReceiveTarget = { _, _, _ -> null },
+                    scope = engineScope,
+                    responseTimeoutMs = 5_000,
+                )
+                try {
+                    val source = File(sourceDir, "report.bin").apply { writeBytes(payload) }
+                    val outcome = engine.send(LocalFileSource(source))
+                    assertTrue(outcome.success, outcome.errorMessage)
+                    assertEquals("report.bin", outcome.savedFileName)
+                    assertTrue(outcome.resumed)
+                    val saved = File(receiveDir, "report.bin")
+                    assertTrue(saved.isFile)
+                    assertContentEquals(payload, saved.readBytes())
+                    assertFalse(partial.exists())
+                } finally {
+                    engine.close()
+                    engineScope.cancel()
+                }
+
+                session.disconnect()
+                withTimeout(5_000) { fixture.hostEnd.await() }
+            } finally {
+                fixture.close()
+            }
+
+            val viewOnlyFixture = startHost(
+                clipboardText = null,
+                fileReceiver = HostFileReceiveSink { name, resumeKey, expected ->
+                    LocalFileReceiveTargets(receiveDir).create(name, resumeKey, expected)
+                },
+            )
+            try {
+                val result = connect(viewOnlyFixture, viewOnly = true)
+                assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+                val session = assertNotNull(result.session)
+                assertFalse(session.info.supportsFileTransfer)
+                val controls = CopyOnWriteArrayList<ControlMessage>()
+                val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val collector = collectorScope.launch { session.controlMessages.collect { controls += it } }
+                delay(100)
+                session.sendControl(
+                    ControlMessage(
+                        type = ControlTypes.FILE_START,
+                        transferId = UUID.randomUUID().toString(),
+                        fileName = "blocked.txt",
+                        fileSize = 1L,
+                    ),
+                )
+                withTimeout(5_000) {
+                    while (controls.none { it.type == ControlTypes.FILE_ERROR }) {
+                        delay(20)
+                    }
+                }
+                assertEquals(
+                    "File transfer is disabled in view-only sessions.",
+                    controls.first { it.type == ControlTypes.FILE_ERROR }.message,
+                )
+                collector.cancel()
+                collectorScope.cancel()
+                session.disconnect()
+                withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
+            } finally {
+                viewOnlyFixture.close()
+            }
+        } finally {
+            receiveDir.deleteRecursively()
+            sourceDir.deleteRecursively()
         }
     }
 

@@ -6,9 +6,14 @@ import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
+import dev.drishti.core.protocol.FileChunkPacket
+import dev.drishti.core.protocol.FileTransferRules
 import dev.drishti.core.protocol.SessionPacket
+import dev.drishti.core.transfer.FileTransferTarget
 import dev.drishti.core.transport.TransportKind
 import java.io.IOException
+import java.io.OutputStream
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -71,14 +76,28 @@ interface HostClipboardSink {
     fun writeImagePng(png: ByteArray) {}
 }
 
+/** Platform receive-folder bridge for controller -> host file transfers. */
+fun interface HostFileReceiveSink {
+    /**
+     * Creates a receive target for [fileName] (already sanitized), optional SHA-256 [resumeKey]
+     * and expected size. Returns null when the file cannot be created.
+     */
+    fun createReceiveTarget(
+        fileName: String,
+        resumeKey: String?,
+        expectedSize: Long,
+    ): FileTransferTarget?
+}
+
 /** Result of a host session loop, reported after the session ends. */
 data class HostSessionEnd(val reason: String, val durationMs: Long)
 
 /**
  * Host-side encrypted session after [HostHandshake] approval: handles the controller `hello`,
- * sends `session_info`, serves control/input traffic and forwards outbound JPEG video frames.
- * Plain-text and PNG image host clipboard sync is supported when not view-only; copied-file
- * clipboard batches, file transfer and host audio are not offered by the Android host yet.
+ * sends `session_info`, serves control/input traffic, forwards outbound JPEG video frames and
+ * receives controller file transfers when a [HostFileReceiveSink] is configured. Plain-text and
+ * PNG image host clipboard sync is supported when not view-only; copied-file clipboard batches,
+ * host-initiated file sends and host audio are not offered by the Android host yet.
  */
 class HostSession(
     private val secure: SecureSession,
@@ -90,6 +109,7 @@ class HostSession(
     val displays: List<DisplayInfo>,
     private val input: HostInputSink = object : HostInputSink {},
     private val clipboard: HostClipboardSink = object : HostClipboardSink {},
+    private val fileReceiver: HostFileReceiveSink? = null,
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
 ) {
@@ -101,6 +121,8 @@ class HostSession(
 
     @Volatile
     private var clipboardAppliedAtNanos: Long = 0L
+
+    private var incomingFile: IncomingFile? = null
 
     private val _streamConfig = MutableStateFlow(HostStreamConfig())
     val streamConfig: StateFlow<HostStreamConfig> = _streamConfig.asStateFlow()
@@ -138,7 +160,7 @@ class HostSession(
                     displays = displays,
                     viewOnly = viewOnly,
                     supportsClipboard = !viewOnly,
-                    supportsFileTransfer = false,
+                    supportsFileTransfer = !viewOnly && fileReceiver != null,
                     supportsAudio = false,
                 ),
             )
@@ -176,7 +198,12 @@ class HostSession(
                         }
                     }
 
-                    is SessionPacket.FileChunk -> Unit
+                    is SessionPacket.FileChunk -> {
+                        if (!viewOnly) {
+                            handleFileChunk(packet.chunk)
+                        }
+                    }
+
                     is SessionPacket.Video -> Unit
                     is SessionPacket.Audio -> Unit
                 }
@@ -324,15 +351,11 @@ class HostSession(
                 }
             }
 
-            ControlTypes.FILE_START -> {
-                sendControl(
-                    ControlMessage(
-                        type = ControlTypes.FILE_ERROR,
-                        transferId = message.transferId,
-                        message = "File transfer is not available on this Android host.",
-                    ),
-                )
-            }
+            ControlTypes.FILE_START -> handleFileStart(message)
+
+            ControlTypes.FILE_COMPLETE -> handleFileComplete(message)
+
+            ControlTypes.FILE_CANCEL -> handleFileCancel(message)
 
             ControlTypes.DISCONNECT -> {
                 try {
@@ -348,11 +371,240 @@ class HostSession(
         return null
     }
 
+    private data class IncomingFile(
+        val transferId: UUID,
+        val fileName: String,
+        val size: Long,
+        val target: FileTransferTarget,
+        val stream: OutputStream,
+        var received: Long,
+    )
+
     private data class ClipboardSnapshot(
         val signature: String,
         val text: String? = null,
         val imagePng: ByteArray? = null,
     )
+
+    private fun parseTransferId(raw: String?): UUID? {
+        if (raw.isNullOrBlank()) {
+            return null
+        }
+        return try {
+            val id = UUID.fromString(raw.trim())
+            if (id.mostSignificantBits == 0L && id.leastSignificantBits == 0L) null else id
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun handleFileStart(message: ControlMessage) {
+        val transferId = parseTransferId(message.transferId) ?: return
+        if (viewOnly) {
+            sendFileError(transferId, "File transfer is disabled in view-only sessions.")
+            return
+        }
+        val receiver = fileReceiver
+        if (receiver == null) {
+            sendFileError(transferId, "File transfer is not available on this Android host.")
+            return
+        }
+        if (incomingFile != null) {
+            sendFileError(transferId, "Another file transfer is already in progress on the host.")
+            return
+        }
+        val size = message.fileSize
+        if (size == null || size < 0L || size > FileTransferRules.MAX_FILE_SIZE) {
+            sendFileError(transferId, "The file size is not supported (maximum 2 GB).")
+            return
+        }
+        val safeName = FileTransferRules.sanitizeFileName(message.fileName)
+        if (safeName.isEmpty()) {
+            sendFileError(transferId, "The file name is not valid.")
+            return
+        }
+        var resumeKey: String? = null
+        if (!message.resumeKey.isNullOrEmpty()) {
+            val normalized = FileTransferRules.tryValidateResumeKey(message.resumeKey)
+            if (normalized == null) {
+                sendFileError(transferId, "The resume key is not valid.")
+                return
+            }
+            resumeKey = normalized
+        }
+        if (!message.clipboardGroup.isNullOrEmpty()) {
+            sendFileError(transferId, "Clipboard file sync is not available on this Android host.")
+            return
+        }
+
+        val target = try {
+            receiver.createReceiveTarget(safeName, resumeKey, size)
+        } catch (_: Exception) {
+            null
+        }
+        if (target == null) {
+            sendFileError(transferId, "The host could not create the file in its receive folder.")
+            return
+        }
+        val offset = target.resumeOffset
+        if (offset < 0L || offset > size) {
+            try {
+                target.abort(false)
+            } catch (_: Exception) {
+                // ignored
+            }
+            sendFileError(transferId, "The host could not create the file in its receive folder.")
+            return
+        }
+        val stream = try {
+            target.open()
+        } catch (_: Exception) {
+            try {
+                target.abort(false)
+            } catch (_: Exception) {
+                // ignored
+            }
+            sendFileError(transferId, "The host could not create the file in its receive folder.")
+            return
+        }
+        val displayName = target.fileName.ifBlank { safeName }
+        incomingFile = IncomingFile(
+            transferId = transferId,
+            fileName = displayName,
+            size = size,
+            target = target,
+            stream = stream,
+            received = offset,
+        )
+        sendControl(
+            ControlMessage(
+                type = ControlTypes.FILE_ACCEPT,
+                transferId = transferId.toString(),
+                fileName = displayName,
+                resumeOffset = offset,
+            ),
+        )
+    }
+
+    private suspend fun handleFileChunk(chunk: FileChunkPacket) {
+        val incoming = incomingFile ?: return
+        if (incoming.transferId != chunk.transferId) {
+            return
+        }
+        if (chunk.offset != incoming.received) {
+            failIncomingFile(incoming, "The file data arrived out of order.")
+            return
+        }
+        if (incoming.received + chunk.data.size > incoming.size) {
+            failIncomingFile(incoming, "The file was larger than announced.")
+            return
+        }
+        try {
+            incoming.stream.write(chunk.data)
+            incoming.received += chunk.data.size
+        } catch (_: Exception) {
+            failIncomingFile(incoming, "The host could not write the file.")
+        }
+    }
+
+    private suspend fun handleFileComplete(message: ControlMessage) {
+        val transferId = parseTransferId(message.transferId) ?: return
+        val incoming = incomingFile ?: return
+        if (incoming.transferId != transferId) {
+            return
+        }
+        if (incoming.received != incoming.size) {
+            failIncomingFile(incoming, "The file size did not match the announcement.")
+            return
+        }
+        val finalName = try {
+            incoming.target.commit().ifBlank { incoming.fileName }
+        } catch (_: Exception) {
+            failIncomingFile(incoming, "The host could not finish writing the file.")
+            return
+        }
+        if (incomingFile === incoming) {
+            incomingFile = null
+        }
+        sendControl(
+            ControlMessage(
+                type = ControlTypes.FILE_DONE,
+                transferId = transferId.toString(),
+                fileName = finalName,
+                fileSize = incoming.size,
+            ),
+        )
+    }
+
+    private suspend fun handleFileCancel(message: ControlMessage) {
+        val transferId = parseTransferId(message.transferId) ?: return
+        val incoming = incomingFile ?: return
+        if (incoming.transferId != transferId) {
+            return
+        }
+        incomingFile = null
+        try {
+            incoming.stream.close()
+        } catch (_: Exception) {
+            // ignored
+        }
+        try {
+            incoming.target.abort(preservePartial = true)
+        } catch (_: Exception) {
+            // ignored
+        }
+    }
+
+    private suspend fun failIncomingFile(incoming: IncomingFile, error: String) {
+        if (incomingFile === incoming) {
+            incomingFile = null
+        }
+        try {
+            incoming.stream.close()
+        } catch (_: Exception) {
+            // ignored
+        }
+        try {
+            incoming.target.abort(preservePartial = false)
+        } catch (_: Exception) {
+            // ignored
+        }
+        sendFileError(incoming.transferId, error)
+    }
+
+    private suspend fun sendFileError(transferId: UUID, error: String) {
+        try {
+            sendControl(
+                ControlMessage(
+                    type = ControlTypes.FILE_ERROR,
+                    transferId = transferId.toString(),
+                    message = error,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort; the receive loop notices transport failures.
+        }
+    }
+
+    private fun cleanupIncomingFile(preservePartial: Boolean) {
+        val incoming = incomingFile
+        incomingFile = null
+        if (incoming == null) {
+            return
+        }
+        try {
+            incoming.stream.close()
+        } catch (_: Exception) {
+            // ignored
+        }
+        try {
+            incoming.target.abort(preservePartial)
+        } catch (_: Exception) {
+            // ignored
+        }
+    }
 
     private fun truncateClipboardText(text: String): String =
         if (text.length > MAX_CLIPBOARD_CHARS) text.substring(0, MAX_CLIPBOARD_CHARS) else text
@@ -466,6 +718,7 @@ class HostSession(
     }
 
     private fun finish(reason: String): HostSessionEnd {
+        cleanupIncomingFile(preservePartial = true)
         if (closed.compareAndSet(false, true)) {
             try {
                 secure.dispose()
