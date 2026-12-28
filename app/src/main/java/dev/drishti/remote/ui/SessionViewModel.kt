@@ -877,6 +877,14 @@ class SessionViewModel(
         val connectedLabel = if (isP2P) "Direct P2P \u2022 ${request.targetText}" else label
         val startedAt = System.currentTimeMillis()
         active = ActiveConnection(session, request, info, startedAt, connectedLabel, transportKind)
+        ControllerSessionHolder.current = HeldControllerSession(
+            session = session,
+            request = request,
+            info = info,
+            startedAt = startedAt,
+            targetLabel = connectedLabel,
+            transportKind = transportKind,
+        )
         streamStats = StreamStats()
         framesReceived = 0L
         bytesReceived = 0L
@@ -1174,6 +1182,10 @@ class SessionViewModel(
         if (current.session !== session) {
             return
         }
+        val held = ControllerSessionHolder.current
+        if (held?.session === session) {
+            ControllerSessionHolder.current = null
+        }
         active = null
         _activeSession.value = null
         recordingManager.endSession()
@@ -1235,12 +1247,60 @@ class SessionViewModel(
         audioController.dispose()
         stopTransferEngine()
         stopInputSender()
-        active?.session?.close()
+        // Do not close a live controller session when only the Activity/ViewModel is destroyed:
+        // the process-wide holder lets a recreated Activity reattach to the same connection.
+        // Session completion/disconnect always clears the holder in handleClosed.
         active = null
         _activeSession.value = null
         lastRequest = null
         clearMedia()
         super.onCleared()
+    }
+
+    private fun reattachHeldSession() {
+        val held = ControllerSessionHolder.current ?: return
+        val session = held.session
+        if (session.isClosed) {
+            if (ControllerSessionHolder.current?.session === session) {
+                ControllerSessionHolder.current = null
+            }
+            val closed = session.state.value as? ControllerConnectionState.Closed
+            lastRequest = held.request
+            _uiState.value = SessionUiState.Closed(
+                info = held.info,
+                route = held.request.route,
+                targetLabel = held.targetLabel,
+                reason = closed?.reason ?: ControllerCloseReasons.CONNECTION_LOST,
+                transportKind = held.transportKind,
+            )
+            return
+        }
+        active = ActiveConnection(
+            session = session,
+            request = held.request,
+            info = held.info,
+            startedAt = held.startedAt,
+            targetLabel = held.targetLabel,
+            transportKind = held.transportKind,
+        )
+        lastRequest = held.request
+        _activeSession.value = session
+        clearMedia()
+        _uiState.value = SessionUiState.Connected(
+            info = held.info,
+            route = held.request.route,
+            targetLabel = held.targetLabel,
+            startedAt = held.startedAt,
+            transportKind = held.transportKind,
+        )
+        audioController.onConnected(held.info.supportsAudio)
+        startInputSender(session)
+        startTransferEngine(session)
+        startWatch(session)
+    }
+
+    init {
+        reattachHeldSession()
     }
 
     private data class ActiveConnection(
