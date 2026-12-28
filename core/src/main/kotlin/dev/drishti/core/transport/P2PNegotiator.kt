@@ -9,9 +9,12 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.PortUnreachableException
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.StandardProtocolFamily
 import java.nio.ByteBuffer
+import java.nio.channels.DatagramChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -21,8 +24,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -75,15 +81,20 @@ suspend fun upgradeHostRelayToP2P(
  */
 internal object P2PNegotiator {
     private const val PREFIX = "drishti-p2p:"
-    private const val PROTOCOL_VERSION = 1
+    private const val PROTOCOL_VERSION = 2
+    private const val LEGACY_PROTOCOL_VERSION = 1
     private const val PROBE_INTERVAL_MS = 70L
     private const val ABORT_CONFIRM_MS = 600L
     private const val SUCCESS_GRACE_MS = 35L
     private const val MAX_CANDIDATES = 8
-    private const val PROBE_PACKET_SIZE = 13
+    private const val MAX_PEER_SOCKET_ID = 15
+    private const val SOCKETS_PER_FAMILY = 2
+    private const val LEGACY_PROBE_PACKET_SIZE = 13
+    private const val PROBE_PACKET_SIZE = 15
     private const val PROBE_OPCODE = 'P'.code.toByte()
     private const val ACK_OPCODE = 'A'.code.toByte()
-    private val probeMagic = "DRP1".toByteArray(Charsets.US_ASCII)
+    private val legacyProbeMagic = "DRP1".toByteArray(Charsets.US_ASCII)
+    private val probeMagic = "DRP2".toByteArray(Charsets.US_ASCII)
     private val secureRandom = SecureRandom()
     private val json = Json {
         encodeDefaults = false
@@ -156,6 +167,15 @@ internal object P2PNegotiator {
         }
     }
 
+    private class CandidateSocket(
+        val id: Int,
+        val socket: DatagramSocket,
+        val family: Int,
+        val reflector: InetSocketAddress,
+    ) {
+        var publicEndpoint: InetSocketAddress? = null
+    }
+
     private suspend fun negotiateCore(
         relay: Transport,
         isHost: Boolean,
@@ -166,16 +186,49 @@ internal object P2PNegotiator {
         relayClosed: AtomicBoolean,
     ): UdpTransport? {
         val deadline = System.currentTimeMillis() + totalMs
-        var socket: DatagramSocket? = null
+        val reflectors = resolveReflectors(relayHost)
+        if (reflectors.isEmpty()) return null
+        val ownedSockets = ArrayList<CandidateSocket>()
         try {
-            val reflector = resolveIPv4(relayHost) ?: return null
-            socket = openSocket()
-            val activeSocket = socket ?: return null
-            val localPort = activeSocket.localPort
+            var nextId = 0
+            for (family in listOf(4, 6)) {
+                val reflector = reflectors.firstOrNull { familyOf(it) == family } ?: continue
+                repeat(SOCKETS_PER_FAMILY) {
+                    val socket = try {
+                        openSocket(family)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (socket != null) {
+                        ownedSockets.add(
+                            CandidateSocket(
+                                id = nextId++,
+                                socket = socket,
+                                family = family,
+                                reflector = InetSocketAddress(reflector, udpReflectorPort),
+                            ),
+                        )
+                    }
+                }
+            }
+            if (ownedSockets.isEmpty()) return null
+
             val reflectBudget = (totalMs * 0.25).toInt().coerceIn(80, 800)
-            val publicEndpoint = reflect(activeSocket, reflector, udpReflectorPort, reflectBudget)
+            coroutineScope {
+                ownedSockets.map { candidate ->
+                    async {
+                        candidate.publicEndpoint = reflect(
+                            candidate.socket,
+                            candidate.reflector.address,
+                            candidate.reflector.port,
+                            reflectBudget,
+                        )
+                    }
+                }.awaitAll()
+            }
+
             val ownNonce = ByteArray(16).also { secureRandom.nextBytes(it) }
-            val ownCandidates = buildCandidates(publicEndpoint, localPort)
+            val ownCandidates = buildCandidates(ownedSockets)
             val ownOffer = P2PMessage(
                 type = "offer",
                 version = PROTOCOL_VERSION,
@@ -217,21 +270,61 @@ internal object P2PNegotiator {
                 return null
             }
 
+            val offer = peerOffer ?: return null
+            val useV2 = (offer.version ?: LEGACY_PROTOCOL_VERSION) >= PROTOCOL_VERSION
+            val activeSockets: List<CandidateSocket>
+            if (useV2) {
+                activeSockets = ownedSockets.toList()
+            } else {
+                // Older peers use DRP1 probes and one socket. Prefer IPv4 for legacy interop.
+                val primary = ownedSockets.firstOrNull { it.family == 4 } ?: ownedSockets.first()
+                ownedSockets.filter { it !== primary }.forEach { closeQuietly(it.socket) }
+                ownedSockets.removeAll { it !== primary }
+                activeSockets = listOf(primary)
+            }
+            val socketById = activeSockets.associateBy { it.id }
+
             val hostNonce = if (isHost) ownNonce else peerNonce
             val controllerNonce = if (isHost) peerNonce else ownNonce
             val sessionToken = deriveToken(hostNonce, controllerNonce)
-            val probePacket = buildProbePacket(PROBE_OPCODE, sessionToken)
-            val ackPacket = buildProbePacket(ACK_OPCODE, sessionToken)
+            val legacyProbePacket = buildLegacyProbePacket(PROBE_OPCODE, sessionToken)
+            val legacyAckPacket = buildLegacyProbePacket(ACK_OPCODE, sessionToken)
+            val v2ProbePackets = activeSockets.associate { it.id to buildProbePacket(PROBE_OPCODE, sessionToken, it.id) }
+            val v2AckPackets = activeSockets.associate { it.id to buildProbePacket(ACK_OPCODE, sessionToken, it.id) }
             val receiveBuffer = ByteArray(512)
 
             var localReady = false
-            var sentCommit = false
+            var legacySentCommit = false
             var peerCommitted = false
+            var selectedOwn: Int? = null
+            var selectedPeer: Int? = null
+            var selectedEndpoint: InetSocketAddress? = null
             var committedAt = 0L
-            var peerAddress: InetAddress? = null
-            var peerPort = 0
             var lastProbeAt = 0L
+            var sentCommitOwn: Int? = null
+            var sentCommitPeer: Int? = null
+            var peerCommitOwn: Int? = null
+            var peerCommitPeer: Int? = null
+            val paths = HashMap<Pair<Int, Int>, InetSocketAddress>()
             var success = false
+
+            fun trySelectPair(ownId: Int, peerId: Int, endpoint: InetSocketAddress): Boolean {
+                if (!socketById.containsKey(ownId) || peerId !in 0..MAX_PEER_SOCKET_ID) {
+                    return false
+                }
+                if (selectedOwn != ownId || selectedPeer != peerId) {
+                    selectedOwn = ownId
+                    selectedPeer = peerId
+                    selectedEndpoint = endpoint
+                    localReady = true
+                    sentCommitOwn = null
+                    sentCommitPeer = null
+                    committedAt = 0L
+                } else {
+                    selectedEndpoint = endpoint
+                }
+                return true
+            }
 
             while (System.currentTimeMillis() < deadline && !relayClosed.get()) {
                 currentCoroutineContext().ensureActive()
@@ -242,7 +335,19 @@ internal object P2PNegotiator {
                     val message = result.getOrThrow()
                     when (message.type) {
                         "abort" -> aborted = true
-                        "commit" -> peerCommitted = true
+                        "commit" -> {
+                            if (!useV2) {
+                                peerCommitted = true
+                            } else {
+                                val ps = message.socket
+                                val pp = message.peerSocket
+                                if (ps != null && pp != null && ps in 0..MAX_PEER_SOCKET_ID && pp in 0..MAX_PEER_SOCKET_ID) {
+                                    peerCommitPeer = ps
+                                    peerCommitOwn = pp
+                                    peerCommitted = false
+                                }
+                            }
+                        }
                     }
                 }
                 if (aborted) {
@@ -250,70 +355,159 @@ internal object P2PNegotiator {
                     return null
                 }
 
-                if (localReady && !sentCommit) {
-                    if (!sendRelayText(relay, PREFIX + "{\"type\":\"commit\"}")) {
-                        break
+                if (useV2) {
+                    val currentOwn = selectedOwn
+                    val currentPeer = selectedPeer
+                    if (currentOwn != null && currentPeer != null) {
+                        if (peerCommitOwn == currentOwn && peerCommitPeer == currentPeer) {
+                            peerCommitted = true
+                        } else {
+                            val targetOwn = peerCommitOwn
+                            val targetPeer = peerCommitPeer
+                            if (!isHost && targetOwn != null && targetPeer != null) {
+                                val adopted = paths[targetOwn to targetPeer]
+                                if (adopted != null &&
+                                    (targetOwn != currentOwn || targetPeer != currentPeer) &&
+                                    trySelectPair(targetOwn, targetPeer, adopted)
+                                ) {
+                                    // Both sides picked a different first-ack path simultaneously. The host's
+                                    // committed pair wins; the controller adopts it AFTER confirming it saw
+                                    // the host's probe/ack on that socket and re-commits to converge.
+                                    peerCommitted = true
+                                }
+                            }
+                        }
                     }
-                    sentCommit = true
                 }
-                if (localReady && sentCommit && peerCommitted) {
+
+                if (localReady) {
+                    if (useV2) {
+                        val commitOwn = selectedOwn
+                        val commitPeer = selectedPeer
+                        if (commitOwn != null && commitPeer != null &&
+                            (sentCommitOwn != commitOwn || sentCommitPeer != commitPeer)
+                        ) {
+                            val commit = P2PMessage(type = "commit", socket = commitOwn, peerSocket = commitPeer)
+                            if (!sendRelayText(relay, PREFIX + json.encodeToString(P2PMessage.serializer(), commit))) {
+                                break
+                            }
+                            sentCommitOwn = commitOwn
+                            sentCommitPeer = commitPeer
+                        }
+                    } else if (!legacySentCommit) {
+                        if (!sendRelayText(relay, PREFIX + "{\"type\":\"commit\"}")) {
+                            break
+                        }
+                        legacySentCommit = true
+                    }
+                }
+
+                val sentMatches = if (useV2) {
+                    selectedOwn != null && sentCommitOwn == selectedOwn && sentCommitPeer == selectedPeer
+                } else {
+                    legacySentCommit
+                }
+                if (localReady && sentMatches && peerCommitted) {
                     if (committedAt == 0L) {
                         committedAt = System.currentTimeMillis()
                     } else if (System.currentTimeMillis() - committedAt >= SUCCESS_GRACE_MS) {
                         success = true
                         break
                     }
+                } else {
+                    committedAt = 0L
                 }
 
                 val now = System.currentTimeMillis()
                 if (now - lastProbeAt >= PROBE_INTERVAL_MS) {
                     lastProbeAt = now
-                    for ((address, port) in peerEndpoints) {
-                        try {
-                            activeSocket.send(DatagramPacket(probePacket, probePacket.size, address, port))
-                        } catch (_: IOException) {
-                            // Retry on the next interval.
+                    for (candidate in activeSockets) {
+                        val packet = if (useV2) v2ProbePackets.getValue(candidate.id) else legacyProbePacket
+                        for ((endpointAddress, endpointPort) in peerEndpoints) {
+                            if (familyOf(endpointAddress) != candidate.family) continue
+                            try {
+                                candidate.socket.send(DatagramPacket(packet, packet.size, endpointAddress, endpointPort))
+                            } catch (_: IOException) {
+                                // Retry on the next interval.
+                            }
                         }
                     }
                 }
 
-                try {
-                    activeSocket.soTimeout = 10
-                    while (true) {
-                        val packet = DatagramPacket(receiveBuffer, receiveBuffer.size)
-                        try {
-                            activeSocket.receive(packet)
-                        } catch (_: SocketTimeoutException) {
-                            break
-                        } catch (_: SocketException) {
-                            break
-                        }
-                        val opcode = parseProbePacket(packet.data, packet.length, sessionToken) ?: continue
-                        if (opcode == PROBE_OPCODE) {
+                for (candidate in activeSockets) {
+                    try {
+                        candidate.socket.soTimeout = 10
+                        while (true) {
+                            val packet = DatagramPacket(receiveBuffer, receiveBuffer.size)
                             try {
-                                activeSocket.send(DatagramPacket(ackPacket, ackPacket.size, packet.address, packet.port))
-                            } catch (_: IOException) {
-                                // Peer will keep probing.
+                                candidate.socket.receive(packet)
+                            } catch (_: SocketTimeoutException) {
+                                break
+                            } catch (_: PortUnreachableException) {
+                                continue
+                            } catch (_: SocketException) {
+                                break
                             }
-                        } else if (opcode == ACK_OPCODE) {
-                            localReady = true
-                            peerAddress = packet.address
-                            peerPort = packet.port
+                            val source = InetSocketAddress(packet.address, packet.port)
+                            if (useV2) {
+                                val parsed = parseProbePacketV2(packet.data, packet.length, sessionToken) ?: continue
+                                val opcode = parsed.first
+                                val peerSocketId = parsed.second
+                                paths[candidate.id to peerSocketId] = source
+                                if (opcode == PROBE_OPCODE) {
+                                    val ack = v2AckPackets.getValue(candidate.id)
+                                    try {
+                                        candidate.socket.send(
+                                            DatagramPacket(ack, ack.size, packet.address, packet.port),
+                                        )
+                                    } catch (_: IOException) {
+                                        // Peer will keep probing.
+                                    }
+                                } else if (selectedOwn == null) {
+                                    trySelectPair(candidate.id, peerSocketId, source)
+                                } else if (selectedOwn == candidate.id && selectedPeer == peerSocketId) {
+                                    selectedEndpoint = source
+                                }
+                            } else {
+                                val opcode = parseLegacyProbePacket(packet.data, packet.length, sessionToken) ?: continue
+                                if (opcode == PROBE_OPCODE) {
+                                    try {
+                                        candidate.socket.send(
+                                            DatagramPacket(
+                                                legacyAckPacket,
+                                                legacyAckPacket.size,
+                                                packet.address,
+                                                packet.port,
+                                            ),
+                                        )
+                                    } catch (_: IOException) {
+                                        // Peer will keep probing.
+                                    }
+                                } else {
+                                    localReady = true
+                                    selectedOwn = candidate.id
+                                    selectedEndpoint = source
+                                }
+                            }
                         }
+                    } catch (_: IOException) {
+                        // Transient ICMP errors are ignored.
                     }
-                } catch (_: IOException) {
-                    // Transient ICMP errors are ignored.
                 }
                 delay(10L)
             }
 
-            val selectedAddress = peerAddress
-            if (success && selectedAddress != null && peerPort in 1..65535) {
-                socket = null
+            val winningOwn = selectedOwn
+            val winningEndpoint = selectedEndpoint
+            val winner = if (winningOwn != null) socketById[winningOwn] else null
+            if (success && winner != null && winningEndpoint != null) {
+                ownedSockets.remove(winner)
+                ownedSockets.forEach { closeQuietly(it.socket) }
+                ownedSockets.clear()
                 return UdpTransport(
-                    socket = JavaUdpDatagramSocket(activeSocket),
-                    remoteAddress = selectedAddress,
-                    remotePort = peerPort,
+                    socket = JavaUdpDatagramSocket(winner.socket),
+                    remoteAddress = winningEndpoint.address,
+                    remotePort = winningEndpoint.port,
                     sessionToken = sessionToken,
                 )
             }
@@ -321,13 +515,7 @@ internal object P2PNegotiator {
             abortAndConfirm(relay, messages, relayClosed)
             return null
         } finally {
-            if (socket != null) {
-                try {
-                    socket.close()
-                } catch (_: Exception) {
-                    // ignored
-                }
-            }
+            ownedSockets.forEach { closeQuietly(it.socket) }
         }
     }
 
@@ -361,21 +549,48 @@ internal object P2PNegotiator {
         }
     }
 
-    private fun openSocket(): DatagramSocket {
+    private fun openSocket(family: Int): DatagramSocket {
+        if (family == 6) {
+            val channel = DatagramChannel.open(StandardProtocolFamily.INET6)
+            try {
+                channel.bind(InetSocketAddress(InetAddress.getByName("::"), 0))
+                return channel.socket()
+            } catch (e: Exception) {
+                try {
+                    channel.close()
+                } catch (_: Exception) {
+                    // ignored
+                }
+                throw e
+            }
+        }
         val socket = DatagramSocket(null)
         socket.reuseAddress = false
         socket.bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 0))
         return socket
     }
 
-    private fun resolveIPv4(host: String): Inet4Address? {
+    private fun resolveReflectors(relayHost: String): List<InetAddress> {
         return try {
+            var host = relayHost.trim()
+            if (host.startsWith("[") && host.endsWith("]")) {
+                host = host.substring(1, host.length - 1)
+            }
             InetAddress.getAllByName(host)
-                .firstNotNullOfOrNull { UdpReflection.normalizeIPv4(it) }
+                .mapNotNull { UdpReflection.normalizeAddress(it) }
+                .distinct()
+                .sortedWith(
+                    compareBy<InetAddress>(
+                        { if (it is Inet4Address) 0 else 1 },
+                        { it.hostAddress.orEmpty() },
+                    ),
+                )
         } catch (_: Exception) {
-            null
+            emptyList()
         }
     }
+
+    private fun familyOf(address: InetAddress): Int = if (address is Inet4Address) 4 else 6
 
     private fun reflect(
         socket: DatagramSocket,
@@ -407,6 +622,8 @@ internal object P2PNegotiator {
                     }
                 } catch (_: SocketTimeoutException) {
                     // Send again / keep waiting until the reflection budget expires.
+                } catch (_: PortUnreachableException) {
+                    // Transient ICMP errors from a previous send are ignored.
                 } catch (_: SocketException) {
                     // Transient ICMP errors from a previous send are ignored.
                 }
@@ -417,43 +634,71 @@ internal object P2PNegotiator {
         return null
     }
 
-    private fun buildCandidates(publicEndpoint: InetSocketAddress?, localPort: Int): List<String> {
+    private fun buildCandidates(sockets: List<CandidateSocket>): List<String> {
         val result = ArrayList<String>()
+        val seen = HashSet<String>()
         fun add(address: InetAddress?, port: Int) {
-            val ipv4 = address?.let { UdpReflection.normalizeIPv4(it) } ?: return
-            if (port !in 1..65535 || ipv4.isAnyLocalAddress || ipv4.isMulticastAddress) {
+            val normalized = address?.let { UdpReflection.normalizeAddress(it) } ?: return
+            if (port !in 1..65535) return
+            if (normalized.isAnyLocalAddress ||
+                normalized.isMulticastAddress ||
+                (normalized is Inet6Address && (normalized.isLinkLocalAddress || normalized.hostAddress?.contains('%') == true))
+            ) {
                 return
             }
-            val text = "${ipv4.hostAddress}:$port"
-            if (text !in result && result.size < MAX_CANDIDATES) {
+            val host = normalized.hostAddress ?: return
+            val text = if (normalized is Inet6Address) "[$host]:$port" else "$host:$port"
+            if (seen.add(text) && result.size < MAX_CANDIDATES) {
                 result.add(text)
             }
         }
 
-        if (publicEndpoint != null) {
+        // Public (reflected) endpoints for every candidate socket come first so multiple ports are
+        // preserved even when a host has several local interfaces. Older peers consume the first 8.
+        for (candidate in sockets) {
+            val publicEndpoint = candidate.publicEndpoint ?: continue
             add(publicEndpoint.address, publicEndpoint.port)
         }
-        if (localPort in 1..65535) {
-            try {
-                val interfaces = NetworkInterface.getNetworkInterfaces()
-                while (interfaces != null && interfaces.hasMoreElements()) {
-                    val networkInterface = interfaces.nextElement()
-                    val addresses = networkInterface.inetAddresses
-                    while (addresses.hasMoreElements()) {
-                        val raw = addresses.nextElement()
-                        val ipv4 = UdpReflection.normalizeIPv4(raw) ?: continue
-                        if (!ipv4.isLoopbackAddress &&
-                            !ipv4.isLinkLocalAddress &&
-                            !ipv4.isAnyLocalAddress &&
-                            !ipv4.isMulticastAddress
-                        ) {
-                            add(ipv4, localPort)
-                        }
+
+        val localV4 = localAddresses(ipv4 = true)
+        val localV6 = localAddresses(ipv4 = false)
+        for (candidate in sockets) {
+            val localAddresses = if (candidate.family == 4) localV4 else localV6
+            val port = candidate.socket.localPort
+            for (address in localAddresses) {
+                add(address, port)
+            }
+        }
+        return result
+    }
+
+    private fun localAddresses(ipv4: Boolean): List<InetAddress> {
+        val result = ArrayList<InetAddress>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return result
+            while (interfaces.hasMoreElements()) {
+                val networkInterface = interfaces.nextElement()
+                if (!networkInterface.isUp || networkInterface.isLoopback || networkInterface.isVirtual) continue
+                val addresses = networkInterface.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val raw = addresses.nextElement()
+                    val address = UdpReflection.normalizeAddress(raw) ?: continue
+                    if ((address is Inet4Address) != ipv4) continue
+                    if (address.isLoopbackAddress ||
+                        address.isLinkLocalAddress ||
+                        address.isAnyLocalAddress ||
+                        address.isMulticastAddress ||
+                        address.hostAddress?.contains('%') == true
+                    ) {
+                        continue
+                    }
+                    if (address !in result) {
+                        result.add(address)
                     }
                 }
-            } catch (_: Exception) {
-                // Local candidates are best effort.
             }
+        } catch (_: Exception) {
+            // Local candidates are best effort.
         }
         return result
     }
@@ -464,18 +709,62 @@ internal object P2PNegotiator {
         val seen = HashSet<String>()
         for (candidate in candidates) {
             if (result.size >= MAX_CANDIDATES) break
-            val colon = candidate.lastIndexOf(':')
-            if (colon <= 0 || colon == candidate.lastIndex) continue
-            val host = candidate.substring(0, colon)
-            val port = candidate.substring(colon + 1).toIntOrNull() ?: continue
-            if (port !in 1..65535) continue
-            val address = parseIPv4Literal(host) ?: continue
-            val key = "${address.hostAddress}:$port"
+            val parsed = parseEndpointLiteral(candidate) ?: continue
+            val key = "${parsed.address.hostAddress}:${parsed.port}"
             if (seen.add(key)) {
-                result.add(address to port)
+                result.add(parsed.address to parsed.port)
             }
         }
         return result
+    }
+
+    private fun parseEndpointLiteral(text: String): InetSocketAddress? {
+        val value = text.trim()
+        if (value.isEmpty() || value.length > 64) return null
+        val host: String
+        val portText: String
+        if (value.startsWith("[")) {
+            val close = value.indexOf(']')
+            if (close <= 1 || close + 2 > value.length || value[close + 1] != ':') return null
+            host = value.substring(1, close)
+            portText = value.substring(close + 2)
+        } else {
+            val colon = value.lastIndexOf(':')
+            if (colon <= 0 || colon == value.lastIndex) return null
+            host = value.substring(0, colon)
+            portText = value.substring(colon + 1)
+            if (host.contains(':')) return null
+        }
+        if (portText.isEmpty() || portText.length > 5 || portText.any { !it.isDigit() }) return null
+        val port = portText.toIntOrNull() ?: return null
+        if (port !in 1..65535) return null
+        val address = parseAddressLiteral(host) ?: return null
+        if (address.isAnyLocalAddress ||
+            address.isMulticastAddress ||
+            (address is Inet6Address && (address.isLinkLocalAddress || address.hostAddress?.contains('%') == true))
+        ) {
+            return null
+        }
+        return InetSocketAddress(address, port)
+    }
+
+    private fun parseAddressLiteral(host: String): InetAddress? {
+        if (!host.contains(':')) {
+            return parseIPv4Literal(host)
+        }
+        if (host.isEmpty() || host.length > 45) return null
+        if (host.any { ch ->
+                !(ch.isDigit() || ch in 'a'..'f' || ch in 'A'..'F' || ch == ':' || ch == '.')
+            }
+        ) {
+            return null
+        }
+        return try {
+            val address = InetAddress.getByName(host)
+            if (address is Inet6Address) UdpReflection.normalizeAddress(address) else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun parseIPv4Literal(host: String): Inet4Address? {
@@ -500,22 +789,45 @@ internal object P2PNegotiator {
         return ByteBuffer.wrap(digest.digest()).long
     }
 
-    private fun buildProbePacket(opcode: Byte, token: Long): ByteArray {
-        val packet = ByteArray(PROBE_PACKET_SIZE)
-        probeMagic.copyInto(packet, 0)
+    private fun buildLegacyProbePacket(opcode: Byte, token: Long): ByteArray {
+        val packet = ByteArray(LEGACY_PROBE_PACKET_SIZE)
+        legacyProbeMagic.copyInto(packet, 0)
         packet[4] = opcode
         ByteBuffer.wrap(packet).putLong(5, token)
         return packet
     }
 
-    private fun parseProbePacket(data: ByteArray, length: Int, token: Long): Byte? {
+    private fun buildProbePacket(opcode: Byte, token: Long, socketId: Int): ByteArray {
+        val packet = ByteArray(PROBE_PACKET_SIZE)
+        probeMagic.copyInto(packet, 0)
+        packet[4] = opcode
+        ByteBuffer.wrap(packet).putLong(5, token)
+        packet[13] = ((socketId ushr 8) and 0xFF).toByte()
+        packet[14] = (socketId and 0xFF).toByte()
+        return packet
+    }
+
+    private fun parseLegacyProbePacket(data: ByteArray, length: Int, token: Long): Byte? {
+        if (length != LEGACY_PROBE_PACKET_SIZE) return null
+        for (i in legacyProbeMagic.indices) {
+            if (data[i] != legacyProbeMagic[i]) return null
+        }
+        if (ByteBuffer.wrap(data).getLong(5) != token) return null
+        val opcode = data[4]
+        return if (opcode == PROBE_OPCODE || opcode == ACK_OPCODE) opcode else null
+    }
+
+    private fun parseProbePacketV2(data: ByteArray, length: Int, token: Long): Pair<Byte, Int>? {
         if (length != PROBE_PACKET_SIZE) return null
         for (i in probeMagic.indices) {
             if (data[i] != probeMagic[i]) return null
         }
         if (ByteBuffer.wrap(data).getLong(5) != token) return null
         val opcode = data[4]
-        return if (opcode == PROBE_OPCODE || opcode == ACK_OPCODE) opcode else null
+        if (opcode != PROBE_OPCODE && opcode != ACK_OPCODE) return null
+        val socketId = ((data[13].toInt() and 0xFF) shl 8) or (data[14].toInt() and 0xFF)
+        if (socketId !in 0..MAX_PEER_SOCKET_ID) return null
+        return opcode to socketId
     }
 
     private fun parseRelayMessage(text: String): P2PMessage? {
@@ -525,6 +837,14 @@ internal object P2PNegotiator {
             if (parsed.type !in setOf("offer", "commit", "abort")) null else parsed
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun closeQuietly(socket: DatagramSocket) {
+        try {
+            socket.close()
+        } catch (_: Exception) {
+            // ignored
         }
     }
 
@@ -556,6 +876,8 @@ internal object P2PNegotiator {
         val version: Int? = null,
         val nonce: String? = null,
         val candidates: List<String>? = null,
+        val socket: Int? = null,
+        val peerSocket: Int? = null,
     )
 }
 

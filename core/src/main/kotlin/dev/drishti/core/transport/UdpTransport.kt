@@ -5,6 +5,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.PortUnreachableException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
@@ -53,20 +54,32 @@ internal class JavaUdpDatagramSocket(private val socket: DatagramSocket) : UdpDa
     override fun receive(bufferSize: Int, timeoutMs: Int): UdpDatagram? {
         val buffer = ByteArray(bufferSize)
         val packet = DatagramPacket(buffer, buffer.size)
-        return try {
-            socket.soTimeout = timeoutMs.coerceAtLeast(1)
-            socket.receive(packet)
-            UdpDatagram(
-                data = buffer.copyOf(packet.length),
-                address = packet.address,
-                port = packet.port,
-            )
-        } catch (_: SocketTimeoutException) {
-            null
-        } catch (_: SocketException) {
-            null
-        } catch (_: IOException) {
-            null
+        val deadline = System.nanoTime() + timeoutMs.coerceAtLeast(1).toLong() * 1_000_000L
+        while (true) {
+            val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0) {
+                return null
+            }
+            packet.setLength(buffer.size)
+            try {
+                socket.soTimeout = remainingMs.toInt().coerceAtLeast(1)
+                socket.receive(packet)
+                return UdpDatagram(
+                    data = buffer.copyOf(packet.length),
+                    address = packet.address,
+                    port = packet.port,
+                )
+            } catch (_: PortUnreachableException) {
+                // A stale ICMP port-unreachable from an earlier probe on Windows/Android must not
+                // tear down a live UDP socket; keep waiting until the receive deadline.
+                if (socket.isClosed) return null
+            } catch (_: SocketTimeoutException) {
+                return null
+            } catch (_: SocketException) {
+                return null
+            } catch (_: IOException) {
+                return null
+            }
         }
     }
 
@@ -80,8 +93,8 @@ internal class JavaUdpDatagramSocket(private val socket: DatagramSocket) : UdpDa
 }
 
 /**
- * Reliable, ordered, payload-agnostic frame transport over one IPv4 UDP socket. Matches the
- * Windows `UdpTransport` wire format (`DRU1`): fragmentation, 128-fragment sliding window with
+ * Reliable, ordered, payload-agnostic frame transport over one UDP socket (IPv4 or IPv6). Matches
+ * the Windows `UdpTransport` wire format (`DRU1`): fragmentation, 128-fragment sliding window with
  * cumulative + 128-bit SACK ACKs, retransmission with backoff, strict messageId delivery,
  * keepalives and idle timeout. Session packets are already end-to-end encrypted by SecureSession.
  */

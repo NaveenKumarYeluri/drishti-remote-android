@@ -38,6 +38,16 @@ class UdpReflectionTests {
     }
 
     @Test
+    fun responseRoundTripsIPv6ObservedEndpoint() {
+        val nonce = ByteArray(UdpReflection.NONCE_SIZE).also { java.util.Random(7).nextBytes(it) }
+        val address = InetAddress.getByName("2001:db8::9")
+        val response = UdpReflection.buildResponse(nonce, address, 51234)
+        assertEquals(UdpReflection.IPV6_RESPONSE_SIZE, response.size)
+        val endpoint = UdpReflection.tryParseResponse(response, nonce)
+        assertEquals(InetSocketAddress(address, 51234), endpoint)
+    }
+
+    @Test
     fun malformedOrWrongNonceIsRejected() {
         val nonce = ByteArray(UdpReflection.NONCE_SIZE)
         val request = UdpReflection.buildRequest(nonce)
@@ -48,6 +58,10 @@ class UdpReflectionTests {
         val wrongNonce = nonce.copyOf().also { it[0] = 1 }
         assertNull(UdpReflection.tryParseResponse(response, wrongNonce))
         assertNull(UdpReflection.tryParseResponse(response.copyOf(response.size - 1), nonce))
+
+        val ipv6 = UdpReflection.buildResponse(nonce, InetAddress.getByName("::1"), 4321)
+        assertNull(UdpReflection.tryParseResponse(ipv6, wrongNonce))
+        assertNull(UdpReflection.tryParseResponse(ipv6.copyOf(ipv6.size - 1), nonce))
     }
 
     @Test
@@ -60,7 +74,7 @@ class UdpReflectionTests {
             UdpReflection.buildResponse(ByteArray(16), InetAddress.getByName("127.0.0.1"), 0)
         }
         assertFailsWith<IllegalArgumentException> {
-            UdpReflection.buildResponse(ByteArray(16), InetAddress.getByName("::1"), 1000)
+            UdpReflection.buildResponse(ByteArray(16), InetAddress.getByName("::"), 1000)
         }
     }
 

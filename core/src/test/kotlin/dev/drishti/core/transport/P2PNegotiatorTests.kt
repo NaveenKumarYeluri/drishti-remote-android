@@ -6,6 +6,10 @@ import java.io.Closeable
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.StandardProtocolFamily
+import java.nio.channels.DatagramChannel
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -141,6 +145,106 @@ class P2PNegotiatorTests {
         }
     }
 
+    @Test
+    fun loopbackHolePunchUsesMultipleCandidatePortsAndUpgrades(): Unit = runBlocking {
+        withTimeout(15_000) {
+            val reflector = createReflector(4) ?: return@withTimeout
+            val (clientRelay, hostRelay) = tcpPair()
+            try {
+                coroutineScope {
+                    val clientResult = async(Dispatchers.IO) {
+                        P2PNegotiator.tryUpgradeAsync(
+                            relay = clientRelay,
+                            isHost = false,
+                            relayHost = "127.0.0.1",
+                            udpReflectorPort = reflector.port,
+                            timeoutMs = 2500,
+                        )
+                    }
+                    val hostResult = async(Dispatchers.IO) {
+                        P2PNegotiator.tryUpgradeAsync(
+                            relay = hostRelay,
+                            isHost = true,
+                            relayHost = "127.0.0.1",
+                            udpReflectorPort = reflector.port,
+                            timeoutMs = 2500,
+                        )
+                    }
+                    val client = clientResult.await()
+                    val host = hostResult.await()
+                    assertTrue(client.upgraded, "Client should upgrade to UDP")
+                    assertTrue(host.upgraded, "Host should upgrade to UDP")
+                    assertEquals(TransportKind.DirectUdp, client.transport.kind)
+                    assertEquals(TransportKind.DirectUdp, host.transport.kind)
+                    assertTrue(
+                        reflector.clientPorts.size >= 2,
+                        "Expected multiple UDP candidate ports, saw ${reflector.clientPorts.size}",
+                    )
+
+                    client.transport.sendText("multi-port-p2p")
+                    val frame = assertIs<TransportFrame.Text>(withTimeout(3_000) { host.transport.receive() })
+                    assertEquals("multi-port-p2p", frame.value)
+                    client.transport.close()
+                    host.transport.close()
+                }
+            } finally {
+                clientRelay.close()
+                hostRelay.close()
+                reflector.close()
+            }
+        }
+    }
+
+    @Test
+    fun loopbackHolePunchOverIPv6UpgradesToDirectUdp(): Unit = runBlocking {
+        withTimeout(15_000) {
+            val reflector = createReflector(6) ?: return@withTimeout
+            val (clientRelay, hostRelay) = tcpPair()
+            try {
+                coroutineScope {
+                    val clientResult = async(Dispatchers.IO) {
+                        P2PNegotiator.tryUpgradeAsync(
+                            relay = clientRelay,
+                            isHost = false,
+                            relayHost = "[::1]",
+                            udpReflectorPort = reflector.port,
+                            timeoutMs = 2500,
+                        )
+                    }
+                    val hostResult = async(Dispatchers.IO) {
+                        P2PNegotiator.tryUpgradeAsync(
+                            relay = hostRelay,
+                            isHost = true,
+                            relayHost = "[::1]",
+                            udpReflectorPort = reflector.port,
+                            timeoutMs = 2500,
+                        )
+                    }
+                    val client = clientResult.await()
+                    val host = hostResult.await()
+                    assertTrue(client.upgraded, "Client should upgrade over IPv6")
+                    assertTrue(host.upgraded, "Host should upgrade over IPv6")
+                    assertEquals(TransportKind.DirectUdp, client.transport.kind)
+                    assertEquals(TransportKind.DirectUdp, host.transport.kind)
+                    assertTrue(
+                        reflector.clientPorts.size >= 2,
+                        "Expected multiple IPv6 candidate ports, saw ${reflector.clientPorts.size}",
+                    )
+
+                    client.transport.sendText("ipv6-p2p")
+                    val frame = assertIs<TransportFrame.Text>(withTimeout(3_000) { host.transport.receive() })
+                    assertEquals("ipv6-p2p", frame.value)
+                    client.transport.close()
+                    host.transport.close()
+                }
+            } finally {
+                clientRelay.close()
+                hostRelay.close()
+                reflector.close()
+            }
+        }
+    }
+
     private class FakeP2PEndpoint(
         private val inner: MemoryTransport,
         override val relayHost: String,
@@ -210,6 +314,66 @@ class P2PNegotiatorTests {
         } finally {
             client.close()
             server.close()
+        }
+    }
+
+    private class RecordingReflector(family: Int) : Closeable {
+        private val socket: DatagramSocket
+        val port: Int
+        val clientPorts: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
+        init {
+            socket = if (family == 6) {
+                val channel = DatagramChannel.open(StandardProtocolFamily.INET6)
+                try {
+                    channel.bind(InetSocketAddress(InetAddress.getByName("::1"), 0))
+                } catch (e: Exception) {
+                    try {
+                        channel.close()
+                    } catch (_: Exception) {
+                        // ignored
+                    }
+                    throw e
+                }
+                channel.socket()
+            } else {
+                DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+            }
+            port = socket.localPort
+            thread(isDaemon = true) {
+                val buffer = ByteArray(512)
+                try {
+                    while (!socket.isClosed) {
+                        val packet = DatagramPacket(buffer, buffer.size)
+                        socket.receive(packet)
+                        val request = buffer.copyOf(packet.length)
+                        val nonce = UdpReflection.tryParseRequest(request) ?: continue
+                        clientPorts.add(packet.port)
+                        val response = UdpReflection.buildResponse(nonce, packet.address, packet.port)
+                        socket.send(DatagramPacket(response, response.size, packet.address, packet.port))
+                    }
+                } catch (_: Exception) {
+                    // Closed.
+                }
+            }
+        }
+
+        override fun close() {
+            try {
+                socket.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+        }
+    }
+
+    companion object {
+        private fun createReflector(family: Int): RecordingReflector? {
+            return try {
+                RecordingReflector(family)
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
