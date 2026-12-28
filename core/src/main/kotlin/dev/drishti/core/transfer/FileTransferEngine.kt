@@ -1314,7 +1314,7 @@ class FileTransferEngine(
 
     companion object {
         const val DEFAULT_OFFER_TIMEOUT_MS = 60_000L
-        const val DEFAULT_RESPONSE_TIMEOUT_MS = 30_000L
+        const val DEFAULT_RESPONSE_TIMEOUT_MS = 75_000L
         const val DEFAULT_PROGRESS_INTERVAL_MS = 100L
 
         /**

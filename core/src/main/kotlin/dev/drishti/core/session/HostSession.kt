@@ -467,7 +467,7 @@ class HostSession(
             }
             started = true
 
-            val accept = withTimeoutOrNull(RESPONSE_TIMEOUT_MS) { state.accepted.await() }
+            val accept = withTimeoutOrNull(ACCEPT_TIMEOUT_MS) { state.accepted.await() }
                 ?: return failOutgoingFile(state, "The remote PC did not respond to the file offer.", sendCancel = true)
             if (accept.error != null) {
                 return FileTransferOutcome.fail(accept.error)
@@ -1513,6 +1513,7 @@ class HostSession(
     companion object {
         const val MAX_CLIPBOARD_CHARS = 1024 * 1024
         private const val CLIPBOARD_POLL_MS = 700L
+        private const val ACCEPT_TIMEOUT_MS = 75_000L
         private const val RESPONSE_TIMEOUT_MS = 30_000L
         private const val PROGRESS_INTERVAL_NANOS = 100_000_000L
         const val FILE_OFFER_TIMEOUT_MS = 60_000L
