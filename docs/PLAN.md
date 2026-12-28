@@ -525,6 +525,32 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 17 - Android host unattended password verifier (implementation complete; manual QA pending)
+
+- **Core** (`c6e7e4f`): `HostHandshake.accept` accepts optional `unattendedVerifier`; `auth:"password"`
+  uses the stored verifier and skips the approval callback (auto-accept, `viewOnly` preserved),
+  while `auth:"code"` still builds a fresh verifier from the rotating one-time code and requires
+  approval. Missing verifier returns `unattended_disabled` as before; invalid verifier returns
+  `connections_disabled`; wrong password returns `auth_failed`. Tests:
+  `HostIntegrationTests.unattendedPasswordConnectsWithoutConsentAndWrongPasswordFails` (existing
+  `hostHandshakeRejectsUnattendedPassword` remains).
+- **App** (`226d178`, test fix `fa4dfc2`): `HostUnattended` validates password (min 8 chars + confirm),
+  creates `Srp.createVerifier`, encodes/parses Base64 salt + verifier and validates sizes.
+  `AppSettings.hostUnattendedSalt`/`hostUnattendedVerifier` persist only the salted SRP verifier in
+  DataStore (`SettingsStore.saveHostUnattendedVerifier`/`clearHostUnattendedVerifier`);
+  `SettingsViewModel.saveHostUnattendedPassword` validates synchronously and stores the verifier,
+  `clearHostUnattendedPassword` removes it. Host tab adds an **Unattended access** card (password +
+  confirm fields in memory only, stored-state message, remove button) and passes salt/verifier via
+  `AndroidHostService` extras to `HostEngine.HostLaunchConfig`; `HostEngine` parses the verifier and
+  passes it to `HostHandshake`, logging only auth mode metadata. Changes apply on the next hosting
+  start. Tests: `HostUnattendedTests` (validation, verifier round-trip/SRP verify, invalid stored
+  values, sanitize) and `SettingsStoreTests.hostUnattendedVerifierPersistsAndClears`.
+- **Security/limits**: password connections skip host approval by design; plaintext password is
+  never persisted/logged (only Base64 salt + verifier in app-private DataStore); attended code path
+  unchanged; view-only negotiation preserved. Manual QA pending on Android 9/16 + Windows
+  controller: set/remove password, connect with unattended password, wrong password fails, one-time
+  code still prompts approval, restart persistence, hosting applies updated verifier.
+
 ## Milestone 16 - Android host clipboard image sync (implementation complete; manual QA pending)
 
 - **Core** (`254159e`): `HostClipboardSink.readImagePng`/`writeImagePng`; `HostSession` uses one
@@ -606,10 +632,11 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: unattended password verifier, host clipboard copied-file batches and
-  file transfer/audio, host-side P2P UDP hole punching, raw keyboard injection (IME/key event
-  strategy), controller host-session history, and configurable capture resolution/rotation handling.
-  Plain-text clipboard sync is implemented in Milestone 15 and PNG clipboard images in Milestone 16.
+- Android host extensions: host clipboard copied-file batches and file transfer/audio, host-side
+  P2P UDP hole punching, raw keyboard injection (IME/key event strategy), controller host-session
+  history, and configurable capture resolution/rotation handling. Plain-text clipboard sync is
+  implemented in Milestone 15, PNG clipboard images in Milestone 16 and the unattended password
+  verifier in Milestone 17.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

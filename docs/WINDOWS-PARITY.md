@@ -46,8 +46,10 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 | Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` + `HostTransportTests`; app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Milestone 15 (`abbe42c`, `9a1643a`) adds plain-text host clipboard sync both directions, and
 Milestone 16 (`254159e`, `a297086`) adds PNG image host clipboard sync both directions
 (`HostClipboardSink`, `AndroidHostClipboard`, `session_info.supportsClipboard=true` except
-view-only; image reads cached by clip timestamp/URI); copied-file clipboard batches, file
-transfer, host audio and P2P remain unavailable. See details below. |
+view-only; image reads cached by clip timestamp/URI); Milestone 17 (`c6e7e4f`, `226d178`) adds an
+optional unattended password (stored salted SRP verifier; password auth skips approval);
+copied-file clipboard batches, file transfer, host audio and P2P remain unavailable. See details
+below. |
 
 ## Feature details and follow-ups
 
@@ -309,13 +311,15 @@ transfer, host audio and P2P remain unavailable. See details below. |
     Windows host and a relay advertising `udpPort`. P2P is IPv4 only, has no mid-session fallback
     to relay, and does not support HTTP proxies; `ControllerSession.connect` adds up to
     `p2pTimeoutMs` (3 s) before falling back when hole punching is impossible.
-11. **Android host MVP limitations**: attended one-time-code sessions only (password auth gets
-    `unattended_disabled`); host advertises `supportsClipboard=true` for **plain text and PNG
-    images (≤12 MiB, image before text)** — copied-file clipboard batches are not offered and
-    Android 10+ blocks background clipboard reads so host polling works only while the app is
-    foreground (image reads are cached by clip timestamp/URI); `supportsFileTransfer=false` and
-    `supportsAudio=false`; `host_file_*` and copied-file clipboard packets are ignored and
-    `file_start` returns `file_error`; no host P2P (`supportsP2P` omitted, relay-only for NAT);
+11. **Android host MVP limitations**: attended one-time-code sessions require approval; optional
+    unattended password auth is available when a password verifier is set in the Host tab
+    (password connections skip approval, missing verifier gets `unattended_disabled`);
+    host advertises `supportsClipboard=true` for **plain text and PNG images (≤12 MiB, image before
+    text)** — copied-file clipboard batches are not offered and Android 10+ blocks background
+    clipboard reads so host polling works only while the app is foreground (image reads are cached
+    by clip timestamp/URI); `supportsFileTransfer=false` and `supportsAudio=false`; `host_file_*`
+    and copied-file clipboard packets are ignored and `file_start` returns `file_error`; no host
+    P2P (`supportsP2P` omitted, relay-only for NAT);
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
     gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
@@ -474,11 +478,13 @@ transfer, host audio and P2P remain unavailable. See details below. |
   Back/Home/Recents/text input, chat status line, `file_start` rejection, host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
-  echo suppression, view-only blocking, background read restriction), code rotation after
-  approval and 5-minute expiry, session end/disconnect, system-UI screen-share stop cleaning up
-  hosting, notification Stop action, host settings/device ID persistence after restart, and no
-  UI/ANR when hosting in background or while Android 14+ requires the mediaProjection foreground
-  service.
+  echo suppression, view-only blocking, background read restriction), unattended password
+  set/remove (only salted verifier stored, password connections skip approval, wrong password
+  fails, one-time code still prompts approval, setting applies next hosting start), code rotation
+  after approval and 5-minute expiry, session end/disconnect, system-UI screen-share stop
+  cleaning up hosting, notification Stop action, host settings/device ID persistence after
+  restart, and no UI/ANR when hosting in background or while Android 14+ requires the
+  mediaProjection foreground service.
 - Release (R8) build smoke test: install the signed release APK, then verify saved devices/history
   load after restart (kotlinx.serialization keep rules), update Check now/download/install
   (serialization + WorkManager worker keep rules), and one connect/view/input transfer session.

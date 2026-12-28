@@ -8,7 +8,7 @@ before the `v0.1.0` release.
 
 | Data | Location | Notes |
 |---|---|---|
-| Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences, host device ID/name/optional relay URL/direct port) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. Host settings only configure this device as a host. |
+| Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences, host device ID/name/optional relay URL/direct port, optional unattended password SRP salt + verifier) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. Host settings only configure this device as a host. Unattended host access stores only the salted SRP verifier (never the password). |
 | Saved PCs (custom name, group, route, address/9-digit ID, optional relay URL, favorite) | App-private DataStore JSON | No passwords or one-time codes are stored; they are re-entered for each connection. Clearable per row in Connect. |
 | Session history (host name, route, target, relay URL, timestamps, outcome, stats, view-only flag) | App-private DataStore JSON | Capped at 100 entries; Clear button in Sessions. |
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
@@ -109,7 +109,11 @@ and never captures audio from the phone's microphone or speakers.
   frames are captured in memory, JPEG-encoded, and sent only inside the end-to-end encrypted
   session; frames are never written to disk, recordings, clipboard, diagnostics or logs.
 - Connections require the rotating one-time code and an explicit Allow/Deny consent prompt in
-  the app (60 s timeout while backgrounded). The host advertises file transfer and host audio as
+  the app (60 s timeout while backgrounded), unless the user has explicitly set an optional
+  unattended password on the Host tab. In that case controllers authenticating with the password
+  skip the approval prompt; only the salted SRP salt + verifier are stored in app-private
+  DataStore (the plaintext password is never stored or logged, and password fields stay in
+  memory). The host advertises file transfer and host audio as
   unsupported and ignores/rejects those packets; plain-text and PNG-image clipboard sync (≤12 MiB,
   image before text) is offered when not view-only (never logged or persisted, skipped in
   view-only sessions, and Android 10+ background read restrictions apply; clipboard images are

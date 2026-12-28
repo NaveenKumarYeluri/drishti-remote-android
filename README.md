@@ -14,7 +14,8 @@ the clipboard, and transfer files, with end-to-end encryption.
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
 > final-copy progress, audio-focus handling), and Android can now **host** screen-sharing
-> sessions for controllers (attended one-time code + approval, direct TCP, LAN discovery and
+> sessions for controllers (attended one-time code + approval or optional unattended password
+> verifier, direct TCP, LAN discovery and
 > self-hosted relay, MediaProjection screen capture, Accessibility gesture/text input). Manual QA
 > on a real phone + Windows host and the `v0.1.0` tag are the remaining release steps. A signed
 > preview APK is available on the
@@ -25,8 +26,9 @@ the clipboard, and transfer files, with end-to-end encryption.
 
 - **Controller for Drishti Remote hosts** (Windows today, Linux when available). Android can also
   host screen-sharing sessions for Windows/Android controllers from the **Host** tab.
-- **Host this device (MVP)** - 9-digit device ID and rotating one-time code, approval dialog,
-  direct TCP (`47821`) + LAN discovery + optional relay (`/ws/host`), MediaProjection screen
+- **Host this device (MVP)** - 9-digit device ID, rotating one-time code + approval dialog,
+  optional unattended password (only a salted SRP verifier is stored; password connections skip
+  the Allow prompt), direct TCP (`47821`) + LAN discovery + optional relay (`/ws/host`), MediaProjection screen
   capture (JPEG, quality/FPS/scale/pause from `set_stream`, longest side capped at 1280),
   AccessibilityService tap/swipe/long-press/wheel/Back/Home/Recents/best-effort text input,
   plain-text and PNG-image clipboard sync both ways (≤12 MiB, image-before-text precedence;

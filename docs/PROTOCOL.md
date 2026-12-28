@@ -180,8 +180,10 @@ Hosting settings), LAN discovery emits `DRISHTI_DISCOVERY_V1` announcements with
 platform:"android", version}` (no `supportsP2P`, so relay sessions stay on the relay), handles
 `registered`, `incoming {sessionId, controllerName}`, `relay` text (base64), binary
 `[16-byte .NET GUID][sealed packet]`, `peer_left` and sends `close_session`. `HostHandshake`
-accepts only `auth: "code"` and answers password attempts with `unattended_disabled`; unlike the
-Windows host there is no stored verifier. `session_info` advertises `supportsClipboard: true`
+accepts one-time-code (`auth: "code"`) sessions with approval, and optional unattended password
+(`auth: "password"`) sessions when a stored `SrpVerifier` is configured; password sessions skip
+the approval callback, missing verifier returns `unattended_disabled`, wrong password returns
+`auth_failed`. `session_info` advertises `supportsClipboard: true`
 when not view-only (plain text and PNG images ≤12 MiB; copied-file batches not yet),
 `supportsFileTransfer: false`, `supportsAudio: false`, one display (capped capture dimensions)
 and negotiated `viewOnly`. Clipboard follows the Windows wire flow with image-before-text
