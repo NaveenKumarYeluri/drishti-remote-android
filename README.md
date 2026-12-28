@@ -9,8 +9,8 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-13
-> implemented and covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-18
+> implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
 > final-copy progress, audio-focus handling), and Android can now **host** screen-sharing
@@ -34,10 +34,12 @@ the clipboard, and transfer files, with end-to-end encryption.
   plain-text and PNG-image clipboard sync both ways (≤12 MiB, image-before-text precedence;
   controller `clipboard_get`/`clipboard_set`/binary text and image packets plus 700 ms host
   clipboard polling with echo suppression; image reads cached by clip timestamp/URI; works while
-  the Android app is foreground — Android 10+ blocks background clipboard reads), and an ongoing
-  foreground-service notification. Clipboard copied-file batches, file transfer, host audio and
-  P2P are not offered by the Android host yet; view-only controllers are supported (and clipboard
-  is blocked in view-only). **Keep the phone
+  the Android app is foreground — Android 10+ blocks background clipboard reads), incoming
+  controller file transfers saved to `Downloads/DrishtiRemote` (resumable, 2 GiB cap, unique
+  names, view-only blocked; Android 8-9 asks for storage permission in the Host tab), and an
+  ongoing foreground-service notification. Clipboard copied-file batches, host-initiated file
+  sends, host audio and P2P are not offered by the Android host yet; view-only controllers are
+  supported (and clipboard/file transfer is blocked in view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
   automatically stops MediaProjection when the screen is locked or the power button is pressed,
   ending the hosted session; a partial wake lock and battery-unrestricted background status keep

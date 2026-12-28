@@ -525,6 +525,33 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 18 - Android host receives controller file transfers (implementation complete; manual QA pending)
+
+- **Core** (`3824c80`): `HostFileReceiveSink` interface and `HostSession` `fileReceiver` parameter;
+  `session_info.supportsFileTransfer = !viewOnly && fileReceiver != null`. `HostSession` handles
+  `file_start` (validates transfer ID, view-only, concurrent-transfer busy, size <= 2 GiB, safe
+  file name, optional SHA-256 `resumeKey`, rejects `clipboardGroup` batches), opens the resumable
+  target and replies `file_accept { fileName, resumeOffset }`; writes sequential `FileChunk`
+  packets (64 KiB chunks, out-of-order / oversized / write failures return `file_error` and delete
+  the partial); commits on `file_complete` and replies `file_done { fileName, fileSize }`;
+  `file_cancel` and session teardown preserve non-empty resumable partials. View-only rejects raw
+  `file_start` with "File transfer is disabled in view-only sessions." Tests:
+  `HostIntegrationTests.hostReceivesResumableControllerFileAndRejectsViewOnly` (controller engine
+  resumes a staged partial, verifies saved bytes/name, view-only advertises false and rejects raw
+  `file_start`).
+- **App** (`968dc9d`, CI green run `52203564274`): `AndroidHostFileReceive` delegates to
+  `AndroidReceiveTargets` (MediaStore pending downloads on Android 10+, legacy
+  `Downloads/DrishtiRemote` on Android 8-9 with storage permission, app-private resumable partial
+  staging and final unique naming) and `HostEngine` passes it to each `HostSession`. Host tab adds
+  a "Receive files" status row and an "Allow storage access" button requesting
+  `WRITE_EXTERNAL_STORAGE` on Android 8-9.
+- **Limits / manual QA**: controller -> host regular file transfers only; host-initiated sends,
+  clipboard file batches (`clipboardGroup` rejected with `file_error`), host audio and host P2P
+  remain unimplemented. Manual QA pending on Android 9/16 + Windows controller: send single/large/
+  multi-file from Windows viewer, resume after cancel, cancel/decline, view-only block, Android 9
+  storage permission prompt, Android 16 MediaStore save into `Downloads/DrishtiRemote`, confirm
+  unique names and no partial leaks.
+
 ## Milestone 17 - Android host unattended password verifier (implementation complete; manual QA pending)
 
 - **Core** (`c6e7e4f`): `HostHandshake.accept` accepts optional `unattendedVerifier`; `auth:"password"`
@@ -632,11 +659,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: host clipboard copied-file batches and file transfer/audio, host-side
-  P2P UDP hole punching, raw keyboard injection (IME/key event strategy), controller host-session
-  history, and configurable capture resolution/rotation handling. Plain-text clipboard sync is
-  implemented in Milestone 15, PNG clipboard images in Milestone 16 and the unattended password
-  verifier in Milestone 17.
+- Android host extensions: host clipboard copied-file batches, host-initiated file sends,
+  host audio, host-side P2P UDP hole punching, raw keyboard injection (IME/key event strategy),
+  controller host-session history, and configurable capture resolution/rotation handling.
+  Plain-text clipboard sync is implemented in Milestone 15, PNG clipboard images in Milestone 16,
+  the unattended password verifier in Milestone 17 and controller->host file receiving in
+  Milestone 18.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

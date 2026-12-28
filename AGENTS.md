@@ -31,7 +31,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
-| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, plain-text and PNG-image clipboard sync (both directions ≤12 MiB, foreground-only reads), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text + PNG images; copied-file batches absent) and file/audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`). |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, plain-text and PNG-image clipboard sync (both directions ≤12 MiB, foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text + PNG images; copied-file batches absent) and file transfer true when not view-only (host-initiated sends and clipboard batches absent), audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -84,7 +84,9 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
   host/       HostRuntime (shared UI/consent StateFlow), HostEngine (capture/TCP/LAN/relay/OTP/
               sessions), HostScreenCapture (MediaProjection JPEG), AndroidHostService
               (foreground mediaProjection service) + HostStopReceiver, HostAccessibilityService
-              (gestures/global actions/text), AndroidHostInput (protocol mouse/wheel/key/text)
+              (gestures/global actions/text), AndroidHostInput (protocol mouse/wheel/key/text),
+              AndroidHostClipboard (text/PNG images), AndroidHostFileReceive (Downloads receive
+              targets), HostKeepAwakeOverlay, HostUnattended
   ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
@@ -541,13 +543,37 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   the overlay stayed present after pressing Home and force-stop removed it and released the wake
   lock. Touch coordinate accuracy still needs device QA on Android 16 after installing the new
   debug build.
+- **Milestone 18 (2026-12-28): Android host receives controller file transfers.** Core `3824c80`:
+  `HostFileReceiveSink` + `HostSession` `fileReceiver` parameter; `session_info.supportsFileTransfer
+  = !viewOnly && fileReceiver != null`; `file_start` validates transfer ID/view-only/busy/size (2 GiB
+  cap)/name/resumeKey/clipboardGroup, opens a resumable target, replies `file_accept` with
+  `resumeOffset`, writes sequential `FileChunk` packets (out-of-order/oversized/write errors fail
+  with `file_error`), commits on `file_complete` and replies `file_done`; `file_cancel` and session
+  teardown preserve resumable partials, protocol/write errors delete them; clipboard file batches
+  are rejected with an error; view-only raw `file_start` returns
+  "File transfer is disabled in view-only sessions." Tests:
+  `HostIntegrationTests.hostReceivesResumableControllerFileAndRejectsViewOnly` (resumes from a
+  staged partial, verifies bytes/name, view-only rejection). App `968dc9d`: `AndroidHostFileReceive`
+  delegates to `AndroidReceiveTargets` (MediaStore pending downloads on Android 10+, legacy
+  `Downloads/DrishtiRemote` with `WRITE_EXTERNAL_STORAGE` on Android 8-9, resumable app-private
+  staging); `HostEngine` wires it into every `HostSession`; `HostScreen` adds a "Receive files"
+  status row and an "Allow storage access" permission button for Android 8-9. CI green run
+  `52203564274` on `968dc9d`. Manual QA pending (Windows controller -> Android host file send,
+  resume/cancel, view-only block, Android 9 storage permission, Android 16 MediaStore save).
+  Docs updated in this commit: README, AGENTS, PLAN, WINDOWS-PARITY, PROTOCOL, ARCHITECTURE,
+  PRIVACY.
+- **Milestone 17 (2026-12-28): Android host unattended password verifier.** Core `c6e7e4f`, app
+  `226d178` + test fix `fa4dfc2`, docs `1269aec`; CI green runs `52193280151` (code) and
+  `52194042745` (docs). Optional password on the Host tab (min 8 chars + confirm); only Base64
+  salt + SRP verifier stored in app-private DataStore; `auth:"password"` auto-accepts without the
+  Allow prompt, missing verifier returns `unattended_disabled`, wrong password `auth_failed`;
+  attended one-time code flow unchanged. Manual QA pending.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
-  then tag `v0.1.0` with release notes. Android host extensions (unattended password verifier,
-  host clipboard/file transfer/audio, host P2P, raw key injection, host session history) are
-  tracked in `docs/PLAN.md`; remaining controller polish is device-level clipboard/MediaStore QA.
-  Next feature work: NAT refinements (IPv6 UDP, port prediction, mid-session fallback) or
-  release QA/tag.
+  then tag `v0.1.0` with release notes. Android host extensions still open: host clipboard
+  copied-file batches, host-initiated file sends, host audio, host P2P, raw key injection, host
+  session history (tracked in `docs/PLAN.md`); remaining controller polish is device-level
+  clipboard/MediaStore QA. Next feature work: host clipboard copied-file batches or release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

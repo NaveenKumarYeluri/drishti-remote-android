@@ -185,16 +185,25 @@ accepts one-time-code (`auth: "code"`) sessions with approval, and optional unat
 the approval callback, missing verifier returns `unattended_disabled`, wrong password returns
 `auth_failed`. `session_info` advertises `supportsClipboard: true`
 when not view-only (plain text and PNG images ≤12 MiB; copied-file batches not yet),
-`supportsFileTransfer: false`, `supportsAudio: false`, one display (capped capture dimensions)
-and negotiated `viewOnly`. Clipboard follows the Windows wire flow with image-before-text
+`supportsFileTransfer` true when not view-only (controller -> host regular files only;
+`host_file_*` and clipboard file batches are not offered), `supportsAudio: false`, one display
+(capped capture dimensions) and negotiated `viewOnly`. Clipboard follows the Windows wire flow with image-before-text
 precedence: controller `clipboard_set {text}` or binary packet kind 3 updates the Android
 clipboard (truncated to 1 MiB, echo suppressed); binary packet kind 5 updates the Android
 clipboard image when it passes `ClipboardRules.isValidImage` (PNG ≤12 MiB); `clipboard_get`
 answers with a kind 3 `ClipboardText` or kind 5 `ClipboardImage` packet; a 700 ms host poller
 sends host clipboard changes after the initial snapshot (1.5 s applied-echo window). Android 10+
 background clipboard read restrictions mean host polling only sees changes while Drishti is
-foreground. View-only ignores clipboard controls/text/image packets. `file_start` receives
-`file_error`; mouse/key/text controls are mapped to Accessibility gestures/global actions or
+foreground. View-only ignores clipboard controls/text/image packets. Controller -> host files
+use the standard `file_start`/`file_accept {fileName, resumeOffset}`/kind 4 `FileChunk`/
+`file_complete`/`file_done` or `file_error` flow: the Android host validates transfer ID,
+single-active transfer, ≤2 GiB size, safe name, optional SHA-256 `resumeKey`, rejects
+`clipboardGroup` batches, stages resumable bytes under app-private
+`filesDir/transfer-partials/<resumeKey>.part`, writes into `Downloads/DrishtiRemote` (MediaStore
+pending on Android 10+, legacy Downloads with storage permission on Android 8-9), commits to a
+unique final name on `file_complete`, and preserves non-empty partials on cancel/teardown while
+deleting them on protocol/write errors. View-only raw `file_start` returns `file_error`;
+mouse/key/text controls are mapped to Accessibility gestures/global actions or
 ignored in view-only sessions. `set_stream` quality/FPS/scale/paused apply to JPEG
 capture/encoding (longest side capped at 1280 px).
 

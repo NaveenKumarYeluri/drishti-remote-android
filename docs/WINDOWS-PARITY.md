@@ -46,10 +46,12 @@ MVP (Milestone 13, an Android-specific extension) listed below; verify the lates
 | Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` + `HostTransportTests`; app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Milestone 15 (`abbe42c`, `9a1643a`) adds plain-text host clipboard sync both directions, and
 Milestone 16 (`254159e`, `a297086`) adds PNG image host clipboard sync both directions
 (`HostClipboardSink`, `AndroidHostClipboard`, `session_info.supportsClipboard=true` except
-view-only; image reads cached by clip timestamp/URI); Milestone 17 (`c6e7e4f`, `226d178`) adds an
-optional unattended password (stored salted SRP verifier; password auth skips approval);
-copied-file clipboard batches, file transfer, host audio and P2P remain unavailable. See details
-below. |
+view-only; image reads cached by clip timestamp/URI); Milestone 17 (`c6e7e4f`, `226d178`, test fix
+`fa4dfc2`) adds an optional unattended password (stored salted SRP verifier; password auth skips
+approval); Milestone 18 (`3824c80`, `968dc9d`) receives controller file transfers into
+`Downloads/DrishtiRemote` (`supportsFileTransfer=true` when not view-only, resumable 2 GiB cap,
+`file_accept`/`file_done`, view-only rejection); host-initiated file sends, copied-file clipboard
+batches, host audio and P2P remain unavailable. See details below. |
 
 ## Feature details and follow-ups
 
@@ -317,9 +319,13 @@ below. |
     host advertises `supportsClipboard=true` for **plain text and PNG images (≤12 MiB, image before
     text)** — copied-file clipboard batches are not offered and Android 10+ blocks background
     clipboard reads so host polling works only while the app is foreground (image reads are cached
-    by clip timestamp/URI); `supportsFileTransfer=false` and `supportsAudio=false`; `host_file_*`
-    and copied-file clipboard packets are ignored and `file_start` returns `file_error`; no host
-    P2P (`supportsP2P` omitted, relay-only for NAT);
+    by clip timestamp/URI); host receives controller file transfers into `Downloads/DrishtiRemote`
+    when `fileReceiver` is configured and not view-only (`supportsFileTransfer=true` except
+    view-only, resumable partials in app-private `filesDir/transfer-partials`, 2 GiB cap, unique
+    final names via MediaStore on Android 10+ or legacy Downloads after storage permission on
+    Android 8-9); host-initiated file sends, copied-file clipboard batches (`clipboardGroup` gets
+    `file_error`), host audio (`supportsAudio=false`) and `host_file_*` packets are not offered;
+    no host P2P (`supportsP2P` omitted, relay-only for NAT);
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
     gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
@@ -475,7 +481,10 @@ below. |
   controller via a shown direct address (LAN discovery), and via the relay 9-digit device ID;
   verify consent Allow, Deny and timeout, view-only input blocking, screen update and rotation,
   quality/FPS/scale/paused from controller presets, tap/swipe/drag/right-long-press/wheel/
-  Back/Home/Recents/text input, chat status line, `file_start` rejection, host plain-text and
+  Back/Home/Recents/text input, chat status line, controller -> host file transfers
+  (`file_start`/`file_accept` with resume offset/chunks/`file_done`, resumable partials, unique
+  names, 2 GiB limit, cancel, view-only `file_start` rejection, Android 8-9 storage permission,
+  Android 16 MediaStore save into `Downloads/DrishtiRemote`), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password

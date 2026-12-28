@@ -128,12 +128,16 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   skips approval; missing verifier gets `unattended_disabled`; encrypted `accepted`/`rejected`
   with `viewOnly`); `HostSession` receives `hello`, sends
   `session_info` (platform `android`, display list, `supportsClipboard = !viewOnly` for plain
-  text and PNG images, `supportsFileTransfer/Audio = false`), handles ping/pong, `set_stream`
+  text and PNG images, `supportsFileTransfer = !viewOnly && fileReceiver != null` for
+  controller -> host regular files, `supportsAudio = false`), handles ping/pong, `set_stream`
   (`HostStreamConfig` quality 30-95, maxFps 5-30, scale 0.25-1.0, paused), `select_display`,
   input controls through `HostInputSink` (ignored in view-only), chat callback, text/image
   clipboard (`clipboard_get`/`clipboard_set`/binary `ClipboardText` and `ClipboardImage`/700 ms
   polling with image-before-text precedence and echo suppression through `HostClipboardSink`),
-  `file_start` -> `file_error` and outbound JPEG `VideoFramePacket`s.
+  controller -> host file transfer (`HostFileReceiveSink` creates `FileTransferTarget`s;
+  `file_start`/`file_accept {fileName, resumeOffset}`/kind 4 `FileChunk`/`file_complete`/
+  `file_done`/`file_error`, resumable partials via `FileTransferRules`, rejects
+  `clipboardGroup` batches and view-only offers) and outbound JPEG `VideoFramePacket`s.
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.
@@ -144,7 +148,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   with a conflated ImageReader -> background JPEG encoder honoring stream config;
   `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures, Back/Home/Recents and
   best-effort focused text; `AndroidHostClipboard` bridges host session plain-text and PNG-image
-  clipboard to `AndroidClipboard` (caching image reads by clip timestamp/URI); `HostUnattended`
+  clipboard to `AndroidClipboard` (caching image reads by clip timestamp/URI);
+  `AndroidHostFileReceive` delegates host file receive targets to `AndroidReceiveTargets`
+  (MediaStore/legacy Downloads + app-private resumable partials); `HostUnattended`
   validates/encodes the optional unattended password verifier; `HostScreen` is the Host tab (start permission flow, device ID, code
   and countdown, addresses/relay status, active sessions, settings) and `DrishtiRoot` shows the
   global consent dialog. Host settings/device ID live in DataStore via `HostRules`.
