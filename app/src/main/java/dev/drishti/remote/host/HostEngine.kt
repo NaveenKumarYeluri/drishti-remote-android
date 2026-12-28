@@ -134,6 +134,7 @@ class HostEngine(
         }
         val source = ContentUriFileSource(appContext, uri)
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = currentCoroutineContext()[Job]
             try {
                 val fallbackName = "file"
                 val fileName = try {
@@ -198,7 +199,7 @@ class HostEngine(
                 updateHostState { it.copy(activeFileSend = null, fileSendNotice = notice) }
             } finally {
                 synchronized(fileSendLock) {
-                    if (fileSendJob === currentCoroutineContext()[Job]) {
+                    if (fileSendJob === selfJob) {
                         fileSendJob = null
                     }
                 }
