@@ -2,6 +2,7 @@ package dev.drishti.remote.host
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import dev.drishti.core.crypto.OneTimeCode
@@ -12,6 +13,7 @@ import dev.drishti.core.session.HostHandshake
 import dev.drishti.core.session.HostSession
 import dev.drishti.core.session.HostHandshakeResult
 import dev.drishti.core.session.HostStreamConfig
+import dev.drishti.core.transfer.FileTransferOutcome
 import dev.drishti.core.transport.LanDiscoveryAnnouncer
 import dev.drishti.core.transport.HostTcpServer
 import dev.drishti.core.transport.RelayException
@@ -20,15 +22,18 @@ import dev.drishti.core.transport.Transport
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.transfer.ContentUriFileSource
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -93,8 +98,134 @@ class HostEngine(
     @Volatile
     private var relayConnection: RelayHostConnection? = null
 
+    private val fileSendLock = Any()
+    private var fileSendJob: Job? = null
+
     val isRunning: Boolean
         get() = running
+
+    /**
+     * Starts sending a user-picked file (SAF [uri]) to the connected controller [sessionId].
+     * Only one outgoing transfer runs at a time; progress/result is published on [HostRuntime].
+     */
+    fun sendFile(sessionId: String, uri: Uri) {
+        if (!running) {
+            return
+        }
+        val entry = sessions[sessionId]
+        if (entry == null) {
+            updateHostState { it.copy(fileSendNotice = "The controller session is no longer active.") }
+            return
+        }
+        if (entry.session.viewOnly) {
+            updateHostState { it.copy(fileSendNotice = "File transfer is disabled in view-only sessions.") }
+            return
+        }
+        val busy = synchronized(fileSendLock) {
+            if (fileSendJob?.isActive == true) {
+                true
+            } else {
+                false
+            }
+        }
+        if (busy) {
+            updateHostState { it.copy(fileSendNotice = "Another file transfer is already in progress.") }
+            return
+        }
+        val source = ContentUriFileSource(appContext, uri)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val fallbackName = "file"
+                val fileName = try {
+                    source.fileName
+                } catch (_: Exception) {
+                    fallbackName
+                }
+                updateHostState {
+                    it.copy(
+                        fileSendNotice = null,
+                        activeFileSend = HostFileSendUi(
+                            sessionId = sessionId,
+                            controllerName = entry.session.controllerName,
+                            fileName = fileName,
+                            sentBytes = 0L,
+                            totalBytes = 0L,
+                            preparing = true,
+                        ),
+                    )
+                }
+                val outcome = try {
+                    entry.session.sendFile(source) { progress ->
+                        updateHostState { state ->
+                            val current = state.activeFileSend
+                            if (current == null || current.sessionId != sessionId) {
+                                return@updateHostState state
+                            }
+                            state.copy(
+                                activeFileSend = HostFileSendUi(
+                                    sessionId = sessionId,
+                                    controllerName = entry.session.controllerName,
+                                    fileName = progress.fileName,
+                                    sentBytes = progress.bytesTransferred,
+                                    totalBytes = progress.totalBytes,
+                                    preparing = progress.preparing,
+                                    resumed = progress.resumed,
+                                ),
+                            )
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    FileTransferOutcome.fail("Could not read the file.")
+                }
+                val notice = when {
+                    outcome.success -> buildString {
+                        append("File sent: ")
+                        append(outcome.savedFileName ?: fileName)
+                        if (outcome.resumed) append(" (resumed)")
+                    }
+
+                    outcome.canceled -> "File transfer canceled."
+
+                    else -> "Could not send $fileName: " +
+                        (outcome.errorMessage ?: "The connection was lost.")
+                }
+                AppLog.info(
+                    "Host",
+                    "Outgoing file transfer ended (success=${outcome.success}, canceled=${outcome.canceled}, resumed=${outcome.resumed}).",
+                )
+                updateHostState { it.copy(activeFileSend = null, fileSendNotice = notice) }
+            } finally {
+                synchronized(fileSendLock) {
+                    if (fileSendJob === currentCoroutineContext()[Job]) {
+                        fileSendJob = null
+                    }
+                }
+            }
+        }
+        synchronized(fileSendLock) {
+            if (fileSendJob?.isActive == true) {
+                job.cancel()
+                updateHostState { it.copy(fileSendNotice = "Another file transfer is already in progress.") }
+                return
+            }
+            fileSendJob = job
+        }
+        job.start()
+    }
+
+    /** Cancels the active outgoing file transfer, if any. */
+    fun cancelFileSend() {
+        val job = synchronized(fileSendLock) { fileSendJob }
+        job?.cancel()
+    }
+
+    private fun updateHostState(transform: (HostUiState) -> HostUiState) {
+        HostRuntime.update { state ->
+            if (state.isRunning) transform(state) else state
+        }
+    }
 
     /** Starts capture/server/relay; call from the main thread. Returns false on startup failure. */
     fun start(): Boolean {
@@ -515,6 +646,12 @@ class HostEngine(
         running = false
         codeRotateJob?.cancel()
         codeRotateJob = null
+        val sendJob = synchronized(fileSendLock) {
+            val active = fileSendJob
+            fileSendJob = null
+            active
+        }
+        sendJob?.cancel()
         relayJob?.cancel()
         relayJob = null
         val connection = relayConnection

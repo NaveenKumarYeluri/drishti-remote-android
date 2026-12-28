@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -44,9 +45,42 @@ class AndroidHostService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_START) {
+        if (intent == null) {
             stopHosting()
             return START_NOT_STICKY
+        }
+        when (intent.action) {
+            ACTION_START -> Unit
+            ACTION_SEND_FILE -> {
+                val activeEngine = engine
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
+                val uri = intent.getStringExtra(EXTRA_FILE_URI)?.let { raw ->
+                    try {
+                        Uri.parse(raw)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (activeEngine != null && !sessionId.isNullOrBlank() && uri != null) {
+                    activeEngine.sendFile(sessionId, uri)
+                } else if (activeEngine == null) {
+                    stopHosting()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_CANCEL_FILE -> {
+                val activeEngine = engine
+                if (activeEngine == null) {
+                    stopHosting()
+                } else {
+                    activeEngine.cancelFileSend()
+                }
+                return START_NOT_STICKY
+            }
+            else -> {
+                stopHosting()
+                return START_NOT_STICKY
+            }
         }
         @Suppress("DEPRECATION")
         val resultData = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
@@ -268,6 +302,8 @@ class AndroidHostService : Service() {
     companion object {
         const val ACTION_START = "dev.drishti.remote.action.HOST_START"
         const val ACTION_STOP = "dev.drishti.remote.action.HOST_STOP"
+        const val ACTION_SEND_FILE = "dev.drishti.remote.action.HOST_SEND_FILE"
+        const val ACTION_CANCEL_FILE = "dev.drishti.remote.action.HOST_CANCEL_FILE"
         const val EXTRA_RESULT_CODE = "host_result_code"
         const val EXTRA_RESULT_DATA = "host_result_data"
         const val EXTRA_DEVICE_ID = "host_device_id"
@@ -276,6 +312,8 @@ class AndroidHostService : Service() {
         const val EXTRA_RELAY_URL = "host_relay_url"
         const val EXTRA_UNATTENDED_SALT = "host_unattended_salt"
         const val EXTRA_UNATTENDED_VERIFIER = "host_unattended_verifier"
+        const val EXTRA_SESSION_ID = "host_session_id"
+        const val EXTRA_FILE_URI = "host_file_uri"
         private const val CHANNEL_ID = "host_mode"
         private const val NOTIFICATION_ID = 4201
 
@@ -307,6 +345,32 @@ class AndroidHostService : Service() {
         fun stop(context: Context) {
             try {
                 context.stopService(Intent(context, AndroidHostService::class.java))
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Queues a user-picked file for sending to an active controller session. */
+        fun sendFile(context: Context, sessionId: String, uri: Uri) {
+            try {
+                val intent = Intent(context, AndroidHostService::class.java).apply {
+                    action = ACTION_SEND_FILE
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                    putExtra(EXTRA_FILE_URI, uri.toString())
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Best effort; the Host tab shows a failure notice if the service is gone.
+            }
+        }
+
+        /** Cancels the active outgoing file transfer, if any. */
+        fun cancelFileSend(context: Context) {
+            try {
+                val intent = Intent(context, AndroidHostService::class.java).apply {
+                    action = ACTION_CANCEL_FILE
+                }
+                context.startService(intent)
             } catch (_: Exception) {
                 // Best effort.
             }

@@ -130,6 +130,16 @@ fun HostScreen(
             )
         }
     }
+    var sendTargetSessionId by remember { mutableStateOf<String?>(null) }
+    val sendFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val sessionId = sendTargetSessionId
+        sendTargetSessionId = null
+        if (uri != null && sessionId != null) {
+            AndroidHostService.sendFile(context, sessionId, uri)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -247,6 +257,51 @@ fun HostScreen(
                                     text = details,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (!session.viewOnly) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            sendTargetSessionId = session.id
+                                            sendFileLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Send file to ${session.controllerName}")
+                                    }
+                                }
+                            }
+                            val activeSend = hostState.activeFileSend
+                            if (activeSend != null) {
+                                val progressText = when {
+                                    activeSend.totalBytes <= 0L ->
+                                        if (activeSend.preparing) {
+                                            "Preparing ${activeSend.fileName}\u2026"
+                                        } else {
+                                            "Sending ${activeSend.fileName}\u2026"
+                                        }
+
+                                    activeSend.preparing ->
+                                        "Preparing ${activeSend.fileName}\u2026 ${activeSend.percent}%"
+
+                                    else -> buildString {
+                                        append("Sending ${activeSend.fileName} \u2022 ${activeSend.percent}%")
+                                        if (activeSend.resumed) append(" \u2022 resumed")
+                                    }
+                                }
+                                InfoRow(label = "SENDING FILE", value = progressText)
+                                OutlinedButton(
+                                    onClick = { AndroidHostService.cancelFileSend(context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Cancel file send")
+                                }
+                            }
+                            val sendNotice = hostState.fileSendNotice
+                            if (!sendNotice.isNullOrBlank()) {
+                                Text(
+                                    text = sendNotice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }

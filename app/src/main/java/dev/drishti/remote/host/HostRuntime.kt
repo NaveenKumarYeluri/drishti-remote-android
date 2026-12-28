@@ -20,6 +20,24 @@ data class HostActiveSessionUi(
     val connectedAtMs: Long,
 )
 
+/** Progress/state of an outgoing file transfer started from the Host tab. */
+data class HostFileSendUi(
+    val sessionId: String,
+    val controllerName: String,
+    val fileName: String,
+    val sentBytes: Long,
+    val totalBytes: Long,
+    val preparing: Boolean = false,
+    val resumed: Boolean = false,
+) {
+    val percent: Int
+        get() = if (totalBytes <= 0L) {
+            0
+        } else {
+            ((sentBytes.coerceAtLeast(0L) * 100L) / totalBytes).coerceIn(0L, 100L).toInt()
+        }
+}
+
 /** Pending controller consent prompt shown while the host is waiting for Allow/Deny. */
 data class HostConsentUi(
     val id: String,
@@ -49,6 +67,8 @@ data class HostUiState(
     val statusMessage: String = "Hosting is stopped.",
     val errorMessage: String? = null,
     val streamSummary: String = "",
+    val activeFileSend: HostFileSendUi? = null,
+    val fileSendNotice: String? = null,
 ) {
     val activeSessionCount: Int
         get() = activeSessions.size
