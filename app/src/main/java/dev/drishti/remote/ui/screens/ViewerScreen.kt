@@ -55,6 +55,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +82,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +96,7 @@ import dev.drishti.core.input.InputControls
 import dev.drishti.core.input.RemoteKey
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ClipboardRules
+import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.ConnectionQualityRules
 import dev.drishti.core.session.ControllerCloseReasons
@@ -135,7 +140,11 @@ fun ViewerScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by sessionViewModel.uiState.collectAsStateWithLifecycle()
-    val frame by sessionViewModel.frame.collectAsStateWithLifecycle()
+    val reconnectNeedsSecret by sessionViewModel.reconnectNeedsSecret.collectAsStateWithLifecycle()
+    val reconnectError by sessionViewModel.reconnectError.collectAsStateWithLifecycle()
+    val reconnectUsesPassword by sessionViewModel.reconnectUsesPassword.collectAsStateWithLifecycle()
+    val frameState = sessionViewModel.frame.collectAsStateWithLifecycle()
+    val hasFrame by remember { derivedStateOf { frameState.value != null } }
     val stats by sessionViewModel.stats.collectAsStateWithLifecycle()
     val latencyMs by sessionViewModel.latencyMs.collectAsStateWithLifecycle()
     val selectedDisplay by sessionViewModel.selectedDisplay.collectAsStateWithLifecycle()
@@ -166,7 +175,9 @@ fun ViewerScreen(
     var chatInputFocused by remember { mutableStateOf(false) }
     var pendingNotificationPick by remember { mutableStateOf(false) }
     var pendingNotificationAcceptId by remember { mutableStateOf<UUID?>(null) }
+    var pendingNotificationAcceptAutoAccept by remember { mutableStateOf(false) }
     var pendingStorageAcceptId by remember { mutableStateOf<UUID?>(null) }
+    var pendingStorageAcceptAutoAccept by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -182,8 +193,10 @@ fun ViewerScreen(
         }
         val acceptId = pendingNotificationAcceptId
         pendingNotificationAcceptId = null
+        val autoAccept = pendingNotificationAcceptAutoAccept
+        pendingNotificationAcceptAutoAccept = false
         if (acceptId != null) {
-            sessionViewModel.acceptTransferOffer(acceptId)
+            sessionViewModel.acceptTransferOffer(acceptId, autoAccept)
         }
     }
     val storagePermissionLauncher = rememberLauncherForActivityResult(
@@ -191,9 +204,11 @@ fun ViewerScreen(
     ) { granted ->
         val acceptId = pendingStorageAcceptId
         pendingStorageAcceptId = null
+        val autoAccept = pendingStorageAcceptAutoAccept
+        pendingStorageAcceptAutoAccept = false
         if (acceptId != null) {
             if (granted) {
-                sessionViewModel.acceptTransferOffer(acceptId)
+                sessionViewModel.acceptTransferOffer(acceptId, autoAccept)
             } else {
                 Toast.makeText(
                     appContext,
@@ -257,7 +272,7 @@ fun ViewerScreen(
         }
     }
 
-    fun acceptOfferWithPermissions(transferId: UUID) {
+    fun acceptOfferWithPermissions(transferId: UUID, autoAcceptForSession: Boolean = false) {
         val needsLegacyStorage = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(
                 appContext,
@@ -265,6 +280,7 @@ fun ViewerScreen(
             ) != PackageManager.PERMISSION_GRANTED
         if (needsLegacyStorage) {
             pendingStorageAcceptId = transferId
+            pendingStorageAcceptAutoAccept = autoAcceptForSession
             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             return
         }
@@ -275,9 +291,10 @@ fun ViewerScreen(
             ) != PackageManager.PERMISSION_GRANTED
         if (needsNotificationPermission) {
             pendingNotificationAcceptId = transferId
+            pendingNotificationAcceptAutoAccept = autoAcceptForSession
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            sessionViewModel.acceptTransferOffer(transferId)
+            sessionViewModel.acceptTransferOffer(transferId, autoAcceptForSession)
         }
     }
 
@@ -450,24 +467,13 @@ fun ViewerScreen(
                     true
                 },
         ) {
-            frame?.let { decoded ->
-                Image(
-                    bitmap = decoded.image,
-                    contentDescription = "Remote PC screen",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                )
-                if (interactive) {
-                    TouchSurface(
-                        interactive = true,
-                        mode = inputMode,
-                        frameWidth = decoded.width,
-                        frameHeight = decoded.height,
-                        cursor = virtualCursor,
-                        onInput = sessionViewModel::sendInput,
-                    )
-                }
-            }
+            RemoteVideoSurface(
+                frameState = frameState,
+                interactive = interactive,
+                inputMode = inputMode,
+                virtualCursor = virtualCursor,
+                onInput = sessionViewModel::sendInput,
+            )
             when (val current = state) {
                 is SessionUiState.Connected -> ConnectedOverlay(
                     state = current,
@@ -475,7 +481,7 @@ fun ViewerScreen(
                     onToggleRecording = sessionViewModel::toggleRecording,
                     audio = audioState,
                     onToggleAudioMute = sessionViewModel::toggleAudioMute,
-                    hasFrame = frame != null,
+                    hasFrame = hasFrame,
                     stats = stats,
                     latencyMs = latencyMs,
                     streamDefaults = settings.stream,
@@ -616,7 +622,7 @@ fun ViewerScreen(
                     activeTransfers = activeTransfers,
                     failedSend = failedSend,
                     pendingOffer = pendingOffer,
-                    onAcceptOffer = { transferId -> acceptOfferWithPermissions(transferId) },
+                    onAcceptOffer = { transferId, autoAccept -> acceptOfferWithPermissions(transferId, autoAccept) },
                     onDeclineOffer = sessionViewModel::declineTransferOffer,
                     onSendFiles = { launchFilePicker() },
                     onCancelSend = sessionViewModel::cancelSendTransfer,
@@ -635,12 +641,44 @@ fun ViewerScreen(
 
                 is SessionUiState.Closed -> ClosedOverlay(
                     state = current,
-                    onReconnect = sessionViewModel::reconnect,
+                    reconnectNeedsSecret = reconnectNeedsSecret,
+                    reconnectError = reconnectError,
+                    reconnectUsesPassword = reconnectUsesPassword,
+                    onReconnect = { secret -> sessionViewModel.reconnect(secret) },
                     onDisconnect = sessionViewModel::dismissClosed,
                 )
 
                 else -> Unit
             }
+        }
+    }
+}
+
+@Composable
+private fun RemoteVideoSurface(
+    frameState: State<DecodedFrame?>,
+    interactive: Boolean,
+    inputMode: InputMode,
+    virtualCursor: VirtualCursor,
+    onInput: (ControlMessage) -> Unit,
+) {
+    val frame by frameState
+    frame?.let { decoded ->
+        Image(
+            bitmap = decoded.image,
+            contentDescription = "Remote PC screen",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
+        )
+        if (interactive) {
+            TouchSurface(
+                interactive = true,
+                mode = inputMode,
+                frameWidth = decoded.width,
+                frameHeight = decoded.height,
+                cursor = virtualCursor,
+                onInput = onInput,
+            )
         }
     }
 }
@@ -710,7 +748,7 @@ private fun ConnectedOverlay(
     activeTransfers: List<FileTransferProgress>,
     failedSend: FailedFileSendUi?,
     pendingOffer: FileTransferOffer?,
-    onAcceptOffer: (UUID) -> Unit,
+    onAcceptOffer: (UUID, Boolean) -> Unit,
     onDeclineOffer: (UUID) -> Unit,
     onSendFiles: () -> Unit,
     onCancelSend: () -> Unit,
@@ -855,7 +893,7 @@ private fun ConnectedOverlay(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 64.dp)
+                    .padding(top = 108.dp)
                     .consumeTouches(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -999,7 +1037,7 @@ private fun ConnectedOverlay(
         pendingOffer?.let { offer ->
             IncomingFileDialog(
                 offer = offer,
-                onAccept = { onAcceptOffer(offer.transferId) },
+                onAccept = { autoAccept -> onAcceptOffer(offer.transferId, autoAccept) },
                 onDecline = { onDeclineOffer(offer.transferId) },
             )
         }
@@ -1143,9 +1181,10 @@ private fun FailedSendCard(
 @Composable
 private fun IncomingFileDialog(
     offer: FileTransferOffer,
-    onAccept: () -> Unit,
+    onAccept: (Boolean) -> Unit,
     onDecline: () -> Unit,
 ) {
+    var autoAccept by rememberSaveable(offer.transferId) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDecline,
         title = { Text("Incoming file") },
@@ -1172,10 +1211,22 @@ private fun IncomingFileDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Auto-accept files from this PC for the rest of this session",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = autoAccept, onCheckedChange = { autoAccept = it })
+                }
             }
         },
         confirmButton = {
-            Button(onClick = onAccept) {
+            Button(onClick = { onAccept(autoAccept) }) {
                 Text("Accept")
             }
         },
@@ -1247,34 +1298,41 @@ private fun ChatPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     chat.lines.forEach { line ->
-                        Column(
+                        val mine = !line.fromHost
+                        Box(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart,
                         ) {
-                            Text(
-                                text = "${if (line.fromHost) hostName else "You"}  \u2022  " +
-                                    timeFormat.format(Date(line.timestampMs)),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (line.fromHost) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                },
-                                contentColor = if (line.fromHost) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
+                            Column(
+                                modifier = Modifier.widthIn(max = 280.dp),
+                                horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = line.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    text = "${if (line.fromHost) hostName else "You"}  \u2022  " +
+                                        timeFormat.format(Date(line.timestampMs)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (line.fromHost) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                    contentColor = if (line.fromHost) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                ) {
+                                    Text(
+                                        text = line.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1669,9 +1727,13 @@ private fun StatsPill(
 @Composable
 private fun ClosedOverlay(
     state: SessionUiState.Closed,
-    onReconnect: () -> Unit,
+    reconnectNeedsSecret: Boolean,
+    reconnectError: String?,
+    reconnectUsesPassword: Boolean,
+    onReconnect: (String?) -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    var reconnectSecret by rememberSaveable { mutableStateOf("") }
     val title: String
     val detail: String
     when (state.reason) {
@@ -1718,8 +1780,49 @@ private fun ClosedOverlay(
                 label = "Route",
                 value = connectionRouteLabel(state.route, state.transportKind),
             )
+            val error = reconnectError
+            if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (reconnectNeedsSecret) {
+                OutlinedTextField(
+                    value = reconnectSecret,
+                    onValueChange = { value ->
+                        reconnectSecret = if (reconnectUsesPassword) {
+                            value.take(256)
+                        } else {
+                            dev.drishti.core.crypto.OneTimeCode.formatInput(value).take(9)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(if (reconnectUsesPassword) "Current unattended password" else "Current one-time code")
+                    },
+                    singleLine = true,
+                    visualTransformation = if (reconnectUsesPassword) {
+                        PasswordVisualTransformation()
+                    } else {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (reconnectUsesPassword) {
+                            KeyboardType.Password
+                        } else {
+                            KeyboardType.Text
+                        },
+                        imeAction = ImeAction.Done,
+                    ),
+                )
+            }
             Button(
-                onClick = onReconnect,
+                onClick = {
+                    onReconnect(if (reconnectNeedsSecret) reconnectSecret else null)
+                },
+                enabled = !reconnectNeedsSecret || reconnectSecret.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Reconnect")

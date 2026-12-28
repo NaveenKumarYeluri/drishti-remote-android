@@ -155,6 +155,25 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         }
     }
 
+    suspend fun setHostAutoAcceptFiles(enabled: Boolean) {
+        update { current -> current.copy(hostAutoAcceptFiles = enabled) }
+    }
+
+    suspend fun setRecordingListLimit(limit: Int) {
+        update { current ->
+            current.copy(recordingListLimit = AppSettings.normalizeRecordingListLimit(limit))
+        }
+    }
+
+    suspend fun setLogRetention(days: Int, keepFiles: Int) {
+        update { current ->
+            current.copy(
+                logDeleteDays = AppSettings.normalizeLogDeleteDays(days),
+                logKeepFiles = AppSettings.normalizeLogKeepFiles(keepFiles),
+            )
+        }
+    }
+
     suspend fun ensureHostDeviceId(): String {
         val existing = settings.first().hostDeviceId
         if (HostRules.isValidDeviceId(existing)) {
@@ -211,6 +230,10 @@ private object Keys {
     val HOST_SHARE_AUDIO = booleanPreferencesKey("host.shareAudio")
     val HOST_ENABLE_P2P = booleanPreferencesKey("host.enableP2P")
     val HOST_CAPTURE_MAX_DIMENSION = intPreferencesKey("host.captureMaxDimension")
+    val HOST_AUTO_ACCEPT_FILES = booleanPreferencesKey("host.autoAcceptFiles")
+    val RECORDING_LIST_LIMIT = intPreferencesKey("recordings.listLimit")
+    val LOG_DELETE_DAYS = intPreferencesKey("logs.deleteDays")
+    val LOG_KEEP_FILES = intPreferencesKey("logs.keepFiles")
 }
 
 private fun Preferences.toAppSettings(): AppSettings {
@@ -252,6 +275,16 @@ private fun Preferences.toAppSettings(): AppSettings {
         hostEnableP2P = this[Keys.HOST_ENABLE_P2P] ?: true,
         hostCaptureMaxDimension = HostRules.normalizeCaptureMaxDimension(
             this[Keys.HOST_CAPTURE_MAX_DIMENSION],
+        ),
+        hostAutoAcceptFiles = this[Keys.HOST_AUTO_ACCEPT_FILES] ?: false,
+        recordingListLimit = AppSettings.normalizeRecordingListLimit(
+            this[Keys.RECORDING_LIST_LIMIT] ?: AppSettings.DEFAULT_RECORDING_LIST_LIMIT,
+        ),
+        logDeleteDays = AppSettings.normalizeLogDeleteDays(
+            this[Keys.LOG_DELETE_DAYS] ?: AppSettings.DEFAULT_LOG_DELETE_DAYS,
+        ),
+        logKeepFiles = AppSettings.normalizeLogKeepFiles(
+            this[Keys.LOG_KEEP_FILES] ?: AppSettings.DEFAULT_LOG_KEEP_FILES,
         ),
     )
 }
@@ -299,6 +332,10 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.HOST_CAPTURE_MAX_DIMENSION] = HostRules.normalizeCaptureMaxDimension(
         settings.hostCaptureMaxDimension,
     )
+    this[Keys.HOST_AUTO_ACCEPT_FILES] = settings.hostAutoAcceptFiles
+    this[Keys.RECORDING_LIST_LIMIT] = AppSettings.normalizeRecordingListLimit(settings.recordingListLimit)
+    this[Keys.LOG_DELETE_DAYS] = AppSettings.normalizeLogDeleteDays(settings.logDeleteDays)
+    this[Keys.LOG_KEEP_FILES] = AppSettings.normalizeLogKeepFiles(settings.logKeepFiles)
 }
 
 internal fun normalizeControllerName(raw: String?): String {

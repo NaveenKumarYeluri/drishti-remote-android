@@ -10,14 +10,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -27,9 +30,11 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,6 +89,7 @@ private data class HostStartRequest(
     val shareAudio: Boolean,
     val enableP2P: Boolean,
     val captureMaxDimension: Int,
+    val autoAcceptFiles: Boolean,
 )
 
 @Composable
@@ -158,6 +164,7 @@ fun HostScreen(
                 shareAudio = request.shareAudio,
                 enableP2P = request.enableP2P,
                 captureMaxDimension = request.captureMaxDimension,
+                autoAcceptFiles = request.autoAcceptFiles,
             )
         }
     }
@@ -327,6 +334,25 @@ fun HostScreen(
                                     }
                                 }
                             }
+                            val activeReceive = hostState.activeFileReceive
+                            if (activeReceive != null) {
+                                InfoRow(
+                                    label = "RECEIVING FILE",
+                                    value = "${activeReceive.fileName} \u2022 ${activeReceive.percent}% \u2022 " +
+                                        "${SessionFormat.bytes(activeReceive.receivedBytes)} / " +
+                                        SessionFormat.bytes(activeReceive.totalBytes),
+                                )
+                                LinearProgressIndicator(
+                                    progress = { activeReceive.percent / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedButton(
+                                    onClick = { AndroidHostService.cancelFileReceive(context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Cancel receive")
+                                }
+                            }
                             val activeSend = hostState.activeFileSend
                             if (activeSend != null) {
                                 val progressText = when {
@@ -353,6 +379,12 @@ fun HostScreen(
                                     }
                                 }
                                 InfoRow(label = "SENDING FILE", value = progressText)
+                                if (!activeSend.preparing) {
+                                    LinearProgressIndicator(
+                                        progress = { activeSend.percent / 100f },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -539,6 +571,7 @@ fun HostScreen(
                                 shareAudio = settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
                                 enableP2P = settings.hostEnableP2P,
                                 captureMaxDimension = HostRules.normalizeCaptureMaxDimension(settings.hostCaptureMaxDimension),
+                                autoAcceptFiles = settings.hostAutoAcceptFiles,
                             )
                             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                 as? MediaProjectionManager
@@ -640,21 +673,42 @@ private fun HostChatDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         lines.forEach { line ->
-                            Column(
+                            val mine = !line.fromController
+                            Box(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart,
                             ) {
-                                Text(
-                                    text = "${if (line.fromController) controllerName else "You"}  \u2022  " +
-                                        timeFormat.format(Date(line.timestampMs)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = line.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
+                                Column(
+                                    modifier = Modifier.widthIn(max = 280.dp),
+                                    horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "${if (line.fromController) controllerName else "You"}  \u2022  " +
+                                            timeFormat.format(Date(line.timestampMs)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (line.fromController) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        contentColor = if (line.fromController) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                    ) {
+                                        Text(
+                                            text = line.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -922,6 +976,12 @@ private fun HostSettingsCard(
             description = "Try a direct peer-to-peer UDP path (IPv4 or IPv6) when the self-hosted relay supports it, falling back to the relay if hole punching fails. Changes apply the next time hosting starts.",
             checked = settings.hostEnableP2P,
             onCheckedChange = { enabled -> settingsViewModel.setHostEnableP2P(enabled) },
+        )
+        ToggleRow(
+            title = "Auto-accept files from controllers",
+            description = "When off, each regular file sent by a controller asks Accept/Decline. Clipboard copied-file batches always sync automatically. Changes apply the next time hosting starts.",
+            checked = settings.hostAutoAcceptFiles,
+            onCheckedChange = { enabled -> settingsViewModel.setHostAutoAcceptFiles(enabled) },
         )
         Text(
             text = "Capture resolution",

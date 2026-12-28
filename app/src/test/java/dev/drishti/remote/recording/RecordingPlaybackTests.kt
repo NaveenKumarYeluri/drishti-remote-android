@@ -140,18 +140,24 @@ class RecordingPlaybackTests {
         val second = writeSample(dir, "session-a.drishtirec")
         File(dir, "notes.txt").writeText("not a recording")
         File(dir, "broken.drishtirec").writeText("DRIREC01bad")
-        val rows = RecordingsList.load(dir)
+        val page = RecordingsList.load(dir)
+        val rows = page.items
+        assertEquals(2, page.totalCount)
         assertEquals(2, rows.size)
         assertTrue(rows.any { it.filePath == first })
         assertTrue(rows.any { it.filePath == second })
         assertTrue(rows.all { it.detailText.contains("\u2022") })
         assertNotNull(rows.first().startedText)
+
+        val limited = RecordingsList.load(dir, limit = 1)
+        assertEquals(1, limited.items.size)
+        assertEquals(2, limited.totalCount)
     }
 
     @Test
     fun recordingsListHandlesMissingDirectory(): Unit = withTempDir { dir ->
         val missing = File(dir, "missing")
-        assertTrue(RecordingsList.load(missing).isEmpty())
+        assertTrue(RecordingsList.load(missing).items.isEmpty())
     }
 
     @Test

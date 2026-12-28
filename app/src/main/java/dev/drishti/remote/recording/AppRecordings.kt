@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import dev.drishti.core.recording.SessionRecordingConstants
 import dev.drishti.core.recording.SessionRecordingFile
+import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SessionFormat
 import java.io.File
 import java.io.IOException
@@ -62,19 +63,35 @@ data class RecordingRow(
 data class RecordingsUiState(
     val directoryPath: String = "",
     val items: List<RecordingRow> = emptyList(),
+    val totalCount: Int = 0,
+    val limit: Int = AppSettings.DEFAULT_RECORDING_LIST_LIMIT,
     val statusMessage: String = "",
     val isStatusError: Boolean = false,
 ) {
     val hasItems: Boolean get() = items.isNotEmpty()
     val isEmpty: Boolean get() = items.isEmpty()
     val hasStatus: Boolean get() = statusMessage.isNotEmpty()
+    val isTruncated: Boolean get() = totalCount > items.size
+    val summaryText: String
+        get() = when {
+            items.isEmpty() -> ""
+            isTruncated ->
+                "Showing the latest ${items.size} of $totalCount recordings. Older recordings are still in the folder."
+            else -> "Showing ${items.size} recording${if (items.size == 1) "" else "s"}."
+        }
 }
 
-/** Lists recent valid `.drishtirec` recordings newest first, capped at [AppRecordings.MAX_ROWS]. */
+/** One page of recent recordings plus the total number of valid files in the folder. */
+data class RecordingsPage(
+    val items: List<RecordingRow>,
+    val totalCount: Int,
+)
+
+/** Lists recent valid `.drishtirec` recordings newest first, capped at the configured limit. */
 object RecordingsList {
-    fun load(directory: File): List<RecordingRow> {
+    fun load(directory: File, limit: Int = AppSettings.DEFAULT_RECORDING_LIST_LIMIT): RecordingsPage {
         if (!directory.isDirectory) {
-            return emptyList()
+            return RecordingsPage(emptyList(), 0)
         }
         val files = directory.listFiles { file ->
             file.isFile && file.name.endsWith(SessionRecordingConstants.FILE_EXTENSION, ignoreCase = true)
@@ -92,13 +109,13 @@ object RecordingsList {
                 ),
             )
         }
-        return rows
-            .sortedWith(
-                compareByDescending<RecordingRow> { it.startedUtcMs }
-                    .thenComparator { a, b ->
-                        String.CASE_INSENSITIVE_ORDER.compare(b.fileName, a.fileName)
-                    },
-            )
-            .take(AppRecordings.MAX_ROWS)
+        val sorted = rows.sortedWith(
+            compareByDescending<RecordingRow> { it.startedUtcMs }
+                .thenComparator { a, b ->
+                    String.CASE_INSENSITIVE_ORDER.compare(b.fileName, a.fileName)
+                },
+        )
+        val capped = sorted.take(AppSettings.normalizeRecordingListLimit(limit))
+        return RecordingsPage(capped, sorted.size)
     }
 }

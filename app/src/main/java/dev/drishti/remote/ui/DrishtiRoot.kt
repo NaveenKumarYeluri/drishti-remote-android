@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -220,23 +222,39 @@ private fun HostFileOfferDialog(offer: HostFileOfferUi?) {
     if (offer == null) {
         return
     }
+    var autoAccept by rememberSaveable(offer.id) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { HostRuntime.respondFileOffer(offer.id, false) },
         title = { Text("Incoming file") },
         text = {
-            Text(
-                buildString {
-                    append(offer.controllerName)
-                    append(" wants to send a file to this device.\n\n")
-                    append(offer.fileName)
-                    append("\n")
-                    append(SessionFormat.bytes(offer.fileSize))
-                    append("\n\nSave to Downloads/DrishtiRemote?")
-                },
-            )
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    buildString {
+                        append(offer.controllerName)
+                        append(" wants to send a file to this device.\n\n")
+                        append(offer.fileName)
+                        append("\n")
+                        append(SessionFormat.bytes(offer.fileSize))
+                        append("\n\nSave to Downloads/DrishtiRemote?")
+                    },
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Auto-accept files from this controller for the rest of this session",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = autoAccept, onCheckedChange = { autoAccept = it })
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = { HostRuntime.respondFileOffer(offer.id, true) }) {
+            TextButton(onClick = { HostRuntime.respondFileOffer(offer.id, true, autoAccept) }) {
                 Text("Accept")
             }
         },

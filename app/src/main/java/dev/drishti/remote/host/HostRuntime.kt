@@ -42,6 +42,23 @@ data class HostFileSendUi(
         }
 }
 
+/** Progress/state of an incoming controller-to-host file transfer. */
+data class HostFileReceiveUi(
+    val sessionId: String,
+    val controllerName: String,
+    val fileName: String,
+    val receivedBytes: Long,
+    val totalBytes: Long,
+    val resumed: Boolean = false,
+) {
+    val percent: Int
+        get() = if (totalBytes <= 0L) {
+            0
+        } else {
+            ((receivedBytes.coerceAtLeast(0L) * 100L) / totalBytes).coerceIn(0L, 100L).toInt()
+        }
+}
+
 /** Failed or canceled host-to-controller file send retained for quick retry. */
 data class HostFailedFileSendUi(
     val sessionId: String,
@@ -63,6 +80,7 @@ data class HostConsentUi(
 /** Controller file offer waiting for the host user to accept or decline it. */
 data class HostFileOfferUi(
     val id: String,
+    val sessionId: String,
     val transferId: UUID,
     val controllerName: String,
     val fileName: String,
@@ -108,6 +126,7 @@ data class HostUiState(
     val errorMessage: String? = null,
     val streamSummary: String = "",
     val activeFileSend: HostFileSendUi? = null,
+    val activeFileReceive: HostFileReceiveUi? = null,
     val failedFileSend: HostFailedFileSendUi? = null,
     val fileSendNotice: String? = null,
     val audioSharing: Boolean = false,
@@ -130,7 +149,9 @@ object HostRuntime {
     private val consentLock = Any()
     private val fileOfferLock = Any()
     private var pendingFileOfferId: String? = null
+    private var pendingFileOfferSessionId: String? = null
     private var fileOfferDecision: CompletableDeferred<Boolean>? = null
+    private val autoAcceptFileOfferSessions = ConcurrentHashMap.newKeySet<String>()
     private val chatLineIds = AtomicLong(0L)
 
     @Volatile
@@ -246,6 +267,7 @@ object HostRuntime {
         relayUrl: String,
     ) {
         openChatSessionId = null
+        autoAcceptFileOfferSessions.clear()
         _state.update {
             HostUiState(
                 isRunning = false,
@@ -264,6 +286,7 @@ object HostRuntime {
         denyPendingConsent()
         denyPendingFileOffer()
         openChatSessionId = null
+        autoAcceptFileOfferSessions.clear()
         _state.update {
             HostUiState(
                 isRunning = false,
@@ -344,6 +367,7 @@ object HostRuntime {
      * clipboard copied-file batches still sync automatically.
      */
     suspend fun askFileOffer(
+        sessionId: String,
         controllerName: String,
         request: HostFileOfferRequest,
         timeoutMs: Long,
@@ -355,6 +379,7 @@ object HostRuntime {
                 return false
             }
             pendingFileOfferId = id
+            pendingFileOfferSessionId = sessionId
             fileOfferDecision = deferred
         }
         val expiresAt = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1L)
@@ -365,6 +390,7 @@ object HostRuntime {
                 current.copy(
                     pendingFileOffer = HostFileOfferUi(
                         id = id,
+                        sessionId = sessionId,
                         transferId = request.transferId,
                         controllerName = controllerName,
                         fileName = request.fileName,
@@ -384,6 +410,7 @@ object HostRuntime {
             synchronized(fileOfferLock) {
                 if (pendingFileOfferId == id) {
                     pendingFileOfferId = null
+                    pendingFileOfferSessionId = null
                     fileOfferDecision = null
                 }
             }
@@ -398,12 +425,23 @@ object HostRuntime {
         return result
     }
 
-    fun respondFileOffer(id: String, accept: Boolean) {
+    fun respondFileOffer(id: String, accept: Boolean, autoAcceptForSession: Boolean = false) {
         val decision = synchronized(fileOfferLock) {
-            if (pendingFileOfferId == id) fileOfferDecision else null
+            if (pendingFileOfferId == id) {
+                if (accept && autoAcceptForSession) {
+                    pendingFileOfferSessionId?.let { autoAcceptFileOfferSessions.add(it) }
+                }
+                fileOfferDecision
+            } else {
+                null
+            }
         }
         decision?.complete(accept)
     }
+
+    /** True when the host user chose to auto-accept this session's future file offers. */
+    fun isFileOfferAutoAccepted(sessionId: String): Boolean =
+        autoAcceptFileOfferSessions.contains(sessionId)
 
     private fun denyPendingConsent() {
         val pending = synchronized(consentLock) {
@@ -421,6 +459,7 @@ object HostRuntime {
         val decision = synchronized(fileOfferLock) {
             val current = fileOfferDecision
             pendingFileOfferId = null
+            pendingFileOfferSessionId = null
             fileOfferDecision = null
             current
         }

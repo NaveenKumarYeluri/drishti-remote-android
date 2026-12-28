@@ -159,6 +159,7 @@ class HostSession(
     private val audioSupported: Boolean = false,
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
+    private val onIncomingFileProgress: ((FileTransferProgress?) -> Unit)? = null,
 ) {
     private val closed = AtomicBoolean(false)
     private val startedAtMs = System.currentTimeMillis()
@@ -487,6 +488,7 @@ class HostSession(
                 bytesTransferred = resumeOffset,
                 totalBytes = state.size,
                 resumed = state.resumed,
+                paused = state.paused,
             )
             if (state.clipboardGroup == null) {
                 onProgress?.invoke(startProgress)
@@ -556,6 +558,7 @@ class HostSession(
                                 bytesTransferred = offset,
                                 totalBytes = state.size,
                                 resumed = state.resumed,
+                                paused = state.paused,
                             ),
                         )
                     }
@@ -631,6 +634,10 @@ class HostSession(
         state.resumeSignal.trySend(Unit)
         return true
     }
+
+    /** True while the active outgoing host file transfer is paused. */
+    fun isOutgoingFilePaused(): Boolean =
+        synchronized(outgoingLock) { outgoingFile }?.paused ?: false
 
     /** Aborts the session immediately. */
     fun abort() {
@@ -777,6 +784,8 @@ class HostSession(
         var received: Long,
         val clipboardGroup: String? = null,
         val clipboardLast: Boolean = false,
+        val wasResumed: Boolean = false,
+        var lastReportNanos: Long = 0L,
     )
 
     private class PendingIncomingOffer(
@@ -852,6 +861,7 @@ class HostSession(
                 bytesTransferred = hashed,
                 totalBytes = total,
                 preparing = true,
+                paused = state.paused,
             ),
         )
     }
@@ -1170,6 +1180,7 @@ class HostSession(
             received = offset,
             clipboardGroup = clipboardGroup,
             clipboardLast = clipboardLast,
+            wasResumed = offset > 0L,
         )
         sendControl(
             ControlMessage(
@@ -1179,6 +1190,21 @@ class HostSession(
                 resumeOffset = offset,
             ),
         )
+        incomingFile?.takeIf { it.transferId == transferId }?.let { active ->
+            active.lastReportNanos = System.nanoTime()
+            if (active.clipboardGroup == null) {
+                onIncomingFileProgress?.invoke(
+                    FileTransferProgress(
+                        transferId = active.transferId,
+                        direction = FileTransferDirection.Receive,
+                        fileName = active.fileName,
+                        bytesTransferred = active.received,
+                        totalBytes = active.size,
+                        resumed = active.wasResumed,
+                    ),
+                )
+            }
+        }
         return true
     }
 
@@ -1200,6 +1226,23 @@ class HostSession(
             incoming.received += chunk.data.size
         } catch (_: Exception) {
             failIncomingFile(incoming, "The host could not write the file.")
+            return
+        }
+        val now = System.nanoTime()
+        if (incoming.clipboardGroup == null &&
+            (incoming.received >= incoming.size || now - incoming.lastReportNanos >= PROGRESS_INTERVAL_NANOS)
+        ) {
+            incoming.lastReportNanos = now
+            onIncomingFileProgress?.invoke(
+                FileTransferProgress(
+                    transferId = incoming.transferId,
+                    direction = FileTransferDirection.Receive,
+                    fileName = incoming.fileName,
+                    bytesTransferred = incoming.received,
+                    totalBytes = incoming.size,
+                    resumed = incoming.wasResumed,
+                ),
+            )
         }
     }
 
@@ -1250,9 +1293,47 @@ class HostSession(
                 fileSize = incoming.size,
             ),
         )
+        if (incoming.clipboardGroup == null) {
+            onIncomingFileProgress?.invoke(
+                FileTransferProgress(
+                    transferId = transferId,
+                    direction = FileTransferDirection.Receive,
+                    fileName = finalName,
+                    bytesTransferred = incoming.size,
+                    totalBytes = incoming.size,
+                    resumed = incoming.wasResumed,
+                ),
+            )
+            onIncomingFileProgress?.invoke(null)
+        }
         if (clipboardLocations != null && !viewOnly) {
             applyClipboardFilesFromController(clipboardLocations)
         }
+    }
+
+    /**
+     * Cancels an active controller->host file transfer, preserves any resumable partial, and
+     * replies with `file_error` so the controller stops sending. Returns false when idle.
+     */
+    suspend fun cancelIncomingFile(): Boolean {
+        val incoming = incomingFile ?: return false
+        incomingFile = null
+        incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+        try {
+            incoming.stream.close()
+        } catch (_: Exception) {
+            // ignored
+        }
+        try {
+            incoming.target.abort(preservePartial = true)
+        } catch (_: Exception) {
+            // ignored
+        }
+        if (incoming.clipboardGroup == null) {
+            onIncomingFileProgress?.invoke(null)
+        }
+        sendFileError(incoming.transferId, "The file transfer was canceled.")
+        return true
     }
 
     private suspend fun handleFileCancel(message: ControlMessage) {
@@ -1280,6 +1361,9 @@ class HostSession(
         } catch (_: Exception) {
             // ignored
         }
+        if (incoming.clipboardGroup == null) {
+            onIncomingFileProgress?.invoke(null)
+        }
     }
 
     private suspend fun failIncomingFile(incoming: IncomingFile, error: String) {
@@ -1296,6 +1380,9 @@ class HostSession(
             incoming.target.abort(preservePartial = false)
         } catch (_: Exception) {
             // ignored
+        }
+        if (incoming.clipboardGroup == null) {
+            onIncomingFileProgress?.invoke(null)
         }
         sendFileError(incoming.transferId, error)
     }
@@ -1324,6 +1411,9 @@ class HostSession(
         incomingFile = null
         if (incoming == null) {
             return
+        }
+        if (incoming.clipboardGroup == null) {
+            onIncomingFileProgress?.invoke(null)
         }
         try {
             incoming.stream.close()

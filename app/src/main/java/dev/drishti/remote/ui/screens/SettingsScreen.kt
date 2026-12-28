@@ -94,8 +94,10 @@ fun SettingsScreen(
     }
     var playerPath by remember { mutableStateOf<String?>(null) }
     var deleteCandidate by remember { mutableStateOf<RecordingRow?>(null) }
+    var logDeleteRequest by remember { mutableStateOf<LogDeleteRequest?>(null) }
     LaunchedEffect(Unit) {
         viewModel.refreshRecordings()
+        viewModel.refreshLogs(context)
     }
     val canSaveName = nameInput.isNotBlank() && nameInput.trim() != settings.controllerName
     val exportLogsLauncher = rememberLauncherForActivityResult(
@@ -381,6 +383,52 @@ fun SettingsScreen(
                     label = "RECORDINGS FOLDER",
                     value = recordingsState.directoryPath.ifBlank { "Unavailable" },
                 )
+                Text(
+                    text = "Show latest recordings",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(5, 10, 25).forEach { option ->
+                        FilterChip(
+                            selected = settings.recordingListLimit == option,
+                            onClick = { viewModel.setRecordingListLimit(option) },
+                            label = { Text("Latest $option") },
+                        )
+                    }
+                }
+                var customRecordingLimit by rememberSaveable(settings.recordingListLimit) {
+                    mutableStateOf(settings.recordingListLimit.toString())
+                }
+                OutlinedTextField(
+                    value = customRecordingLimit,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(3)
+                        customRecordingLimit = digits
+                        val limit = digits.toIntOrNull()
+                        if (limit != null &&
+                            limit in AppSettings.MIN_RECORDING_LIST_LIMIT..AppSettings.MAX_RECORDING_LIST_LIMIT &&
+                            limit != settings.recordingListLimit
+                        ) {
+                            viewModel.setRecordingListLimit(limit)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Custom limit (1-500)") },
+                    supportingText = { Text("Older recordings stay in the folder and are not listed here.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                if (recordingsState.hasItems) {
+                    Text(
+                        text = recordingsState.summaryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -502,6 +550,11 @@ fun SettingsScreen(
                     label = "Log folder",
                     value = AppLog.directory(context).absolutePath,
                 )
+                InfoRow(
+                    label = "Stored logs",
+                    value = "${logState.fileCount} file${if (logState.fileCount == 1) "" else "s"} \u2022 " +
+                        SessionFormat.bytes(logState.totalBytes),
+                )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -513,6 +566,74 @@ fun SettingsScreen(
                     ) {
                         Text("Export logs")
                     }
+                    OutlinedButton(onClick = { viewModel.refreshLogs(context) }) {
+                        Text("Refresh")
+                    }
+                }
+                Text(
+                    text = "Delete logs by age or file count",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                var logDeleteDaysInput by rememberSaveable(settings.logDeleteDays) {
+                    mutableStateOf(settings.logDeleteDays.toString())
+                }
+                OutlinedTextField(
+                    value = logDeleteDaysInput,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(3)
+                        logDeleteDaysInput = digits
+                        digits.toIntOrNull()
+                            ?.takeIf { it in 1..365 }
+                            ?.let { viewModel.setLogRetentionValues(it, settings.logKeepFiles) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Delete logs older than (days)") },
+                    supportingText = { Text("Rotated files older than this are deleted and older active lines are trimmed.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                OutlinedButton(
+                    onClick = {
+                        val days = (logDeleteDaysInput.toIntOrNull() ?: settings.logDeleteDays).coerceIn(1, 365)
+                        logDeleteRequest = LogDeleteRequest.Older(days)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Delete older logs")
+                }
+                var logKeepFilesInput by rememberSaveable(settings.logKeepFiles) {
+                    mutableStateOf(settings.logKeepFiles.toString())
+                }
+                OutlinedTextField(
+                    value = logKeepFilesInput,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(1)
+                        logKeepFilesInput = digits
+                        digits.toIntOrNull()
+                            ?.takeIf { it in 1..AppSettings.MAX_LOG_KEEP_FILES }
+                            ?.let { viewModel.setLogRetentionValues(settings.logDeleteDays, it) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Keep latest log files (1-5)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                OutlinedButton(
+                    onClick = {
+                        val keep = (logKeepFilesInput.toIntOrNull() ?: settings.logKeepFiles)
+                            .coerceIn(1, AppSettings.MAX_LOG_KEEP_FILES)
+                        logDeleteRequest = LogDeleteRequest.Keep(keep)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Delete extra log files")
+                }
+                OutlinedButton(
+                    onClick = { logDeleteRequest = LogDeleteRequest.All },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Delete all logs")
                 }
                 val logStatus = logState.message
                 if (logStatus != null) {
@@ -578,6 +699,54 @@ fun SettingsScreen(
             },
         )
     }
+
+    logDeleteRequest?.let { request ->
+        val (title, message, action) = when (request) {
+            is LogDeleteRequest.Older -> Triple(
+                "Delete older logs?",
+                "Rotated log files older than ${request.days} day${if (request.days == 1) "" else "s"} will be deleted and older lines will be removed from the active log.",
+                { viewModel.deleteLogsOlderThan(context, request.days) },
+            )
+
+            is LogDeleteRequest.Keep -> Triple(
+                "Delete extra log files?",
+                "Only the latest ${request.keep} log file${if (request.keep == 1) "" else "s"} will be kept; older rotated files will be deleted.",
+                { viewModel.keepLatestLogFiles(context, request.keep) },
+            )
+
+            LogDeleteRequest.All -> Triple(
+                "Delete all logs?",
+                "All retained diagnostic log files will be permanently deleted from this device.",
+                { viewModel.deleteAllLogs(context) },
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { logDeleteRequest = null },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        logDeleteRequest = null
+                        action()
+                    },
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { logDeleteRequest = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+private sealed interface LogDeleteRequest {
+    data class Older(val days: Int) : LogDeleteRequest
+    data class Keep(val keep: Int) : LogDeleteRequest
+    data object All : LogDeleteRequest
 }
 
 private val LOG_EXPORT_NAME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")

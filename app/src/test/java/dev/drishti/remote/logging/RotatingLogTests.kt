@@ -91,4 +91,38 @@ class RotatingLogTests {
         assertTrue(content.contains("x".repeat(1_979)))
         assertFalse(content.contains("x".repeat(1_980)))
     }
+
+    @Test
+    fun deleteOlderKeepLatestAndDeleteAllManageFiles(): Unit = withTempDirectory { directory ->
+        val log = RotatingLog(directory, maxFileBytes = 1024 * 1024, maxFiles = 4)
+        val now = 1_700_000_000_000L
+        val oldLine = "[2020-01-01T10:00:00.000Z] [INFO ] [Old] old line"
+        val newLine = "[2023-11-10T10:00:00.000Z] [INFO ] [New] new line"
+        File(directory, "drishti.log").writeText("$oldLine\n$newLine\n")
+        val newerRotated = File(directory, "drishti.1.log").apply {
+            writeText("[2023-11-10T10:00:00.000Z] [INFO ] [New] rotated\n")
+            setLastModified(now - 24L * 60L * 60L * 1000L)
+        }
+        val olderRotated = File(directory, "drishti.2.log").apply {
+            writeText(oldLine + "\n")
+            setLastModified(now - 30L * 24L * 60L * 60L * 1000L)
+        }
+
+        assertEquals(3, log.logFileDetails().size)
+        assertEquals(2, log.deleteOlderThan(now - 7L * 24L * 60L * 60L * 1000L))
+        assertFalse(olderRotated.exists())
+        assertTrue(newerRotated.exists())
+        val active = File(directory, "drishti.log").readText()
+        assertFalse(active.contains("old line"))
+        assertTrue(active.contains("new line"))
+
+        assertEquals(1, log.keepLatestFiles(1))
+        assertFalse(newerRotated.exists())
+        assertTrue(File(directory, "drishti.log").exists())
+        assertEquals(0, log.keepLatestFiles(1))
+
+        assertEquals(1, log.deleteAll())
+        assertTrue(log.logFiles().isEmpty())
+        assertEquals(0, log.deleteAll())
+    }
 }

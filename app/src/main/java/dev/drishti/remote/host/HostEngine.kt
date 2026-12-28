@@ -72,6 +72,7 @@ class HostEngine(
         val shareAudio: Boolean = false,
         val enableP2P: Boolean = true,
         val captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
+        val autoAcceptFiles: Boolean = false,
     )
 
     private data class ActiveSessionEntry(
@@ -121,6 +122,9 @@ class HostEngine(
     private var fileSendJob: Job? = null
     private var activeFileSendSession: HostSession? = null
     private var lastFailedFileSend: PendingFileRetry? = null
+
+    @Volatile
+    private var activeFileReceiveSession: HostSession? = null
 
     private data class PendingFileRetry(
         val sessionId: String,
@@ -202,7 +206,7 @@ class HostEngine(
                                     totalBytes = progress.totalBytes,
                                     preparing = progress.preparing,
                                     resumed = progress.resumed,
-                                    paused = false,
+                                    paused = entry.session.isOutgoingFilePaused(),
                                 ),
                             )
                         }
@@ -283,27 +287,35 @@ class HostEngine(
     fun toggleFileSendPause() {
         val session = synchronized(fileSendLock) { activeFileSendSession } ?: return
         val active = HostRuntime.state.value.activeFileSend ?: return
-        if (active.paused) {
-            session.resumeOutgoingFile()
-            updateHostState { state ->
-                val current = state.activeFileSend
-                if (current == null || current.sessionId != active.sessionId) {
-                    state
-                } else {
-                    state.copy(activeFileSend = current.copy(paused = false))
-                }
+        val pause = !session.isOutgoingFilePaused()
+        val changed = if (pause) session.pauseOutgoingFile() else session.resumeOutgoingFile()
+        if (!changed) {
+            return
+        }
+        updateHostState { state ->
+            val current = state.activeFileSend
+            if (current == null || current.sessionId != active.sessionId) {
+                state
+            } else {
+                state.copy(
+                    activeFileSend = current.copy(
+                        paused = session.isOutgoingFilePaused(),
+                    ),
+                )
             }
-        } else {
-            if (!session.pauseOutgoingFile()) {
-                return
-            }
-            updateHostState { state ->
-                val current = state.activeFileSend
-                if (current == null || current.sessionId != active.sessionId) {
-                    state
-                } else {
-                    state.copy(activeFileSend = current.copy(paused = true))
-                }
+        }
+    }
+
+    /** Cancels an active incoming controller-to-host file transfer, if any. */
+    fun cancelFileReceive() {
+        val session = activeFileReceiveSession ?: return
+        scope.launch {
+            try {
+                session.cancelIncomingFile()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The session loop reports connection failures.
             }
         }
     }
@@ -758,19 +770,26 @@ class HostEngine(
                 onFileOffered = { request ->
                     val activeSession = sessionHolder
                     if (activeSession != null) {
-                        scope.launch {
-                            val accepted = HostRuntime.askFileOffer(
-                                controllerName = handshake.controllerName,
-                                request = request,
-                                timeoutMs = HostSession.FILE_OFFER_TIMEOUT_MS,
-                            )
-                            if (accepted) {
+                        if (config.autoAcceptFiles || HostRuntime.isFileOfferAutoAccepted(sessionId)) {
+                            scope.launch {
                                 activeSession.acceptIncomingFileOffer(request.transferId)
-                            } else {
-                                activeSession.declineIncomingFileOffer(
-                                    request.transferId,
-                                    "The file transfer was declined on the Android host.",
+                            }
+                        } else {
+                            scope.launch {
+                                val accepted = HostRuntime.askFileOffer(
+                                    sessionId = sessionId,
+                                    controllerName = handshake.controllerName,
+                                    request = request,
+                                    timeoutMs = HostSession.FILE_OFFER_TIMEOUT_MS,
                                 )
+                                if (accepted) {
+                                    activeSession.acceptIncomingFileOffer(request.transferId)
+                                } else {
+                                    activeSession.declineIncomingFileOffer(
+                                        request.transferId,
+                                        "The file transfer was declined on the Android host.",
+                                    )
+                                }
                             }
                         }
                     }
@@ -788,6 +807,34 @@ class HostEngine(
                     capture?.updateConfig(config)
                     HostRuntime.update {
                         it.copy(streamSummary = streamSummary(config))
+                    }
+                },
+                onIncomingFileProgress = { progress ->
+                    if (progress != null) {
+                        activeFileReceiveSession = sessionHolder
+                        updateHostState { state ->
+                            state.copy(
+                                activeFileReceive = HostFileReceiveUi(
+                                    sessionId = sessionId,
+                                    controllerName = handshake.controllerName,
+                                    fileName = progress.fileName,
+                                    receivedBytes = progress.bytesTransferred,
+                                    totalBytes = progress.totalBytes,
+                                    resumed = progress.resumed,
+                                ),
+                            )
+                        }
+                    } else {
+                        if (activeFileReceiveSession === sessionHolder) {
+                            activeFileReceiveSession = null
+                        }
+                        updateHostState { state ->
+                            if (state.activeFileReceive?.sessionId == sessionId) {
+                                state.copy(activeFileReceive = null)
+                            } else {
+                                state
+                            }
+                        }
                     }
                 },
             )
@@ -812,6 +859,16 @@ class HostEngine(
                 throw e
             } finally {
                 sessions.remove(sessionId)
+                if (activeFileReceiveSession === sessionHolder) {
+                    activeFileReceiveSession = null
+                }
+                HostRuntime.update { state ->
+                    if (state.activeFileReceive?.sessionId == sessionId) {
+                        state.copy(activeFileReceive = null)
+                    } else {
+                        state
+                    }
+                }
                 HostRuntime.removeChatThread(sessionId)
                 publishActiveSessions()
                 HostAccessibilityService.instance?.resetKeyState()
@@ -998,6 +1055,7 @@ class HostEngine(
             active
         }
         lastFailedFileSend = null
+        activeFileReceiveSession = null
         sendJob?.cancel()
         relayJob?.cancel()
         relayJob = null

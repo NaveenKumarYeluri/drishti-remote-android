@@ -50,6 +50,32 @@ class SettingsStoreTests {
         assertEquals(UpdateFrequency.DEFAULT_CUSTOM_DAYS, settings.updates.customDays)
         assertFalse(settings.updates.autoDownload)
         assertFalse(settings.updates.includePrereleases)
+        assertFalse(settings.hostAutoAcceptFiles)
+        assertEquals(AppSettings.DEFAULT_RECORDING_LIST_LIMIT, settings.recordingListLimit)
+        assertEquals(AppSettings.DEFAULT_LOG_DELETE_DAYS, settings.logDeleteDays)
+        assertEquals(AppSettings.DEFAULT_LOG_KEEP_FILES, settings.logKeepFiles)
+    }
+
+    @Test
+    fun hostAutoAcceptRecordingLimitAndLogRetentionPersistAndClamp(): Unit = runTest {
+        val store = store()
+        store.setHostAutoAcceptFiles(true)
+        assertTrue(store.settings.firstValue().hostAutoAcceptFiles)
+
+        store.setRecordingListLimit(9999)
+        assertEquals(AppSettings.MAX_RECORDING_LIST_LIMIT, store.settings.firstValue().recordingListLimit)
+        store.setRecordingListLimit(0)
+        assertEquals(AppSettings.MIN_RECORDING_LIST_LIMIT, store.settings.firstValue().recordingListLimit)
+        store.setRecordingListLimit(25)
+        assertEquals(25, store.settings.firstValue().recordingListLimit)
+
+        store.setLogRetention(999, 99)
+        val settings = store.settings.firstValue()
+        assertEquals(365, settings.logDeleteDays)
+        assertEquals(AppSettings.MAX_LOG_KEEP_FILES, settings.logKeepFiles)
+        store.setLogRetention(14, 3)
+        assertEquals(14, store.settings.firstValue().logDeleteDays)
+        assertEquals(3, store.settings.firstValue().logKeepFiles)
     }
 
     @Test

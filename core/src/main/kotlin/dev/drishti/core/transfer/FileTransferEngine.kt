@@ -64,6 +64,11 @@ class FileTransferEngine(
     @Volatile
     private var closed = false
 
+    // Controller-side trust: when true, regular host offers are accepted without a prompt for
+    // the rest of this session (clipboard batches already auto-accept).
+    @Volatile
+    private var autoAcceptOffers = false
+
     // Guarded by lock.
     private var sendState: SendState? = null
     private var activeSendJob: Job? = null
@@ -235,8 +240,14 @@ class FileTransferEngine(
         emitEvent(FileTransferEvent.Progress(updated))
     }
 
-    /** Accepts [transferId] if it is still the pending host offer. */
-    fun acceptOffer(transferId: UUID) {
+    /**
+     * Accepts [transferId] if it is still the pending host offer. When [autoAcceptForSession] is
+     * true, later regular host offers in this session are accepted without prompting.
+     */
+    fun acceptOffer(transferId: UUID, autoAcceptForSession: Boolean = false) {
+        if (autoAcceptForSession) {
+            autoAcceptOffers = true
+        }
         commands.trySend(EngineCommand.AcceptOffer(transferId))
     }
 
@@ -362,6 +373,7 @@ class FileTransferEngine(
                 bytesTransferred = resumeOffset,
                 totalBytes = state.size,
                 resumed = state.resumed,
+                paused = state.paused,
             )
             if (state.clipboardGroup == null) {
                 setProgress(startProgress)
@@ -511,6 +523,7 @@ class FileTransferEngine(
             totalBytes = totalBytes,
             resumed = false,
             preparing = true,
+            paused = state.paused,
         )
         setProgress(progress)
         emitEvent(FileTransferEvent.Progress(progress))
@@ -693,6 +706,10 @@ class FileTransferEngine(
         if (clipboardGroup != null) {
             // Clipboard file batches are accepted automatically (no prompt); limits were checked above.
             acceptOfferInternal(offer, clipboardGroup, clipboardLast)
+            return
+        }
+        if (autoAcceptOffers) {
+            acceptOfferInternal(offer, clipboardGroup = null, clipboardLast = false)
             return
         }
         val pending = PendingOffer(offer)

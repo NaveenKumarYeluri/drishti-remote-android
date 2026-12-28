@@ -60,4 +60,20 @@ object AppLog {
             stream.flush()
         }
     }
+
+    fun logFileDetails(context: Context): List<LogFileDetail> = current(context).logFileDetails()
+
+    fun deleteAll(context: Context): Int = current(context).deleteAll()
+
+    fun deleteOlderThan(context: Context, days: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        if (days <= 0) return 0
+        val cutoffMs = nowMs - days.toLong() * 24L * 60L * 60L * 1000L
+        return current(context).deleteOlderThan(cutoffMs)
+    }
+
+    fun keepLatestFiles(context: Context, keepCount: Int): Int =
+        current(context).keepLatestFiles(keepCount)
+
+    private fun current(context: Context): RotatingLog =
+        writer ?: RotatingLog(directory(context))
 }

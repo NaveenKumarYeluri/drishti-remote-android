@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import dev.drishti.remote.MainActivity
 import dev.drishti.remote.R
 import dev.drishti.remote.data.HostRules
+import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.logging.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,15 @@ class AndroidHostService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_CANCEL_FILE_RECEIVE -> {
+                val activeEngine = engine
+                if (activeEngine == null) {
+                    stopHosting()
+                } else {
+                    activeEngine.cancelFileReceive()
+                }
+                return START_NOT_STICKY
+            }
             ACTION_PAUSE_RESUME_FILE -> {
                 engine?.toggleFileSendPause()
                 return START_NOT_STICKY
@@ -123,6 +133,7 @@ class AndroidHostService : Service() {
         val captureMaxDimension = HostRules.normalizeCaptureMaxDimension(
             intent.getIntExtra(EXTRA_CAPTURE_MAX_DIMENSION, HostRules.DEFAULT_CAPTURE_MAX_DIMENSION),
         )
+        val autoAcceptFiles = intent.getBooleanExtra(EXTRA_AUTO_ACCEPT_FILES, false)
         HostRuntime.markStarting(deviceId, hostName, port, relayUrl)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -162,6 +173,7 @@ class AndroidHostService : Service() {
                 shareAudio = shareAudio,
                 enableP2P = enableP2P,
                 captureMaxDimension = captureMaxDimension,
+                autoAcceptFiles = autoAcceptFiles,
             ),
             onHostStopped = { stopHosting() },
         )
@@ -202,6 +214,23 @@ class AndroidHostService : Service() {
                     state.pendingConsent != null && state.isRunning -> {
                         val consent = state.pendingConsent
                         "Connection request from ${consent.controllerName} \u2014 open Drishti Remote to approve"
+                    }
+
+                    state.activeFileReceive != null && state.isRunning -> {
+                        val receive = state.activeFileReceive
+                        "Receiving ${receive.fileName} \u2022 ${receive.percent}% \u2022 " +
+                            "${SessionFormat.bytes(receive.receivedBytes)} / ${SessionFormat.bytes(receive.totalBytes)}"
+                    }
+
+                    state.activeFileSend != null && state.isRunning -> {
+                        val send = state.activeFileSend
+                        val verb = when {
+                            send.paused -> "Sending paused"
+                            send.preparing -> "Preparing"
+                            else -> "Sending"
+                        }
+                        "$verb ${send.fileName} \u2022 ${send.percent}% \u2022 " +
+                            "${SessionFormat.bytes(send.sentBytes)} / ${SessionFormat.bytes(send.totalBytes)}"
                     }
 
                     state.activeSessions.isNotEmpty() && state.unreadChatCount > 0 -> {
@@ -344,6 +373,7 @@ class AndroidHostService : Service() {
         const val ACTION_STOP = "dev.drishti.remote.action.HOST_STOP"
         const val ACTION_SEND_FILE = "dev.drishti.remote.action.HOST_SEND_FILE"
         const val ACTION_CANCEL_FILE = "dev.drishti.remote.action.HOST_CANCEL_FILE"
+        const val ACTION_CANCEL_FILE_RECEIVE = "dev.drishti.remote.action.HOST_CANCEL_FILE_RECEIVE"
         const val ACTION_PAUSE_RESUME_FILE = "dev.drishti.remote.action.HOST_PAUSE_RESUME_FILE"
         const val ACTION_RETRY_FILE = "dev.drishti.remote.action.HOST_RETRY_FILE"
         const val ACTION_DISMISS_FAILED_FILE = "dev.drishti.remote.action.HOST_DISMISS_FAILED_FILE"
@@ -359,6 +389,7 @@ class AndroidHostService : Service() {
         const val EXTRA_SHARE_AUDIO = "host_share_audio"
         const val EXTRA_ENABLE_P2P = "host_enable_p2p"
         const val EXTRA_CAPTURE_MAX_DIMENSION = "host_capture_max_dimension"
+        const val EXTRA_AUTO_ACCEPT_FILES = "host_auto_accept_files"
         const val EXTRA_SESSION_ID = "host_session_id"
         const val EXTRA_FILE_URI = "host_file_uri"
         const val EXTRA_CHAT_TEXT = "host_chat_text"
@@ -378,6 +409,7 @@ class AndroidHostService : Service() {
             shareAudio: Boolean = false,
             enableP2P: Boolean = true,
             captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
+            autoAcceptFiles: Boolean = false,
         ) {
             val intent = Intent(context, AndroidHostService::class.java).apply {
                 action = ACTION_START
@@ -392,6 +424,7 @@ class AndroidHostService : Service() {
                 putExtra(EXTRA_SHARE_AUDIO, shareAudio)
                 putExtra(EXTRA_ENABLE_P2P, enableP2P)
                 putExtra(EXTRA_CAPTURE_MAX_DIMENSION, HostRules.normalizeCaptureMaxDimension(captureMaxDimension))
+                putExtra(EXTRA_AUTO_ACCEPT_FILES, autoAcceptFiles)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -423,6 +456,18 @@ class AndroidHostService : Service() {
             try {
                 val intent = Intent(context, AndroidHostService::class.java).apply {
                     action = ACTION_CANCEL_FILE
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Cancels an active incoming controller-to-host file transfer, if any. */
+        fun cancelFileReceive(context: Context) {
+            try {
+                val intent = Intent(context, AndroidHostService::class.java).apply {
+                    action = ACTION_CANCEL_FILE_RECEIVE
                 }
                 context.startService(intent)
             } catch (_: Exception) {

@@ -6,6 +6,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+/** One retained log file with display metadata. */
+data class LogFileDetail(
+    val file: File,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+)
+
 /**
  * Small privacy-conscious rolling text log mirroring the Windows `RotatingLogWriter`: each line
  * is a single timestamped UTF-8 entry with control characters flattened so callers cannot inject
@@ -67,6 +74,85 @@ class RotatingLog(
         }
         if (activeLogFile.isFile) files.add(activeLogFile)
         files
+    }
+
+    /** Retained log files with size and last-modified metadata, newest first. */
+    fun logFileDetails(): List<LogFileDetail> = synchronized(gate) {
+        logFiles()
+            .map { file -> LogFileDetail(file, file.length(), file.lastModified()) }
+            .sortedByDescending { it.lastModifiedMs }
+    }
+
+    /** Deletes every retained log file. Returns the number of files removed. */
+    fun deleteAll(): Int = synchronized(gate) {
+        var removed = 0
+        for (file in logFiles()) {
+            try {
+                if (file.delete()) removed++
+            } catch (_: Exception) {
+                // Best effort; skip files that cannot be removed right now.
+            }
+        }
+        removed
+    }
+
+    /**
+     * Deletes rotated files older than [cutoffMs] and removes older lines from the active log.
+     * Returns the number of files removed or trimmed.
+     */
+    fun deleteOlderThan(cutoffMs: Long): Int = synchronized(gate) {
+        var changed = 0
+        for (file in logFiles()) {
+            try {
+                if (file.canonicalPath == activeLogFile.canonicalPath) {
+                    val lines = file.readLines(Charsets.UTF_8)
+                    val kept = ArrayList<String>(lines.size)
+                    var removed = 0
+                    for (line in lines) {
+                        val timestamp = parseLineTimestampMs(line)
+                        if (timestamp != null && timestamp < cutoffMs) {
+                            removed++
+                        } else {
+                            kept.add(line)
+                        }
+                    }
+                    if (removed > 0) {
+                        changed++
+                        if (kept.isEmpty()) {
+                            file.delete()
+                        } else {
+                            file.writeText(kept.joinToString("\n") + "\n", Charsets.UTF_8)
+                        }
+                    }
+                } else if (file.lastModified() < cutoffMs) {
+                    if (file.delete()) changed++
+                }
+            } catch (_: Exception) {
+                // Best effort; logging must never break the UI.
+            }
+        }
+        changed
+    }
+
+    /**
+     * Keeps the newest [keepCount] log files (including the active log) and deletes older
+     * rotated files. Returns the number of files removed.
+     */
+    fun keepLatestFiles(keepCount: Int): Int = synchronized(gate) {
+        val keep = keepCount.coerceIn(1, maxFiles)
+        if (keep >= maxFiles) {
+            return@synchronized 0
+        }
+        var removed = 0
+        for (index in keep until maxFiles) {
+            val file = rotatedFile(index)
+            try {
+                if (file.isFile && file.delete()) removed++
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+        removed
     }
 
     /** Builds a single text report containing all retained log files. */
@@ -163,6 +249,20 @@ class RotatingLog(
             val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
             formatter.timeZone = TimeZone.getTimeZone("UTC")
             return formatter.format(Date(timestampMs.coerceAtLeast(0L)))
+        }
+
+        internal fun parseLineTimestampMs(line: String): Long? {
+            if (line.length < 26 || line[0] != '[' || line[25] != ']') {
+                return null
+            }
+            return try {
+                val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                formatter.timeZone = TimeZone.getTimeZone("UTC")
+                formatter.isLenient = false
+                formatter.parse(line.substring(1, 25))?.time
+            } catch (_: Exception) {
+                null
+            }
         }
 
         fun formatUtc(timestampMs: Long): String {

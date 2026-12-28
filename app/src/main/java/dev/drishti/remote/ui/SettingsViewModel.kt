@@ -57,6 +57,8 @@ data class UpdateUiState(
 data class LogUiState(
     val message: String? = null,
     val isError: Boolean = false,
+    val fileCount: Int = 0,
+    val totalBytes: Long = 0L,
 )
 
 /** Exposes persisted [AppSettings] to the UI and drives the in-app updater. */
@@ -98,6 +100,114 @@ class SettingsViewModel(
 
     fun refreshRecordings() {
         viewModelScope.launch { reloadRecordings() }
+    }
+
+    /** Changes how many recent recordings are listed and refreshes the list. */
+    fun setRecordingListLimit(limit: Int) {
+        val normalized = AppSettings.normalizeRecordingListLimit(limit)
+        viewModelScope.launch {
+            store.setRecordingListLimit(normalized)
+            reloadRecordings()
+        }
+    }
+
+    fun refreshLogs(context: android.content.Context) {
+        viewModelScope.launch { reloadLogs(context) }
+    }
+
+    fun deleteLogsOlderThan(context: android.content.Context, days: Int) {
+        val normalizedDays = AppSettings.normalizeLogDeleteDays(days)
+        viewModelScope.launch {
+            val keep = store.settings.first().logKeepFiles
+            store.setLogRetention(normalizedDays, keep)
+            val error = withContext(Dispatchers.IO) {
+                runCatching { AppLog.deleteOlderThan(context, normalizedDays) }
+            }
+            val result = error.getOrNull()
+            if (result == null) {
+                AppLog.warn("Logs", "Could not delete older logs.")
+            }
+            reloadLogs(
+                context = context,
+                message = if (result == null) {
+                    "Could not delete older logs."
+                } else if (result == 0) {
+                    "No logs older than $normalizedDays day${if (normalizedDays == 1) "" else "s"} were found."
+                } else {
+                    "Deleted or trimmed logs older than $normalizedDays day${if (normalizedDays == 1) "" else "s"} ($result file${if (result == 1) "" else "s"})."
+                },
+                isError = result == null,
+            )
+        }
+    }
+
+    fun keepLatestLogFiles(context: android.content.Context, keepFiles: Int) {
+        val normalizedKeep = AppSettings.normalizeLogKeepFiles(keepFiles)
+        viewModelScope.launch {
+            val days = store.settings.first().logDeleteDays
+            store.setLogRetention(days, normalizedKeep)
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AppLog.keepLatestFiles(context, normalizedKeep) }
+            }
+            val removed = result.getOrNull()
+            if (removed == null) {
+                AppLog.warn("Logs", "Could not delete older log files.")
+            }
+            reloadLogs(
+                context = context,
+                message = when {
+                    removed == null -> "Could not delete older log files."
+                    removed == 0 -> "There are already at most $normalizedKeep log file${if (normalizedKeep == 1) "" else "s"}."
+                    else -> "Removed $removed older log file${if (removed == 1) "" else "s"}; kept the latest $normalizedKeep."
+                },
+                isError = removed == null,
+            )
+        }
+    }
+
+    fun deleteAllLogs(context: android.content.Context) {
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                runCatching { AppLog.deleteAll(context) }
+            }.getOrNull()
+            if (removed == null) {
+                AppLog.warn("Logs", "Could not delete logs.")
+            }
+            reloadLogs(
+                context = context,
+                message = when {
+                    removed == null -> "Could not delete logs."
+                    removed == 0 -> "No log files to delete."
+                    else -> "Deleted $removed log file${if (removed == 1) "" else "s"}."
+                },
+                isError = removed == null,
+            )
+        }
+    }
+
+    private suspend fun reloadLogs(
+        context: android.content.Context,
+        message: String? = _logState.value.message,
+        isError: Boolean = _logState.value.isError,
+    ) {
+        val details = withContext(Dispatchers.IO) {
+            runCatching { AppLog.logFileDetails(context) }
+        }.getOrNull()
+        if (details == null) {
+            _logState.value = LogUiState(
+                message = message ?: "Could not read the logs folder.",
+                isError = true,
+                fileCount = 0,
+                totalBytes = 0L,
+            )
+            return
+        }
+        _logState.value = LogUiState(
+            message = message,
+            isError = isError,
+            fileCount = details.size,
+            totalBytes = details.sumOf { it.sizeBytes },
+        )
     }
 
     /** Deletes one recording inside the recordings folder and refreshes the Settings list. */
@@ -193,12 +303,15 @@ class SettingsViewModel(
 
     suspend fun reloadRecordings() {
         try {
-            val rows = withContext(recordingsDispatcher) {
-                RecordingsList.load(recordingsDirectory)
+            val limit = AppSettings.normalizeRecordingListLimit(store.settings.first().recordingListLimit)
+            val page = withContext(recordingsDispatcher) {
+                RecordingsList.load(recordingsDirectory, limit)
             }
             _recordingsState.value = RecordingsUiState(
                 directoryPath = recordingsDirectory.path,
-                items = rows,
+                items = page.items,
+                totalCount = page.totalCount,
+                limit = limit,
                 statusMessage = "",
                 isStatusError = false,
             )
@@ -209,6 +322,8 @@ class SettingsViewModel(
             _recordingsState.value = RecordingsUiState(
                 directoryPath = recordingsDirectory.path,
                 items = emptyList(),
+                totalCount = 0,
+                limit = _recordingsState.value.limit,
                 statusMessage = "Could not read the recordings folder.",
                 isStatusError = true,
             )
@@ -283,6 +398,19 @@ class SettingsViewModel(
         viewModelScope.launch {
             store.setHostCaptureMaxDimension(value)
             AppLog.info("Host", "Host capture resolution updated.")
+        }
+    }
+
+    fun setHostAutoAcceptFiles(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setHostAutoAcceptFiles(enabled)
+            AppLog.info("Host", "Host file auto-accept " + if (enabled) "enabled." else "disabled.")
+        }
+    }
+
+    fun setLogRetentionValues(days: Int, keepFiles: Int) {
+        viewModelScope.launch {
+            store.setLogRetention(days, keepFiles)
         }
     }
 

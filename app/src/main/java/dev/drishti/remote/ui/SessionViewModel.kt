@@ -23,6 +23,7 @@ import dev.drishti.core.session.ControllerConnectStage
 import dev.drishti.core.session.ControllerConnectionState
 import dev.drishti.core.session.ControllerSession
 import dev.drishti.core.session.ControllerSessionInfo
+import dev.drishti.core.session.HandshakeErrors
 import dev.drishti.core.transport.RelaySession
 import dev.drishti.core.transport.TcpTransport
 import dev.drishti.core.transfer.FileTransferDirection
@@ -204,6 +205,15 @@ class SessionViewModel(
     private val _activeSession = MutableStateFlow<ControllerSession?>(null)
     val activeSession: StateFlow<ControllerSession?> = _activeSession.asStateFlow()
 
+    private val _reconnectNeedsSecret = MutableStateFlow(false)
+    val reconnectNeedsSecret: StateFlow<Boolean> = _reconnectNeedsSecret.asStateFlow()
+
+    private val _reconnectError = MutableStateFlow<String?>(null)
+    val reconnectError: StateFlow<String?> = _reconnectError.asStateFlow()
+
+    private val _reconnectUsesPassword = MutableStateFlow(false)
+    val reconnectUsesPassword: StateFlow<Boolean> = _reconnectUsesPassword.asStateFlow()
+
     private val _frame = MutableStateFlow<DecodedFrame?>(null)
     val frame: StateFlow<DecodedFrame?> = _frame.asStateFlow()
 
@@ -291,13 +301,34 @@ class SessionViewModel(
         connectJob = viewModelScope.launch { runConnect(request) }
     }
 
-    /** Reconnects to the host that just closed unexpectedly, reusing the in-memory request. */
-    fun reconnect() {
+    /**
+     * Reconnects to the host that just closed unexpectedly, reusing the in-memory request.
+     * When [newSecret] is supplied after an authentication failure, it is used only for this
+     * attempt and kept in memory for the new session.
+     */
+    fun reconnect(newSecret: String? = null) {
+        val closed = _uiState.value as? SessionUiState.Closed ?: return
         val request = lastRequest ?: return
         if (connectJob?.isActive == true || active != null) {
             return
         }
-        connectJob = viewModelScope.launch { runConnect(request) }
+        val suppliedSecret = newSecret?.trim().orEmpty()
+        val attempt = if (suppliedSecret.isEmpty()) {
+            request
+        } else {
+            val normalized = if (request.authMode == ControlTypes.AUTH_CODE) {
+                dev.drishti.core.crypto.OneTimeCode.normalize(suppliedSecret)
+            } else {
+                suppliedSecret
+            }
+            val copy = request.copy(secret = normalized)
+            lastRequest = copy
+            copy
+        }
+        _reconnectError.value = null
+        _reconnectNeedsSecret.value = false
+        _reconnectUsesPassword.value = false
+        connectJob = viewModelScope.launch { runConnect(attempt, reconnectClosed = closed) }
     }
 
     fun cancelConnect() {
@@ -326,6 +357,9 @@ class SessionViewModel(
         if (_uiState.value is SessionUiState.Closed) {
             _uiState.value = SessionUiState.Idle
             lastRequest = null
+            _reconnectNeedsSecret.value = false
+            _reconnectUsesPassword.value = false
+            _reconnectError.value = null
             clearMedia()
         }
     }
@@ -527,8 +561,8 @@ class SessionViewModel(
         transferEngine?.cancelReceive()
     }
 
-    fun acceptTransferOffer(transferId: UUID) {
-        transferEngine?.acceptOffer(transferId)
+    fun acceptTransferOffer(transferId: UUID, autoAcceptForSession: Boolean = false) {
+        transferEngine?.acceptOffer(transferId, autoAcceptForSession)
     }
 
     fun declineTransferOffer(transferId: UUID) {
@@ -778,7 +812,10 @@ class SessionViewModel(
         _chatError.value = null
     }
 
-    private suspend fun runConnect(request: ConnectRequest) {
+    private suspend fun runConnect(
+        request: ConnectRequest,
+        reconnectClosed: SessionUiState.Closed? = null,
+    ) {
         val label = request.displayLabel
         clearMedia()
         stopTransferEngine()
@@ -804,7 +841,11 @@ class SessionViewModel(
         } catch (e: Exception) {
             val failure = ConnectErrors.fromThrowable(e, request.targetText)
             AppLog.warn("Session", "Connection failed while opening transport: ${failure.code}.")
-            _uiState.value = SessionUiState.Failed(failure.code, failure.message)
+            if (reconnectClosed != null) {
+                restoreReconnectFailure(reconnectClosed, failure.code, failure.message)
+            } else {
+                _uiState.value = SessionUiState.Failed(failure.code, failure.message)
+            }
             return
         }
 
@@ -847,7 +888,11 @@ class SessionViewModel(
             }
             val failure = ConnectErrors.fromThrowable(e, request.targetText)
             AppLog.warn("Session", "Connection failed during handshake: ${failure.code}.")
-            _uiState.value = SessionUiState.Failed(failure.code, failure.message)
+            if (reconnectClosed != null) {
+                restoreReconnectFailure(reconnectClosed, failure.code, failure.message)
+            } else {
+                _uiState.value = SessionUiState.Failed(failure.code, failure.message)
+            }
             return
         }
 
@@ -857,7 +902,11 @@ class SessionViewModel(
             val message = result.errorMessage?.takeIf { it.isNotBlank() }
                 ?: ConnectErrors.toUserMessage(code)
             AppLog.warn("Session", "Connection rejected: ${code ?: "unknown"}.")
-            _uiState.value = SessionUiState.Failed(code, message)
+            if (reconnectClosed != null) {
+                restoreReconnectFailure(reconnectClosed, code, message)
+            } else {
+                _uiState.value = SessionUiState.Failed(code, message)
+            }
             return
         }
 
@@ -890,6 +939,9 @@ class SessionViewModel(
         bytesReceived = 0L
         clearMedia()
         _activeSession.value = session
+        _reconnectNeedsSecret.value = false
+        _reconnectUsesPassword.value = false
+        _reconnectError.value = null
         audioController.onConnected(info.supportsAudio)
         _uiState.value = SessionUiState.Connected(
             info = info,
@@ -909,6 +961,28 @@ class SessionViewModel(
             saveConnectedDevice(request, info, startedAt)
         }
         startWatch(session)
+    }
+
+    private fun restoreReconnectFailure(
+        closed: SessionUiState.Closed,
+        code: String?,
+        message: String,
+    ) {
+        _uiState.value = closed
+        val isAuthFailure = code == HandshakeErrors.AUTH_FAILED ||
+            message.contains("incorrect", ignoreCase = true) ||
+            message.contains("Authentication failed", ignoreCase = true)
+        _reconnectNeedsSecret.value = isAuthFailure
+        val isPassword = lastRequest?.authMode == ControlTypes.AUTH_PASSWORD
+        _reconnectUsesPassword.value = isAuthFailure && isPassword
+        val friendly = when {
+            isAuthFailure && isPassword ->
+                "Reconnect failed: authentication failed. Enter the current unattended password."
+            isAuthFailure ->
+                "Reconnect failed: authentication failed. Enter the current one-time code."
+            else -> "Reconnect failed: $message"
+        }
+        _reconnectError.value = friendly
     }
 
     private fun startInputSender(session: ControllerSession) {
@@ -1192,6 +1266,9 @@ class SessionViewModel(
         audioController.onSessionClosed()
         stopTransferEngine()
         stopInputSender()
+        _reconnectNeedsSecret.value = false
+        _reconnectUsesPassword.value = false
+        _reconnectError.value = null
         val endedAt = System.currentTimeMillis()
         val outcome = SessionOutcomes.fromCloseReason(reason)
         AppLog.info(

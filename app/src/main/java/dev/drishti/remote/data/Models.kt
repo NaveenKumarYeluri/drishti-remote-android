@@ -314,12 +314,33 @@ data class AppSettings(
     val hostEnableP2P: Boolean = true,
     /** Longest-side capture cap while hosting (1280/1920/2560). */
     val hostCaptureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
+    /** Ask before saving regular files sent by controllers (clipboard batches stay automatic). */
+    val hostAutoAcceptFiles: Boolean = false,
+    /** Maximum number of recent recordings listed in Settings; older files stay in the folder. */
+    val recordingListLimit: Int = DEFAULT_RECORDING_LIST_LIMIT,
+    /** Default age in days for the Settings "delete older logs" action. */
+    val logDeleteDays: Int = DEFAULT_LOG_DELETE_DAYS,
+    /** Default file count for the Settings "keep latest logs" action. */
+    val logKeepFiles: Int = DEFAULT_LOG_KEEP_FILES,
 ) {
     companion object {
         const val DEFAULT_CONTROLLER_NAME = "Android"
         const val MAX_CONTROLLER_NAME_LENGTH = 64
         const val MAX_HISTORY_ENTRIES = 100
         const val MAX_SAVED_DEVICES = 50
+        const val DEFAULT_RECORDING_LIST_LIMIT = 10
+        const val MIN_RECORDING_LIST_LIMIT = 1
+        const val MAX_RECORDING_LIST_LIMIT = 500
+        const val DEFAULT_LOG_DELETE_DAYS = 7
+        const val DEFAULT_LOG_KEEP_FILES = 5
+        const val MAX_LOG_KEEP_FILES = 5
+
+        fun normalizeRecordingListLimit(value: Int): Int =
+            value.coerceIn(MIN_RECORDING_LIST_LIMIT, MAX_RECORDING_LIST_LIMIT)
+
+        fun normalizeLogDeleteDays(value: Int): Int = value.coerceIn(1, 365)
+
+        fun normalizeLogKeepFiles(value: Int): Int = value.coerceIn(1, MAX_LOG_KEEP_FILES)
     }
 }
 
