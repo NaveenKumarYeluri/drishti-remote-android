@@ -58,8 +58,10 @@ both directions (snapshot precedence files → image → text, `host_file_start`
 echo suppression, view-only blocked); Android host system audio sharing (Milestone 21: Host tab
 **Share system audio** off by default, Android 10+ `RECORD_AUDIO` playback capture via
 MediaProjection, 48 kHz stereo PCM packet kind 6, `supportsAudio` only while capture active,
-view-only allowed, never recorded/logged; Android 9 and older show a disabled note); host P2P
-remains unavailable. See details below. |
+view-only allowed, never recorded/logged; Android 9 and older show a disabled note); Android host
+Direct P2P relay→UDP upgrade (Milestone 22: Host tab toggle **Direct P2P (UDP hole punching)** on
+by default, `register.supportsP2P`, host-side negotiation before SRP, active sessions/consent
+"Direct P2P", clean relay fallback, IPv4 only, no mid-session fallback). See details below. |
 
 ## Feature details and follow-ups
 
@@ -315,12 +317,13 @@ remains unavailable. See details below. |
    JVM-tested; device/instrumentation QA is still required for MediaStore/legacy paths,
    FileProvider URI grants and clipboard images/files.
 10. **Direct P2P cross-network QA pending**: JVM/loopback tests cover UDP reflection, reliable UDP
-    transport, negotiation abort/fallback and a controller session upgraded to `DirectUdp`, but
-    real carrier/office NATs, symmetric NAT, firewall prompt behavior and simultaneous
+    transport, negotiation abort/fallback, controller and Android host relay→DirectUdp upgrades,
+    but real carrier/office NATs, symmetric NAT, firewall prompt behavior and simultaneous
     bidirectional traffic over a mobile network still need manual testing on a phone with the
-    Windows host and a relay advertising `udpPort`. P2P is IPv4 only, has no mid-session fallback
-    to relay, and does not support HTTP proxies; `ControllerSession.connect` adds up to
-    `p2pTimeoutMs` (3 s) before falling back when hole punching is impossible.
+    Windows/Android host and a relay advertising `udpPort`. P2P is IPv4 only, has no mid-session
+    fallback to relay, and does not support HTTP proxies; `ControllerSession.connect` and the
+    Android host each add up to `p2pTimeoutMs` / `HOST_P2P_TIMEOUT_MS` (3 s) before falling back
+    when hole punching is impossible.
 11. **Android host MVP limitations**: attended one-time-code sessions require approval; optional
     unattended password auth is available when a password verifier is set in the Host tab
     (password connections skip approval, missing verifier gets `unattended_disabled`);
@@ -344,8 +347,12 @@ remains unavailable. See details below. |
     opt-in off by default (Android 10+ only, needs `RECORD_AUDIO`, advertised via
     `session_info.supportsAudio=true` only while AudioPlaybackCapture started; captures
     media/game playback, never the microphone, works in view-only, never logged/recorded; Android
-    9 and older report unsupported); host P2P (`supportsP2P` omitted, relay-only for NAT) is not
-    offered; controller host-side `host_file_*` receiving works as in Windows;
+    9 and older report unsupported); host Direct P2P relay→UDP upgrade is available with the
+    Host tab **Direct P2P (UDP hole punching)** toggle on by default
+    (`register.supportsP2P=true`, `incoming.p2p`/`udpPort`, host-side offer/probe/commit before
+    SRP, relay transport closed on success, active session/consent logs show "Direct P2P";
+    fallback to relay on failure; IPv4 only, no mid-session fallback, no HTTP proxy); controller
+    host-side `host_file_*` receiving works as in Windows;
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
     gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
@@ -517,7 +524,10 @@ remains unavailable. See details below. |
   blocked), Android host system audio (Host tab **Share system audio** toggle + Android 10+
   `RECORD_AUDIO` permission, play media on the phone while hosting, verify controller audio and
   Mute/Unmute, view-only receives audio, permission deny/regrant, toggle off/restart, Android 9
-  disabled note, stop releases capture), host plain-text and
+  disabled note, stop releases capture), Android host Direct P2P (Host tab toggle on/off, relay
+  advertising `p2p`/`udpPort`, connect from Android or Windows controller, verify active session
+  shows **Direct P2P** and consent/logs record direct P2P; block UDP or disable host/controller
+  P2P and confirm relay fallback within ~3 s; toggle off and restart gives relay-only), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password

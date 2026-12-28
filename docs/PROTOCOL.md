@@ -177,9 +177,14 @@ The Android host uses the same v1 wire protocol as the Windows host; no new cont
 types were added. Direct TCP uses `[kind:1][length:4 BE][payload]` on port `47821` (editable in
 Hosting settings), LAN discovery emits `DRISHTI_DISCOVERY_V1` announcements with
 `platform: "android"`, and relay hosting connects to `/ws/host` with `register {deviceId, name,
-platform:"android", version}` (no `supportsP2P`, so relay sessions stay on the relay), handles
-`registered`, `incoming {sessionId, controllerName}`, `relay` text (base64), binary
-`[16-byte .NET GUID][sealed packet]`, `peer_left` and sends `close_session`. `HostHandshake`
+platform:"android", version, supportsP2P?}` (`supportsP2P: true` unless host Direct P2P is
+disabled), handles `registered`, `incoming {sessionId, controllerName, p2p?, udpPort?}`, `relay`
+text (base64), binary `[16-byte .NET GUID][sealed packet]`, `peer_left` and sends
+`close_session`. When the incoming session advertises `p2p: true` with a valid `udpPort`, host P2P
+is enabled, and the relay host is known, the host runs the same `drishti-p2p:` offer/probe/commit
+negotiation as the controller (host role) before `HostHandshake`, closes the relay transport on
+success (session traffic then uses `DRU1` UDP), and falls back to the relay/replay transport on
+any failure; no mid-session fallback exists. `HostHandshake`
 accepts one-time-code (`auth: "code"`) sessions with approval, and optional unattended password
 (`auth: "password"`) sessions when a stored `SrpVerifier` is configured; password sessions skip
 the approval callback, missing verifier returns `unattended_disabled`, wrong password returns

@@ -26,7 +26,11 @@ cloud backup. Uninstalling the app removes the app-private data.
 ## Network traffic
 
 - **Direct / LAN sessions**: connect only to the address the user enters or selects from UDP 47825
-  LAN discovery; payloads are end-to-end encrypted (SRP-6a + AES-256-GCM).
+  LAN discovery; payloads are end-to-end encrypted (SRP-6a + AES-256-GCM). When a relay session
+  upgrades to Direct P2P, the app exchanges UDP reflection/hole-punch candidates and probes only
+  with the paired peer and the configured relay's UDP reflector (no personal data beyond IP/port
+  metadata already required for networking); traffic stays end-to-end encrypted, and the relay is
+  closed on success.
 - **Relay sessions**: connect to the user-supplied relay URL and send the target 9-digit ID and
   controller name as required by the protocol; no other identity is sent.
 - **LAN discovery**: listens to host announcements on UDP 47825; it does not upload device data.

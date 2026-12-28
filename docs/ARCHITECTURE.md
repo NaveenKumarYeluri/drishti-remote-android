@@ -148,6 +148,11 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   transfer per session, view-only blocked) and outbound JPEG `VideoFramePacket`s. Host system audio
   uses `HostSession.sendAudio(pcm)` (packet kind 6, `AudioRules.isValidChunk`, ignored when
   `audioSupported` is false/closed) and is allowed in view-only sessions.
+  Host relay transports implement `P2PRelayEndpoint` (`RelayHostConnection.open(enableP2P)` sends
+  `register.supportsP2P` and builds per-session capabilities from `incoming.p2p`/`udpPort`);
+  `upgradeHostRelayToP2P(relay, timeoutMs)` wraps the internal `P2PNegotiator` in host role for
+  `HostEngine`, which upgrades relay sessions before `HostHandshake` and closes the relay transport
+  on success (replay/relay fallback otherwise).
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.
@@ -166,8 +171,11 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   them through a bounded drop-oldest channel to every active session when the opt-in
   `hostShareAudio` setting is enabled (stopped with hosting); `HostUnattended`
   validates/encodes the optional unattended password verifier; `HostScreen` is the Host tab (start permission flow, device ID, code
-  and countdown, addresses/relay status, active sessions, settings) and `DrishtiRoot` shows the
-  global consent dialog. Host settings/device ID live in DataStore via `HostRules`.
+  and countdown, addresses/relay status, active sessions, settings including the Direct P2P toggle
+  which feeds `HostEngine.HostLaunchConfig.enableP2P` and `RelayHostConnection.open`, and the host
+  audio toggle) and `DrishtiRoot` shows the global consent dialog. Host settings/device ID live
+  in DataStore via `HostRules`; `HostEngine` upgrades relay sessions with
+  `upgradeHostRelayToP2P` before `HostHandshake` and labels upgraded sessions Direct P2P.
 
 ## App layers (`dev.drishti.remote`)
 

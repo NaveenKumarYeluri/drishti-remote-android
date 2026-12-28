@@ -9,7 +9,7 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-21
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-22
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
@@ -43,9 +43,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   cap, hidden and blocked for view-only sessions), optional **Share system audio** for the host
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
   capture as 48 kHz stereo PCM to controllers, works in view-only, never recorded or logged),
-  and an ongoing foreground-service
-  notification. Host P2P is not offered by the Android
-  host yet; view-only controllers are supported (and clipboard/file transfer is blocked in
+  Direct P2P (relay sessions upgrade to encrypted IPv4 UDP hole punching when the relay advertises
+  it; Host tab toggle on by default; clean relay fallback), and an ongoing foreground-service
+  notification; view-only controllers are supported (and clipboard/file transfer is blocked in
   view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
   automatically stops MediaProjection when the screen is locked or the power button is pressed,
@@ -61,8 +61,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   - **Direct TCP** - `host` or `host:port` (default `47821`).
   - **Relay** - 9-digit device ID through a self-hosted relay server (`ws://` or `wss://`).
 - **Direct P2P (UDP hole punching)** - relayed sessions upgrade automatically to an encrypted
-  direct UDP path (`DRU1`) when the relay advertises P2P and the Windows host allows it, falling
-  back cleanly to the relay if hole punching fails. Viewer and history label the route
+  direct UDP path (`DRU1`) when the relay advertises P2P and the host allows it (Windows host, or
+  Android host with **Direct P2P** enabled in Hosting settings, on by default), falling
+  back cleanly to the relay if hole punching fails. Viewer, host and history label the route
   **Direct P2P** (IPv4 only; no mid-session fallback).
 - **End-to-end security** - SRP-6a (RFC 3526 2048-bit group, SHA-256) with the host's one-time code
   or unattended password, then AES-256-GCM session packets with directional keys and counter

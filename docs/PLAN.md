@@ -525,6 +525,25 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 22 - Android host Direct P2P (relay UDP hole punching) (implementation complete; manual QA pending)
+
+- **Core** (`2f3506c`): public `HostP2PResult` and `upgradeHostRelayToP2P(relay, timeoutMs)` wrap
+  the internal `P2PNegotiator` in host role; non-capable endpoints return unchanged. `RelayHostConnection`
+  gains `enableP2P` (default true) in `open`, sends `register.supportsP2P` when enabled, records
+  relay host, parses `incoming.p2p`/`incoming.udpPort` per session; `RelayHostSessionTransport`
+  implements `P2PRelayEndpoint` (`supportsP2P`, `udpReflectorPort`, `relayHost`). Tests added in
+  `P2PNegotiatorTests` for loopback host upgrade over real `UdpTransport` and legacy fallback.
+- **App** (`eadd889`, green CI run `52217550762`): `AppSettings.hostEnableP2P` default on;
+  `SettingsStore`/`SettingsViewModel` persistence and generic log; `HostEngine` passes `enableP2P`
+  to `RelayHostConnection.open`, attempts host P2P upgrade before SRP on relay sessions when
+  enabled, closes the relay transport on success, updates transport label to "Direct P2P" (consent,
+  active sessions, logs), and uses the replay/relay transport on fallback; `AndroidHostService`
+  forwards the extra; Host settings card adds the toggle; `SettingsStoreTests` covers default/persist.
+- **Limits / manual QA**: relay must advertise `p2p: true`/`udpPort` (server UDP reflector bound),
+  host toggle on, controller P2P enabled; IPv4 only, no mid-session fallback, no HTTP proxy;
+  loopback/JVM tests cover negotiation and fallback, while real-NAT/cross-network QA is pending.
+  Next remaining host gaps: raw key injection and host session history.
+
 ## Milestone 21 - Android host system audio sharing (implementation complete; manual QA pending)
 
 - **Core** (`b409def`): `SecureSession.sendAudio(pcm)` encodes packet kind 6 via
@@ -741,12 +760,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: host-side P2P UDP hole punching, raw keyboard injection (IME/key event
-  strategy), controller host-session history, and configurable capture resolution/rotation
-  handling. Plain-text clipboard sync is implemented in Milestone 15, PNG clipboard images in
-  Milestone 16, the unattended password verifier in Milestone 17, controller->host file receiving
-  in Milestone 18, host->controller file sending in Milestone 19, copied-file clipboard batches
-  in Milestone 20 and host system audio sharing in Milestone 21.
+- Android host extensions: raw keyboard injection (IME/key event strategy), controller host-session
+  history, and configurable capture resolution/rotation handling. Plain-text clipboard sync is
+  implemented in Milestone 15, PNG clipboard images in Milestone 16, the unattended password
+  verifier in Milestone 17, controller->host file receiving in Milestone 18, host->controller file
+  sending in Milestone 19, copied-file clipboard batches in Milestone 20, host system audio
+  sharing in Milestone 21 and host Direct P2P in Milestone 22.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
