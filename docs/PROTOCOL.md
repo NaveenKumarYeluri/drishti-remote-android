@@ -262,7 +262,8 @@ off; `supportsAudio` is taken only from `session_info.supportsAudio ?: false`.
   `file_accept {transferId, fileName, resumeOffset?}` (possibly renamed to avoid collisions) ->
   chunks -> `file_complete {transferId, fileSize}` -> `file_done` or `file_error`. Regular
   controller->host offers on Android hosts prompt Accept/Decline for up to 60 s and reply
-  `file_error` on decline; clipboard batches stay automatic.
+  `file_error` on decline; the prompt can auto-accept that controller for the rest of the session,
+  and the Host settings toggle can auto-accept all regular offers; clipboard batches stay automatic.
 - Host -> controller: `host_file_start {transferId, fileName, fileSize, resumeKey?}` -> controller
   replies `host_file_accept {transferId, fileName, resumeOffset?}` or `host_file_reject` -> chunks
   -> `host_file_complete {transferId, fileSize}` -> controller replies `host_file_done {transferId,
@@ -354,8 +355,12 @@ fails. The source address of the datagram is the host's direct TCP address.
 
 - SRP handshake timeout 20 s; approval wait up to 90 s; relay `connect` response 20 s.
 - File transfer: sender waits 75 s for accept (covering a 60 s user prompt) and 30 s for final
-  confirmation after `file_complete`; host file offers expire after 60 s. Unknown-size Android
+  confirmation after `file_complete`; host file offers expire after 60 s. Active outgoing sends can
+  be paused/resumed between chunks (`FileTransferProgress.paused`). Unknown-size Android
   content URIs are spooled to a temporary cache file before `file_start` so the exact size is known.
+- Viewer reconnect reuses the in-memory request; if authentication fails (for example a rotated
+  attended one-time code), Android asks for the current one-time code or unattended password and
+  retries with it in memory only.
 - Ping every ~2 s with `{type:"ping", id}`; host replies `pong {id, hostTimeMs}`; latency =
   now - send time.
 - Invalid messages, oversized frames, failed decryption, or unexpected packets close the session

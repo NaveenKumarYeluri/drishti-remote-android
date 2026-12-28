@@ -41,10 +41,12 @@ the clipboard, and transfer files, with end-to-end encryption.
   controller `clipboard_get`/`clipboard_set`/binary text and image packets plus 700 ms host
   clipboard polling with echo suppression; image and file reads cached by clip timestamp/URI; works while
   the Android app is foreground — Android 10+ blocks background clipboard reads), incoming
-  controller file transfers prompt **Accept/Decline** for regular files (clipboard file batches
-  still apply automatically after the final file) and save to `Downloads/DrishtiRemote` (resumable,
+  controller file transfers prompt **Accept/Decline** for regular files (with an option to
+  auto-accept from that controller for the rest of the session; Host settings also offer
+  **Auto-accept files from controllers**; clipboard file batches still apply automatically after
+  the final file) and save to `Downloads/DrishtiRemote` (resumable,
   2 GiB cap, unique names, view-only blocked; Android 8-9 asks for storage permission in the Host
-  tab), **Send file** per active controller from the Host tab (SAF picker, progress with bytes/total,
+  tab; Host tab and the foreground notification show receiving progress with Cancel receive), **Send file** per active controller from the Host tab (SAF picker, progress with bytes/total,
   Pause/Resume, Cancel and Retry, resumable 2 GiB cap, hidden and blocked for view-only sessions),
   encrypted in-session **host chat** with unread badge, ephemeral transcript and reply box, and
   long response timeouts (75 s) so remote users have time to Accept/Decline file offers, optional **Share system audio** for the host
@@ -92,21 +94,29 @@ the clipboard, and transfer files, with end-to-end encryption.
   navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
 - **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,
   keyboard/IME text and sticky modifiers, multi-monitor switching with live display-list refresh
-  when the host re-announces its layout, quality presets, file transfer with byte progress,
+  when the host re-announces its layout, quality presets, file transfer with percent and byte progress,
   Pause/Resume, Cancel and Retry after failures (including unknown-size content providers spooled
-  to a temporary cache copy), encrypted chat with unread count, and a process-wide controller
-  session holder that keeps the connection alive across Activity recreation/backgrounding.
+  to a temporary cache copy), encrypted chat with unread count (own messages right-aligned,
+  incoming left-aligned), reconnect code/password prompt on authentication failure, and a
+  process-wide controller session holder that keeps the connection alive across Activity
+  recreation/backgrounding. Video frames are collected inside a dedicated surface composable so
+  only that subtree recomposes per frame.
   quality labels and copyable diagnostics. The viewer keeps the Android status bar (clock,
   battery, connectivity) visible with light icons on the black background and hides only the
   navigation bar.
 - **Clipboard and chat** - clipboard text, PNG images and copied-file batches with optional
-  auto-sync and echo suppression; encrypted in-session chat with unread badge and focus isolation.
+  auto-sync and echo suppression; encrypted in-session chat with unread badge, focus isolation,
+  and own/incoming bubbles aligned right/left in both viewer and host chat.
 - **File transfer both ways** - 2 GiB limit, 64 KiB chunks, progress and cancel, safe file names,
   resumable transfers with staged partials, cancellable "Preparing" resume-hash progress with an
   in-memory per-file key cache, a cancellable "Finishing" final-copy progress stage for large
-  saves, and clipboard copied-file batches.
+  saves, and clipboard copied-file batches. Android hosts show incoming and outgoing transfer
+  progress in the Host tab, the foreground notification, and the viewer card; regular offers can
+  be trusted for the rest of the session or auto-accepted globally on Android hosts.
 - **Session recording and playback** - local video-only `.drishtirec` recordings with REC
-  indicator, auto-save, Settings list, in-app player and FileProvider sharing.
+  indicator, auto-save, Settings list with a configurable latest-N limit (5, 10, 25, or custom
+  1–500; older recordings stay in the folder), Play, Share, and delete with confirmation, in-app
+  player and FileProvider sharing.
 - **Host system audio playback and sharing** - optional host **Share system audio** (Windows, or
   Android 10+ hosts via Host tab playback capture with `RECORD_AUDIO`); 48 kHz stereo PCM over
   packet kind 6, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume handling,
@@ -116,7 +126,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   controller connections and hosted controller sessions (Host session/Controller session labels,
   auth mode, route, duration, outcome, clearable).
 - **Diagnostics** - rotating privacy-safe logs with SAF export; no secrets, clipboard, chat, screen
-  or file contents logged.
+  or file contents logged. The Logs card can delete logs by age (older rotated files and trimmed
+  active lines), keep only the latest N files, delete all, or delete individual files, and shows
+  the stored file count/size.
 - **Auto-update from GitHub Releases** - optional, with daily, weekly (default), monthly, or custom
   every-N-days checks; SHA-256 verified APK; in-place updates with no package conflicts.
 

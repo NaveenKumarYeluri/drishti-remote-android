@@ -817,6 +817,7 @@ uploads the debug APK artifact. Release workflow runs on tags `v*` and `workflow
   `UpdateCheckWorker`/`UpdateDownloadWorker` constructors (WorkManager instantiates by persisted
   class name), and `-dontwarn` OkHttp optional TLS providers. CI's `:app:assembleRelease` step
   catches missing keep rules on every push.
+- **Milestone 28 (2026-12-28, commits `4f81082`, `04ba38b`; CI run `52294746217` green):** retention controls (recordings latest-N configurable limit + confirmed delete; logs delete by age/count/all/file), Android host auto-accept setting plus auto-accept-for-session in incoming file dialogs and controller host-file offers, host incoming file progress/cancel in Host UI and notification, authoritative paused-state progress for Android host sends, right/left chat bubble alignment, reconnect code/password prompt after authentication failure, and `RemoteVideoSurface` isolating per-frame recomposition. Docs updated: README, `docs/PLAN.md`, `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`, `docs/WINDOWS-PARITY.md`, `docs/PRIVACY.md`, `AGENTS.md`.
 - Updater quirks: `PackageInstaller` pending-user-action confirmation intent lives in
   `Intent.EXTRA_INTENT` (not `PackageInstaller.EXTRA_INTENT`); the status `PendingIntent` must use
   `FLAG_MUTABLE` on Android 12+ so the system can add extras; below 12 use `FLAG_IMMUTABLE` or no

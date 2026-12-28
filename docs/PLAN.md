@@ -852,6 +852,23 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 - **Docs**: README (NetBird + JetBird steps, code-entry and keep-awake behavior), `AGENTS.md`,
   `docs/WINDOWS-PARITY.md` (cross-network test notes + QA), Windows README (NetBird section).
 
+## Milestone 28 — retention, chat alignment, transfer UX, reconnect and auto-accept (2026-12-28)
+
+- Settings **Recordings** list now honors `AppSettings.recordingListLimit` (default 10, 1–500) with
+  5/10/25 chips plus a custom field, total-count summary, and confirms Delete; older recordings
+  stay in the recordings folder. **Logs** card shows stored file count/size and deletes logs by
+  age, keep-latest-N count, all, or one file after confirmation (`RotatingLog`/`AppLog` deletion
+  APIs). Host settings add **Auto-accept files from controllers** (`hostAutoAcceptFiles`), and
+  regular incoming file/offer prompts offer auto-accept-for-session trust on both host and
+  controller. Android host incoming transfers now report progress to the Host tab, foreground
+  notification, and a Cancel receive action; outgoing host pause uses authoritative session pause
+  state and progress preserves paused state; viewer/host chat bubbles align own messages right
+  and incoming left. Reconnect authentication failures restore the closed overlay and ask for the
+  current one-time code or unattended password; viewer video frames are collected inside
+  `RemoteVideoSurface` so only that composable recomposes per frame. Tests cover retention
+  limits/deletion, settings persistence and recording list limits; CI green run `52294746217` on
+  `04ba38b`.
+
 ## Later / ideas
 
 - Android host extensions: further device polish and future Phase 6 networking items (mid-session

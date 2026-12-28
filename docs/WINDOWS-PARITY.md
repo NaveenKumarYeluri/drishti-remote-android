@@ -119,16 +119,22 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   `Recording ? <filename>`, header `hostName` or "Session recording", subtitle
   `<yyyy-MM-dd HH:mm> ? <frames> frames ? <m:ss>`, frame info `W?H`, position
   `<m:ss> / <m:ss>`.
-- Android recordings list: `RecordingsList.load` keeps valid summaries only, sorts `startedUtc`
-  descending then filename descending (case-insensitive), caps at 50; row detail
+- Android recordings list: `RecordingsList.load(directory, limit)` keeps valid summaries only,
+  sorts `startedUtc` descending then filename descending (case-insensitive), returns the latest
+  configured `recordingListLimit` rows (default 10, 1–500; 5/10/25 chips plus a custom field in
+  Settings) plus the total count so older files stay in the folder; row detail
   `<hostName> ? <startedText> ? <sizeText>` or `<startedText> ? <sizeText>` when host is blank;
   missing directory is empty; read errors show "Could not read the recordings folder.".
 - Parity differences: Windows has an "Open recordings folder" button; Android shows the folder
   path and provides per-recording **Share** via FileProvider (`ACTION_SEND` with a narrow
   FileProvider grant) because app-specific external folders are not browsable through a standard
-  file-manager intent on scoped storage. Android has no in-app delete/open-folder action; users
-  remove files from the folder via the system Files app or uninstall. Playback is an in-app dialog
-  rather than a separate Windows window; errors report the same friendly messages.
+  file-manager intent on scoped storage; older files beyond the configured list limit stay in
+  the folder. Android has in-app confirmed Delete; playback is an in-app dialog rather than a
+  separate Windows window; errors report the same friendly messages.
+- Logs deletion: the Android Diagnostics & logs card shows stored file count/size and supports
+  delete older than N days (`RotatingLog.deleteOlderThan` deletes older rotated files and trims
+  older active lines by timestamp), keep only the latest N files, delete all, or delete one file
+  after confirmation, matching the Windows Logs page.
 
 ### Host system audio implementation notes (Windows `fa63138` / `490fa2f`)
 
@@ -335,7 +341,8 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     batches (≤8 files, ≤16 MiB each, ≤32 MiB total; files → image → text)** — Android 10+ blocks
     background clipboard reads so host polling works only while the app is foreground (image and
     file reads cached by clip timestamp/URI); host receives controller file transfers (regular
-    files prompt Accept/Decline in the global Android dialog for up to 60 s; clipboard batches
+    files prompt Accept/Decline in the global Android dialog for up to 60 s, with an
+    auto-accept-for-session option or global Host setting; clipboard batches
     auto-accept) into `Downloads/DrishtiRemote`
     when `fileReceiver` is configured and not view-only (`supportsFileTransfer=true` except
     view-only, resumable partials in app-private `filesDir/transfer-partials`, 2 GiB cap, unique
@@ -347,8 +354,10 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     `host_file_accept {fileName, resumeOffset}` -> chunks -> `host_file_complete` ->
     `host_file_done`/`host_file_error`, progress with bytes/total, Pause/Resume, Cancel and Retry,
     2 GiB cap, one active send at a time, hidden and blocked in view-only); host chat replies
-    (`HostSession.sendChat`, HostScreen Chat dialog, ephemeral HostRuntime transcript/unread);
-    controller background continuity via `ControllerSessionHolder` reattach; and host clipboard copied files are sent as a
+    (`HostSession.sendChat`, HostScreen Chat dialog, ephemeral HostRuntime transcript/unread,
+    own bubbles right/incoming left); controller background continuity via
+    `ControllerSessionHolder` reattach; reconnect auth-failure code/password prompt; video-frame
+    collection isolated in `RemoteVideoSurface`; and host clipboard copied files are sent as a
     `host_file_start` clipboard batch with `clipboardGroup`/`clipboardLast` automatically while
     the host clipboard poller sees a change (or on `clipboard_get`); host system audio sharing is
     opt-in off by default (Android 10+ only, needs `RECORD_AUDIO`, advertised via
@@ -535,7 +544,9 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   quality/FPS/scale/paused from controller presets, tap/swipe/drag/right-long-press/wheel/
   Back/Home/Recents/text input, chat status line, controller -> host file transfers
   (`file_start`/`file_accept` with resume offset/chunks/`file_done`, resumable partials, unique
-  names, 2 GiB limit, cancel, Host tab Accept/Decline prompt for regular files, view-only
+  names, 2 GiB limit, cancel, Host tab Accept/Decline prompt for regular files with optional
+  auto-accept-for-session or global **Auto-accept files from controllers**, incoming/outgoing
+  progress with bytes in Host UI/notification/viewer, view-only
   `file_start` rejection, Android 8-9 storage permission,
   Android 16 MediaStore save into `Downloads/DrishtiRemote`), host -> controller file sends
   (Host tab **Send file to <controller>**, SAF picker, progress/cancel, resume, decline, 2 GiB

@@ -8,17 +8,17 @@ before the `v0.1.0` release.
 
 | Data | Location | Notes |
 |---|---|---|
-| Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences, host device ID/name/optional relay URL/direct port/capture resolution/audio/P2P prefs, optional unattended password SRP salt + verifier) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. Host settings only configure this device as a host. Unattended host access stores only the salted SRP verifier (never the password). |
+| Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences, host device ID/name/optional relay URL/direct port/capture resolution/audio/P2P prefs, host auto-accept-files preference, recording list limit, log retention defaults, optional unattended password SRP salt + verifier) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. Host settings only configure this device as a host. Unattended host access stores only the salted SRP verifier (never the password). |
 | Saved PCs (custom name, group, route, address/9-digit ID, optional relay URL, favorite) | App-private DataStore JSON | No passwords or one-time codes are stored; they are re-entered for each connection. Clearable per row in Connect. |
 | Session history (direction Host/Controller, host or controller name, route, target, relay URL, timestamps, outcome, stats, view-only flag, host auth mode) | App-private DataStore JSON | Capped at 100 entries shared by controller and host sessions; Clear button in Sessions. Host session rows store only metadata (controller name, route/P2P, view-only, auth mode, duration, outcome), never session content or secrets. |
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
-| Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. |
-| Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file transfers and copied-file clipboard batches); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
+| Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. Deletable by age, latest-N count, individually, or all from Settings. |
+| Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer (or auto-accepting for the session) or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file offers prompt Accept/Decline unless auto-accepted for the session or enabled in the host setting; copied-file clipboard batches always auto-accept); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
 | Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable from Settings, removed on uninstall. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
 | Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; when this device hosts with opt-in **Share system audio** (Android 10+), captured media/game playback buffers in memory and is encoded only into the encrypted session packets. Never written to disk, recordings, clipboard or logs. No microphone access or recording permission for controller playback. |
 | File-transfer resume-key cache | Memory only (LRU, max 32 entries) | SHA-256 resume hashes keyed by SAF URI + file size + positive last-modified timestamp; never persisted or logged; cleared when the process ends or entries are evicted. |
-| Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; cleared on disconnect/dismiss. Never logged or written to disk. |
+| Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; if reconnect authentication fails, the current one-time code or unattended password entered in the overlay replaces it in memory only; cleared on disconnect/dismiss. Never logged or written to disk. |
 
 `android:allowBackup="false"` and `android:fullBackupContent="false"` keep app data out of Android
 cloud backup. Uninstalling the app removes the app-private data.
@@ -126,7 +126,9 @@ output; an Android 10+ host with opt-in **Share system audio** captures only med
   DataStore (the plaintext password is never stored or logged, and password fields stay in
   memory). The host supports regular file transfers in both directions (2 GiB cap, resumable
   app-private partial staging): controller -> host receives into the user-visible
-  `Downloads/DrishtiRemote` folder (Android 8-9 asks for storage permission in the Host tab,
+  `Downloads/DrishtiRemote` folder (regular offers prompt Accept/Decline with an optional
+  auto-accept-for-session choice and an opt-in Host setting for always auto-accepting; Android
+  8-9 asks for storage permission in the Host tab,
   Android 10+ uses MediaStore), and host -> controller sends a file the user explicitly picks
   from the Host tab via the Android Storage Access Framework (only the selected URI is streamed,
   read permission is granted by the picker, no extra storage permission is requested, and the
