@@ -546,6 +546,52 @@ class FileTransferEngineTests {
     }
 
     @Test
+    fun acceptOfferWithAutoAcceptTrustsFutureRegularOffers() = runTest {
+        val dir = tempDir()
+        val harness = Harness(dir, backgroundScope)
+        val forwarded = mutableListOf<Outgoing>()
+        backgroundScope.launch { harness.outgoingFlow.collect { forwarded += it } }
+        runCurrent()
+
+        val firstId = UUID.randomUUID()
+        sendHostOffer(harness, firstId, "first.txt", 3L)
+        runCurrent()
+        assertNotNull(harness.engine.pendingOffer.value)
+        harness.engine.acceptOffer(firstId, autoAcceptForSession = true)
+        runCurrent()
+        harness.sendHostChunk(FileChunkPacket(firstId, 0, byteArrayOf(1, 2, 3)))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = firstId.toString(),
+                fileSize = 3L,
+            ),
+        )
+        runCurrent()
+
+        val secondId = UUID.randomUUID()
+        sendHostOffer(harness, secondId, "second.txt", 2L)
+        runCurrent()
+        assertNull(harness.engine.pendingOffer.value)
+        harness.sendHostChunk(FileChunkPacket(secondId, 0, byteArrayOf(4, 5)))
+        harness.sendHostControl(
+            ControlMessage(
+                type = ControlTypes.HOST_FILE_COMPLETE,
+                transferId = secondId.toString(),
+                fileSize = 2L,
+            ),
+        )
+        runCurrent()
+
+        val accepts = forwarded.filterIsInstance<Outgoing.Control>()
+            .filter { it.message.type == ControlTypes.HOST_FILE_ACCEPT }
+        assertEquals(listOf("first.txt", "second.txt"), accepts.map { it.message.fileName })
+        assertTrue(File(dir, "first.txt").exists())
+        assertTrue(File(dir, "second.txt").exists())
+        harness.engine.close()
+    }
+
+    @Test
     fun receiveRejectsOutOfOrderChunkAndDeletesPartialFile() = runTest {
         val dir = tempDir()
         val harness = Harness(dir, backgroundScope)
