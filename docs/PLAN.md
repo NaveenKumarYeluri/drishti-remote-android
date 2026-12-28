@@ -525,6 +525,29 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 24 - Android host raw key input (implementation complete; manual QA pending)
+
+- **App** (`f92e115`, compile fix `3580d0f`, green CI run `52222737928`): `HostKeyMapper` tracks
+  Shift/Ctrl/Alt/Meta from modifier VKs and maps Windows keys against focused editable state:
+  printable US-layout characters (letters, number row, OEM punctuation, numpad, Space, Shift
+  variants), text editing (Backspace, Delete, Enter, Tab focus-forward, Left/Right/Up/Down,
+  Home/End, PageUp/PageDown), Ctrl+A/C/X/V clipboard node actions, global Back/Home/Recents/
+  LockScreen/Screenshot, media PlayPause/Next/Previous/Stop, and volume Up/Down/Mute. The old
+  VK_BACK (Backspace) -> Android Back behavior is replaced with real text deletion. Pure
+  `HostTextEditing` handles selection replacement, deletion, insertion, cursor movement and
+  multiline up/down/page movement. `HostAccessibilityService.handleKey` applies actions to the
+  focused node via `ACTION_SET_TEXT`/`ACTION_SET_SELECTION`/`ACTION_COPY`/`ACTION_CUT`/
+  `ACTION_PASTE`/`ACTION_CLICK`, global actions, `AudioManager` stream volume and media key
+  dispatch; `AndroidHostInput.onKey` delegates to it; `HostEngine` resets held modifiers when a
+  session ends/stops. Tests: `HostKeyMapperTests` (6 tests).
+- **Limits / manual QA**: best effort via AccessibilityService (no root/IME injection): secure or
+  password fields and apps that block accessibility editing may ignore edits; Tab focus moves
+  accessibility focus where supported; media dispatch may be restricted by OEM policy; Enter
+  inserts a newline in editable fields or clicks focused controls. Manual QA pending on Android
+  9/16 with Windows/Android controller: typing, Backspace/Delete, Enter, arrows/Home/End,
+  Ctrl+A/C/X/V, Back/Home/Recents, volume/media keys, lock/screenshot, no stuck modifiers after
+  disconnect, and view-only input blocking unchanged.
+
 ## Milestone 23 - Android host session history (implementation complete; manual QA pending)
 
 - **App** (`d0ab013`, green CI run `52219452330`): `SessionRecord` gains backward-compatible
@@ -780,12 +803,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: raw keyboard injection (IME/key event strategy) and configurable
-  capture resolution/rotation handling. Plain-text clipboard sync is implemented in Milestone 15,
-  PNG clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
-  controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19,
-  copied-file clipboard batches in Milestone 20, host system audio sharing in Milestone 21, host
-  Direct P2P in Milestone 22 and host session history in Milestone 23.
+- Android host extensions: configurable capture resolution/rotation handling and further device
+  polish. Plain-text clipboard sync is implemented in Milestone 15, PNG clipboard images in
+  Milestone 16, the unattended password verifier in Milestone 17, controller->host file receiving
+  in Milestone 18, host->controller file sending in Milestone 19, copied-file clipboard batches in
+  Milestone 20, host system audio sharing in Milestone 21, host Direct P2P in Milestone 22, host
+  session history in Milestone 23 and raw key input in Milestone 24.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

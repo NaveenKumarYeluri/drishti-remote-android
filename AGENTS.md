@@ -31,7 +31,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Host-to-controller playback: Windows host opt-in **Share system audio**, and Android 10+ host opt-in Host tab **Share system audio** (AudioPlaybackCapture via MediaProjection + `RECORD_AUDIO`, off by default, 48 kHz stereo PCM packet kind 6, `session_info.supportsAudio` gate). Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone capture. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Milestone 21 adds Android host capture. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the host allows P2P (Windows host or Android host toggle, default on); hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics, host active sessions and history show Direct P2P / Direct P2P connection. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`; Android host Milestone 22. |
-| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, clipboard sync both directions (plain text ≤1 MiB, PNG images ≤12 MiB, copied-file batches ≤8 files/≤16 MiB each/≤32 MiB total applied after final file; precedence files → image → text; foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), host→controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), and optional host system audio sharing (Android 10+, Host tab **Share system audio** off by default, `RECORD_AUDIO` playback capture via MediaProjection, 48 kHz stereo PCM packet kind 6 to all controllers, view-only allowed, never recorded/logged), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text, images and copied-file batches), file transfer true when not view-only (regular files both directions), audio true only while audio sharing capture is active; press a pixel), Direct P2P relay→UDP upgrade (Host tab **Direct P2P (UDP hole punching)** toggle on by default, `register.supportsP2P`, `incoming.p2p`/`udpPort`, host-side negotiation before SRP, fallback relay, IPv4 only, no mid-session fallback), host session history (accepted sessions recorded to local Sessions list as Host session rows with controller name, route, P2P, view-only, auth mode, duration and outcome; Connect recent list shows controller sessions only), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text, images and copied-file batches), file transfer true when not view-only (regular files both directions), audio true only while audio sharing capture is active; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`) + Milestone 21 host audio (`b409def`/`29b904b`) + Milestone 22 host P2P (`2f3506c`/`eadd889`) + Milestone 23 host session history (`d0ab013`). |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService pointer/text/raw-key input (text editing, clipboard shortcuts, global Back/Home/Recents/lock/screenshot, volume/media keys), clipboard sync both directions (plain text <=1 MiB, PNG images <=12 MiB, copied-file batches <=8 files/<=16 MiB each/<=32 MiB total applied after final file; precedence files -> image -> text; foreground-only reads), controller->host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), host->controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), optional host system audio sharing (Android 10+, Host tab **Share system audio** off by default, `RECORD_AUDIO` playback capture via MediaProjection, 48 kHz stereo PCM packet kind 6 to all controllers, view-only allowed, never recorded/logged), Direct P2P relay->UDP upgrade (Host tab **Direct P2P (UDP hole punching)** toggle on by default, `register.supportsP2P`, host-side negotiation before SRP, fallback relay, IPv4 only, no mid-session fallback), host session history (accepted sessions recorded as Host session rows; Connect recent shows controller sessions only), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true, file transfer true when not view-only, audio true only while audio sharing capture is active; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`) + Milestone 21 host audio (`b409def`/`29b904b`) + Milestone 22 host P2P (`2f3506c`/`eadd889`) + Milestone 23 host session history (`d0ab013`) + Milestone 24 raw key input (`f92e115`/`3580d0f`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -86,8 +86,8 @@ app/src/main/java/dev/drishti/remote/     MainActivity, Compose theme and naviga
               (foreground mediaProjection service) + HostStopReceiver, HostAccessibilityService
               (gestures/global actions/text), AndroidHostInput (protocol mouse/wheel/key/text),
               AndroidHostClipboard (text/PNG images/copied files), AndroidHostFileReceive (Downloads receive
-              targets), HostAudioCapture (MediaProjection playback capture), HostKeepAwakeOverlay,
-              HostUnattended
+              targets), HostAudioCapture (MediaProjection playback capture), HostKeyMapper (pure
+              Windows VK -> host action/text-edit mapping), HostKeepAwakeOverlay, HostUnattended
   ui/         Session/Settings view models, ChatTranscript, screens (incl. RecordingPlayerDialog), input helpers, theme
   viewer/     StreamStats
 core/src/main/kotlin/dev/drishti/core/
@@ -667,11 +667,30 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   reconnect. `SettingsStoreTests.hostSessionHistoryRecordsDirectionAuthAndOutcome` added. Manual
   QA pending (connect from controller, disconnect/close, see Host session row with duration/outcome/
   auth/view-only; Direct P2P label; clear history; reconnect recent unaffected).
+- **Milestone 24 (2026-12-28): Android host raw key input.** App `f92e115` + compile fix `3580d0f`
+  (green CI run `52222737928`): new pure `HostKeyMapper`/`HostTextEditing` maps Windows virtual
+  keys with tracked Shift/Ctrl/Alt/Meta state into `HostKeyAction`s: printable US-layout
+  characters (letters/digits/OEM/numpad/Space, Shift variants) inserted at the focused editable
+  field's selection; Backspace/Delete/Enter/Tab/arrows/Home/End/PageUp/PageDown text editing
+  (with multiline line movement); Ctrl+A/C/X/V node actions (SelectAll via selection 0..len,
+  Copy/Cut/Paste); global actions Back (Escape/BrowserBack), Home (Home when not editing /
+  BrowserHome), Recents (Apps), LockScreen (Sleep), Screenshot (PrintScreen); media keys
+  PlayPause/Next/Previous/Stop via AudioManager; volume Up/Down/Mute via STREAM_MUSIC. Fixes old
+  mapping that treated VK_BACK (Backspace) as Android Back. `HostAccessibilityService.handleKey`
+  tracks modifiers, resolves focused editable vs general node state, applies node actions/text
+  edits/global/volume/media actions, resets modifiers on session end/stop; `AndroidHostInput.onKey`
+  delegates to it. Tests: `HostKeyMapperTests` (modifiers, printable/Shift, Ctrl shortcuts,
+  editing/navigation/global/volume/media mapping, text edit selection/backspace/delete/insert/
+  line navigation). Limitations: Android Accessibility cannot inject into secure/password fields
+  or apps that block accessibility editing, Tab focus and media dispatch are best effort, and
+  Enter inserts newline in focused fields or clicks a focused control. Manual QA pending on
+  Android 9/16 with Windows/Android controller.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
-  then tag `v0.1.0` with release notes. Android host extensions still open: raw key injection
-  (tracked in `docs/PLAN.md`); remaining controller polish is device-level clipboard/MediaStore QA.
-  Next feature work: raw key injection or release QA/tag.
+  then tag `v0.1.0` with release notes. All tracked Android host feature gaps (clipboard
+  text/images/files, files both ways, audio, P2P, raw keys, session history) are implemented;
+  remaining host polish is configurable capture resolution/rotation and device-level manual QA.
+  Next feature work: release QA/tag or capture rotation.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

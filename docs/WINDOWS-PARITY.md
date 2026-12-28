@@ -358,12 +358,17 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     host-side `host_file_*` receiving works as in Windows;
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
-    gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
+    gestures (tap/swipe, right-click long press, wheel swipes, best-effort text append on focused
     append on focused editable fields; no raw key injection), so it does nothing until the user
     enables Accessibility; controller chat only updates a transient Host status line; host
     sessions are recorded in the local Sessions list as Host session rows (controller name, route,
     P2P, view-only, auth mode, duration, outcome; shared 100-entry cap; no frame/byte stats; Connect
-    recent list only offers controller sessions for reconnect); consent requires the app UI (60 s
+    recent list only offers controller sessions for reconnect); input now covers raw key controls
+    best-effort via Accessibility (Milestone 24 `f92e115`/`3580d0f`): printable US-layout text
+    insertion, Backspace/Delete/Enter/Tab/arrows/Home/End/PageUp/PageDown editing on focused
+    editable fields, Ctrl+A/C/X/V clipboard shortcuts, global Back/Home/Recents/lock/screenshot,
+    volume/media keys; secure fields or apps blocking accessibility editing may ignore edits, and
+    no root/IME key injection exists; consent requires the app UI (60 s
     timeout while backgrounded); Android 14+ requires the foreground media-projection service
     order implemented in `AndroidHostService` and still needs real-device verification.
 
@@ -535,7 +540,9 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   P2P and confirm relay fallback within ~3 s; toggle off and restart gives relay-only), host
   session history (approve controller, disconnect/close/host-stop, verify Host session row shows
   controller name, route/P2P, view-only, auth mode, duration and outcome; clear history; Connect
-  recent list excludes host rows), host plain-text and
+  recent list excludes host rows), host raw keys (type text, Backspace/Delete, Enter, arrows/
+  Home/End, Ctrl+A/C/X/V, Back/Home/Recents, volume/media keys, lock/screenshot; verify modifiers
+  clear after disconnect and view-only blocks all input), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password

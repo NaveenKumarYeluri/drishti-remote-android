@@ -145,10 +145,12 @@ output; an Android 10+ host with opt-in **Share system audio** captures only med
   host app is foreground and only the selected files are streamed to the approved controller);
   file contents are never logged or scanned; no microphone, contacts or location access is added.
 - Input injection uses `HostAccessibilityService`, enabled explicitly by the user in Android
-  Accessibility settings. It can read the focused editable node for best-effort text append and
-  perform gestures/global Back/Home/Recents actions only while hosting; no accessibility data is
-  stored, logged or sent anywhere. Input is ignored in view-only sessions and when the service is
-  disabled.
+  Accessibility settings. While hosting it reads only the focused editable/accessibility node to
+  perform best-effort text append/edit/selection, clipboard node shortcuts (Ctrl+A/C/X/V),
+  pointer gestures, and global Back/Home/Recents/lock/screenshot plus volume/media actions for
+  controller keys; accessibility data is not stored, logged or sent anywhere. Input is ignored in
+  view-only sessions and when the service is disabled. Secure/password fields and apps that block
+  accessibility editing may ignore injected text edits.
 - The 9-digit host device ID, display name, optional relay URL and direct port are stored in the
   same app-private DataStore settings; the one-time code lives only in memory. Host logs contain
   generic lifecycle/transport/error metadata only (no device ID, code, controller input, chat or

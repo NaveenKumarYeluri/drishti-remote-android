@@ -223,9 +223,12 @@ kind 4 chunks from `resumeOffset` -> `host_file_complete {transferId, fileSize}`
 `host_file_done {fileName}` or `host_file_error {message}` flow; the Android host sends
 one file at a time per session, hashes the whole file (SHA-256) before offering, reports
 progress, sends `host_file_cancel` on cancellation, and refuses sends in view-only sessions.
-View-only raw `file_start` returns `file_error`; mouse/key/text controls are mapped to
-Accessibility gestures/global actions or
-ignored in view-only sessions. `set_stream` quality/FPS/scale/paused apply to JPEG
+View-only raw `file_start` returns `file_error`; mouse controls map to Accessibility gestures,
+and controller `key`/`text` controls map to Accessibility text editing, node actions
+(SelectAll via selection, Copy/Cut/Paste, Click for Enter on non-editable focus), global
+Back/Home/Recents/lock/screenshot, `AudioManager` volume/media, or are ignored in view-only
+sessions. Text editing is best effort and cannot modify secure fields or apps that block
+accessibility editing. `set_stream` quality/FPS/scale/paused apply to JPEG
 capture/encoding (longest side capped at 1280 px).
 
 ## View-only

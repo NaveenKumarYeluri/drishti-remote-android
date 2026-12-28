@@ -161,8 +161,13 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   direct/LAN/relay listeners, consent prompts (`HostRuntime`, 60 s), active session map and frame
   broadcast; `HostScreenCapture` captures MediaProjection frames capped at 1280 px longest side
   with a conflated ImageReader -> background JPEG encoder honoring stream config;
-  `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures, Back/Home/Recents and
-  best-effort focused text; `AndroidHostClipboard` bridges host session clipboard sync to
+  `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures and best-effort
+  keyboard/text input: `HostKeyMapper` (pure) maps Windows VK + tracked Shift/Ctrl/Alt/Meta to
+  printable US-layout insertion, text editing (Backspace/Delete/Enter/Tab/arrows/Home/End/
+  PageUp/PageDown, Ctrl+A/C/X/V), global Back/Home/Recents/lock/screenshot and volume/media
+  actions; `HostTextEditing` computes selection/text edits; the service applies node
+  actions/text/selection or `AudioManager` calls and resets held modifiers on session end;
+  `AndroidHostInput` delegates `onKey` to the service and `onText` to focused text append; `AndroidHostClipboard` bridges host session clipboard sync to
   `AndroidClipboard` (text, PNG images and copied-file batches; image/file reads cached by clip
   timestamp/URI); `AndroidHostFileReceive` delegates host file receive targets to `AndroidReceiveTargets`
   (MediaStore/legacy Downloads + app-private resumable partials); `HostAudioCapture` captures
@@ -192,7 +197,7 @@ data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore
 transfer/      ContentUriFileSource (progress/cancel + cached resume keys), AndroidReceiveTargets (MediaStore/legacy + resumable partials; finalizing copy uses FileTransferCopy with progress/cancel), TransferFileNames, notifications
 recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
 audio/         AudioPlayback/AudioFocusManager interfaces, AndroidAudioPlayback (AudioTrack PCM16 stereo), AndroidAudioFocusManager (AudioFocusRequest), SessionAudioController (mute/start/notice/focus/lifecycle state)
-host/          HostRuntime, HostEngine, HostScreenCapture (MediaProjection), AndroidHostService + HostStopReceiver, HostAccessibilityService, AndroidHostInput, AndroidHostClipboard, HostKeepAwakeOverlay
+host/          HostRuntime, HostEngine, HostScreenCapture (MediaProjection), AndroidHostService + HostStopReceiver, HostAccessibilityService + HostKeyMapper, AndroidHostInput, AndroidHostClipboard, HostAudioCapture, HostKeepAwakeOverlay, HostUnattended
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)
 ```
 
