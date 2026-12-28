@@ -22,7 +22,12 @@ import dev.drishti.core.transport.RelayHostConnection
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.upgradeHostRelayToP2P
 import dev.drishti.remote.BuildConfig
+import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.HostRules
+import dev.drishti.remote.data.SessionDirection
+import dev.drishti.remote.data.SessionOutcomes
+import dev.drishti.remote.data.SessionRecord
+import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.transfer.ContentUriFileSource
 import java.util.UUID
@@ -33,6 +38,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
@@ -41,6 +47,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Android host engine: owns the MediaProjection screen capture, direct TCP server, LAN
@@ -76,6 +83,7 @@ class HostEngine(
     private val input = AndroidHostInput()
     private val clipboard = AndroidHostClipboard(appContext)
     private val fileReceiver = AndroidHostFileReceive(appContext)
+    private val settingsStore = SettingsStore.from(appContext)
     private val unattendedVerifier = HostUnattended.parse(
         config.unattendedSalt,
         config.unattendedVerifier,
@@ -642,20 +650,71 @@ class HostEngine(
             )
             sessions[sessionId] = entry
             publishActiveSessions()
+            var endReason: String? = null
             try {
                 val end = session.run()
+                endReason = end.reason
                 AppLog.info(
                     "Host",
                     "Session ended (${end.reason}, durationMs=${end.durationMs}).",
                 )
+            } catch (e: CancellationException) {
+                endReason = "disconnected"
+                throw e
             } finally {
                 sessions.remove(sessionId)
                 publishActiveSessions()
+                recordHostSessionHistory(
+                    controllerName = handshake.controllerName,
+                    transportLabel = label,
+                    startedAtMs = entry.connectedAtMs,
+                    endedAtMs = System.currentTimeMillis(),
+                    viewOnly = handshake.viewOnly,
+                    authMode = handshake.authMode,
+                    endReason = endReason ?: "connection_lost",
+                )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             AppLog.warn("Host", "Controller connection failed during session setup.")
+        }
+    }
+
+    private suspend fun recordHostSessionHistory(
+        controllerName: String,
+        transportLabel: String,
+        startedAtMs: Long,
+        endedAtMs: Long,
+        viewOnly: Boolean,
+        authMode: String,
+        endReason: String,
+    ) {
+        val isRelayRoute = transportLabel == "Relay" || transportLabel == "Direct P2P"
+        val route = if (isRelayRoute) ConnectionRoute.Relay else ConnectionRoute.Direct
+        val record = SessionRecord(
+            id = UUID.randomUUID().toString(),
+            hostName = controllerName.trim().ifBlank { "Controller" },
+            route = route,
+            startedAt = startedAtMs,
+            endedAt = endedAtMs,
+            outcome = SessionOutcomes.fromHostEndReason(endReason),
+            viewOnly = viewOnly,
+            p2p = transportLabel == "Direct P2P",
+            direction = SessionDirection.Host,
+            authMode = authMode.take(32),
+            relayUrl = if (transportLabel == "Relay") config.relayUrl.trim() else "",
+        )
+        withContext(NonCancellable) {
+            try {
+                settingsStore.addSessionRecord(record)
+                AppLog.info(
+                    "Host",
+                    "Recorded host session history (outcome=${record.outcome.name.lowercase()}).",
+                )
+            } catch (_: Exception) {
+                // History is best effort.
+            }
         }
     }
 

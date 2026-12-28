@@ -99,6 +99,36 @@ class SettingsStoreTests {
     }
 
     @Test
+    fun hostSessionHistoryRecordsDirectionAuthAndOutcome(): Unit = runTest {
+        val store = store()
+        store.addSessionRecord(
+            SessionRecord(
+                id = "host-1",
+                hostName = "Pixel 9",
+                route = ConnectionRoute.Relay,
+                startedAt = 1_000L,
+                endedAt = 6_000L,
+                outcome = SessionOutcomes.fromHostEndReason("disconnected"),
+                viewOnly = true,
+                p2p = true,
+                direction = SessionDirection.Host,
+                authMode = "password",
+            ),
+        )
+        val saved = store.settings.firstValue().sessionHistory.single()
+        assertEquals(SessionDirection.Host, saved.direction)
+        assertEquals("password", saved.authMode)
+        assertTrue(saved.viewOnly)
+        assertTrue(saved.p2p)
+        assertEquals(5_000L, saved.durationMs)
+        assertEquals(SessionOutcome.Disconnected, saved.outcome)
+        assertEquals(SessionOutcome.Failed, SessionOutcomes.fromHostEndReason("protocol_error"))
+        assertEquals(SessionOutcome.ConnectionLost, SessionOutcomes.fromHostEndReason("connection_lost"))
+        assertEquals(SessionOutcome.SecurityError, SessionOutcomes.fromHostEndReason("security_error"))
+        assertEquals(SessionOutcome.HostClosed, SessionOutcomes.fromHostEndReason("other"))
+    }
+
+    @Test
     fun hostEnableP2PDefaultsOnAndPersists(): Unit = runTest {
         val store = store()
         assertTrue(store.settings.firstValue().hostEnableP2P)

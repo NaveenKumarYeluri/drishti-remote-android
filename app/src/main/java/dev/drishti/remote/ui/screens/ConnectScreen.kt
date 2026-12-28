@@ -65,6 +65,7 @@ import dev.drishti.remote.data.AddressBookRules
 import dev.drishti.remote.data.ConnectRules
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.SavedDevice
+import dev.drishti.remote.data.SessionDirection
 import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.network.LanDiscovery
 import dev.drishti.remote.ui.ConnectRequest
@@ -713,7 +714,9 @@ fun ConnectScreen(
             }
         }
 
-        val recent = settings.sessionHistory.take(5)
+        val recent = settings.sessionHistory
+            .filter { it.direction == SessionDirection.Controller }
+            .take(5)
         if (recent.isNotEmpty()) {
             item {
                 SectionCard(title = "Recent", icon = Icons.Filled.Refresh) {

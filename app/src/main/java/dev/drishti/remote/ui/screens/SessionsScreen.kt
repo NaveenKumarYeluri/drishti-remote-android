@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.remote.data.ConnectionRoute
+import dev.drishti.remote.data.SessionDirection
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.SessionOutcome
 import dev.drishti.remote.data.SessionRecord
@@ -181,8 +182,13 @@ private fun SessionHistoryRow(
             }
         }
 
+        val directionLabel = if (record.direction == SessionDirection.Host) {
+            "Host session"
+        } else {
+            "Controller session"
+        }
         Text(
-            text = "${SessionFormat.routeLabel(record.route, record.p2p)} \u2022 ${dateFormat.format(Date(record.startedAt))}",
+            text = "$directionLabel \u2022 ${SessionFormat.routeLabel(record.route, record.p2p)} \u2022 ${dateFormat.format(Date(record.startedAt))}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -190,6 +196,16 @@ private fun SessionHistoryRow(
         val details = buildString {
             append("Duration ")
             append(SessionFormat.duration(record.durationMs))
+            if (record.direction == SessionDirection.Host && record.authMode.isNotBlank()) {
+                append(" \u2022 ")
+                append(
+                    when (record.authMode) {
+                        "password" -> "Unattended password"
+                        "code" -> "One-time code"
+                        else -> record.authMode
+                    },
+                )
+            }
             if (record.framesReceived > 0L) {
                 append(" \u2022 ")
                 append(record.framesReceived)

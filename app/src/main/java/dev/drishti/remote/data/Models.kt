@@ -23,6 +23,13 @@ enum class ConnectionRoute(val label: String) {
     Lan("LAN"),
 }
 
+/** Which side of the session this device was on. */
+@Serializable
+enum class SessionDirection(val label: String) {
+    Controller("Controller"),
+    Host("Host"),
+}
+
 /** Final outcome of a recorded session. */
 @Serializable
 enum class SessionOutcome(val label: String) {
@@ -44,6 +51,16 @@ object SessionOutcomes {
         "disconnected" -> SessionOutcome.Disconnected
         "connection_lost" -> SessionOutcome.ConnectionLost
         "security_error" -> SessionOutcome.SecurityError
+        else -> SessionOutcome.HostClosed
+    }
+
+    /** Maps a host-session end reason (from core `HostSessionEnd.reason`) to a history outcome. */
+    fun fromHostEndReason(reason: String?): SessionOutcome = when (reason) {
+        null -> SessionOutcome.Completed
+        "disconnected" -> SessionOutcome.Disconnected
+        "connection_lost" -> SessionOutcome.ConnectionLost
+        "security_error" -> SessionOutcome.SecurityError
+        "protocol_error" -> SessionOutcome.Failed
         else -> SessionOutcome.HostClosed
     }
 }
@@ -215,6 +232,10 @@ data class SessionRecord(
     val relayUrl: String = "",
     /** True when a relayed session was upgraded to direct UDP hole punching. */
     val p2p: Boolean = false,
+    /** Controller sessions are outgoing connections; host sessions are accepted controllers. */
+    val direction: SessionDirection = SessionDirection.Controller,
+    /** Raw auth mode for host sessions ("code" or "password"); empty for legacy/controller rows. */
+    val authMode: String = "",
 ) {
     val durationMs: Long
         get() = if (endedAt > startedAt) endedAt - startedAt else 0L
