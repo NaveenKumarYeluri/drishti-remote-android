@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.drishti.remote.host.HostUnattended
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -125,6 +126,21 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         }
     }
 
+    suspend fun clearHostUnattendedVerifier() {
+        update { current ->
+            current.copy(hostUnattendedSalt = "", hostUnattendedVerifier = "")
+        }
+    }
+
+    suspend fun saveHostUnattendedVerifier(saltBase64: String, verifierBase64: String) {
+        update { current ->
+            current.copy(
+                hostUnattendedSalt = HostUnattended.sanitizeStored(saltBase64),
+                hostUnattendedVerifier = HostUnattended.sanitizeStored(verifierBase64),
+            )
+        }
+    }
+
     suspend fun ensureHostDeviceId(): String {
         val existing = settings.first().hostDeviceId
         if (HostRules.isValidDeviceId(existing)) {
@@ -176,6 +192,8 @@ private object Keys {
     val HOST_NAME = stringPreferencesKey("host.name")
     val HOST_RELAY_URL = stringPreferencesKey("host.relayUrl")
     val HOST_PORT = intPreferencesKey("host.port")
+    val HOST_UNATTENDED_SALT = stringPreferencesKey("host.unattendedSalt")
+    val HOST_UNATTENDED_VERIFIER = stringPreferencesKey("host.unattendedVerifier")
 }
 
 private fun Preferences.toAppSettings(): AppSettings {
@@ -211,6 +229,8 @@ private fun Preferences.toAppSettings(): AppSettings {
             .takeUnless { it == "Android device" && this[Keys.HOST_NAME].isNullOrBlank() } ?: "",
         hostRelayUrl = this[Keys.HOST_RELAY_URL]?.trim()?.take(HostRules.MAX_RELAY_URL_LENGTH) ?: "",
         hostPort = HostRules.normalizePort(this[Keys.HOST_PORT]),
+        hostUnattendedSalt = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_SALT]),
+        hostUnattendedVerifier = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_VERIFIER]),
     )
 }
 
@@ -250,6 +270,8 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     } ?: ""
     this[Keys.HOST_RELAY_URL] = settings.hostRelayUrl.trim().take(HostRules.MAX_RELAY_URL_LENGTH)
     this[Keys.HOST_PORT] = HostRules.normalizePort(settings.hostPort)
+    this[Keys.HOST_UNATTENDED_SALT] = HostUnattended.sanitizeStored(settings.hostUnattendedSalt)
+    this[Keys.HOST_UNATTENDED_VERIFIER] = HostUnattended.sanitizeStored(settings.hostUnattendedVerifier)
 }
 
 internal fun normalizeControllerName(raw: String?): String {

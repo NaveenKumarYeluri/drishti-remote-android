@@ -50,6 +50,8 @@ class HostEngine(
         val relayUrl: String,
         val resultCode: Int,
         val resultData: Intent,
+        val unattendedSalt: String = "",
+        val unattendedVerifier: String = "",
     )
 
     private data class ActiveSessionEntry(
@@ -62,6 +64,10 @@ class HostEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val input = AndroidHostInput()
     private val clipboard = AndroidHostClipboard(appContext)
+    private val unattendedVerifier = HostUnattended.parse(
+        config.unattendedSalt,
+        config.unattendedVerifier,
+    )
     private val sessions = ConcurrentHashMap<String, ActiveSessionEntry>()
 
     private val effectiveHostName: String = HostRules.normalizeHostName(
@@ -346,6 +352,7 @@ class HostEngine(
                 approve = { request ->
                     HostRuntime.askConsent(request, HOST_APPROVAL_TIMEOUT_MS)
                 },
+                unattendedVerifier = unattendedVerifier,
                 approvalTimeoutMs = HOST_APPROVAL_TIMEOUT_MS,
             )
             val secure = handshake.session
@@ -366,7 +373,7 @@ class HostEngine(
             }
             AppLog.info(
                 "Host",
-                "Controller approved (transport=$transportLabel, viewOnly=${handshake.viewOnly}).",
+                "Controller approved (transport=$transportLabel, viewOnly=${handshake.viewOnly}, auth=${handshake.authMode}).",
             )
             rotateOneTimeCode()
             val display = capture?.displayInfo ?: defaultDisplayInfo()

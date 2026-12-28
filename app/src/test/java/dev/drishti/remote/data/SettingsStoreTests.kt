@@ -5,12 +5,16 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.drishti.core.crypto.Srp
+import dev.drishti.remote.host.HostUnattended
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,6 +96,28 @@ class SettingsStoreTests {
         assertTrue(store.settings.firstValue().clipboardAutoSync)
         store.setClipboardAutoSync(false)
         assertFalse(store.settings.firstValue().clipboardAutoSync)
+    }
+
+    @Test
+    fun hostUnattendedVerifierPersistsAndClears(): Unit = runTest {
+        val store = store()
+        val verifier = HostUnattended.createVerifier("password123")
+        val salt = HostUnattended.encodeSalt(verifier)
+        val value = HostUnattended.encodeVerifier(verifier)
+
+        store.saveHostUnattendedVerifier(salt, value)
+        val saved = store.settings.firstValue()
+        assertEquals(salt, saved.hostUnattendedSalt)
+        assertEquals(value, saved.hostUnattendedVerifier)
+        val parsed = assertNotNull(HostUnattended.parse(saved.hostUnattendedSalt, saved.hostUnattendedVerifier))
+        assertTrue(Srp.verifySecret(parsed, Srp.DEFAULT_IDENTITY, "password123"))
+        assertFalse(Srp.verifySecret(parsed, Srp.DEFAULT_IDENTITY, "wrong-password"))
+
+        store.clearHostUnattendedVerifier()
+        val cleared = store.settings.firstValue()
+        assertEquals("", cleared.hostUnattendedSalt)
+        assertEquals("", cleared.hostUnattendedVerifier)
+        assertNull(HostUnattended.parse(cleared.hostUnattendedSalt, cleared.hostUnattendedVerifier))
     }
 
     @Test

@@ -283,6 +283,10 @@ data class AppSettings(
     val hostRelayUrl: String = "",
     /** Direct TCP listen port while hosting. */
     val hostPort: Int = HostRules.DEFAULT_PORT,
+    /** Base64 SRP salt for optional unattended host password auth; empty means disabled. */
+    val hostUnattendedSalt: String = "",
+    /** Base64 SRP verifier (v = g^x mod N) for optional unattended host access; never the password. */
+    val hostUnattendedVerifier: String = "",
 ) {
     companion object {
         const val DEFAULT_CONTROLLER_NAME = "Android"

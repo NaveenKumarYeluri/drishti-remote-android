@@ -13,6 +13,7 @@ import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
+import dev.drishti.remote.host.HostUnattended
 import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.recording.RecordingsList
 import dev.drishti.remote.recording.RecordingsUiState
@@ -236,6 +237,32 @@ class SettingsViewModel(
 
     fun saveHostSettings(name: String, port: Int, relayUrl: String) {
         viewModelScope.launch { store.saveHostSettings(name, port, relayUrl) }
+    }
+
+    /**
+     * Creates and persists only the salted SRP verifier for unattended host password auth.
+     * Returns a validation error synchronously, or null when the verifier save was launched.
+     */
+    fun saveHostUnattendedPassword(password: String, confirm: String): String? {
+        val error = HostUnattended.validate(password, confirm)
+        if (error != null) {
+            return error
+        }
+        val verifier = HostUnattended.createVerifier(password)
+        val salt = HostUnattended.encodeSalt(verifier)
+        val value = HostUnattended.encodeVerifier(verifier)
+        viewModelScope.launch {
+            store.saveHostUnattendedVerifier(salt, value)
+            AppLog.info("Host", "Unattended host access enabled.")
+        }
+        return null
+    }
+
+    fun clearHostUnattendedPassword() {
+        viewModelScope.launch {
+            store.clearHostUnattendedVerifier()
+            AppLog.info("Host", "Unattended host access disabled.")
+        }
     }
 
     fun setDeviceFavorite(id: String, favorite: Boolean) {

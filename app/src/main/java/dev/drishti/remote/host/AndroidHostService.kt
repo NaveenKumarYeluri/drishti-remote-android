@@ -59,6 +59,8 @@ class AndroidHostService : Service() {
         )
         val port = HostRules.normalizePort(intent.getIntExtra(EXTRA_PORT, HostRules.DEFAULT_PORT))
         val relayUrl = HostRules.normalizeRelayUrl(intent.getStringExtra(EXTRA_RELAY_URL)) ?: ""
+        val unattendedSalt = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_SALT))
+        val unattendedVerifier = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_VERIFIER))
         HostRuntime.markStarting(deviceId, hostName, port, relayUrl)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -93,6 +95,8 @@ class AndroidHostService : Service() {
                 relayUrl = relayUrl,
                 resultCode = resultCode,
                 resultData = resultData,
+                unattendedSalt = unattendedSalt,
+                unattendedVerifier = unattendedVerifier,
             ),
             onHostStopped = { stopHosting() },
         )
@@ -270,6 +274,8 @@ class AndroidHostService : Service() {
         const val EXTRA_HOST_NAME = "host_name"
         const val EXTRA_PORT = "host_port"
         const val EXTRA_RELAY_URL = "host_relay_url"
+        const val EXTRA_UNATTENDED_SALT = "host_unattended_salt"
+        const val EXTRA_UNATTENDED_VERIFIER = "host_unattended_verifier"
         private const val CHANNEL_ID = "host_mode"
         private const val NOTIFICATION_ID = 4201
 
@@ -281,6 +287,8 @@ class AndroidHostService : Service() {
             hostName: String,
             port: Int,
             relayUrl: String,
+            unattendedSalt: String = "",
+            unattendedVerifier: String = "",
         ) {
             val intent = Intent(context, AndroidHostService::class.java).apply {
                 action = ACTION_START
@@ -290,6 +298,8 @@ class AndroidHostService : Service() {
                 putExtra(EXTRA_HOST_NAME, hostName)
                 putExtra(EXTRA_PORT, port)
                 putExtra(EXTRA_RELAY_URL, relayUrl)
+                putExtra(EXTRA_UNATTENDED_SALT, unattendedSalt)
+                putExtra(EXTRA_UNATTENDED_VERIFIER, unattendedVerifier)
             }
             ContextCompat.startForegroundService(context, intent)
         }

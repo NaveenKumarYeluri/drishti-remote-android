@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +46,7 @@ import dev.drishti.remote.host.HostAccessibilityService
 import dev.drishti.remote.host.HostEngine
 import dev.drishti.remote.host.HostKeepAwakeOverlay
 import dev.drishti.remote.host.HostRuntime
+import dev.drishti.remote.host.HostUnattended
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
@@ -55,6 +58,8 @@ private data class HostStartRequest(
     val hostName: String,
     val port: Int,
     val relayUrl: String,
+    val unattendedSalt: String,
+    val unattendedVerifier: String,
 )
 
 @Composable
@@ -97,6 +102,8 @@ fun HostScreen(
                 hostName = request.hostName,
                 port = request.port,
                 relayUrl = request.relayUrl,
+                unattendedSalt = request.unattendedSalt,
+                unattendedVerifier = request.unattendedVerifier,
             )
         }
     }
@@ -261,6 +268,13 @@ fun HostScreen(
             }
 
             item {
+                HostUnattendedCard(
+                    settingsViewModel = settingsViewModel,
+                    settings = settings,
+                )
+            }
+
+            item {
                 SectionCard(title = "This device as host", icon = Icons.Filled.Place) {
                     InfoRow(
                         label = "DEVICE ID",
@@ -318,6 +332,8 @@ fun HostScreen(
                                 hostName = hostName,
                                 port = port,
                                 relayUrl = relayUrl,
+                                unattendedSalt = settings.hostUnattendedSalt,
+                                unattendedVerifier = settings.hostUnattendedVerifier,
                             )
                             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                 as? MediaProjectionManager
@@ -348,6 +364,110 @@ fun HostScreen(
         }
 
         item { Text("") }
+    }
+}
+
+@Composable
+private fun HostUnattendedCard(
+    settingsViewModel: SettingsViewModel,
+    settings: dev.drishti.remote.data.AppSettings,
+) {
+    val enabled = HostUnattended.parse(settings.hostUnattendedSalt, settings.hostUnattendedVerifier) != null
+    // Passwords are kept in memory only and never saved into instance state.
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+
+    SectionCard(title = "Unattended access", icon = Icons.Filled.Lock) {
+        if (enabled) {
+            Text(
+                text = "Unattended access is enabled. Controllers using the unattended password skip the Allow prompt. Only a salted SRP verifier is stored on this device, never the password.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = {
+                    settingsViewModel.clearHostUnattendedPassword()
+                    password = ""
+                    confirm = ""
+                    statusIsError = false
+                    status = "Unattended access disabled. Approval is required again."
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Remove unattended password")
+            }
+        } else {
+            Text(
+                text = "Optional: set a password of at least 8 characters so controllers can connect without the Allow prompt. Only a salted verifier is stored; the one-time code still works for attended access.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { value ->
+                    if (value.length <= 256) {
+                        password = value
+                        status = null
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Unattended password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+            OutlinedTextField(
+                value = confirm,
+                onValueChange = { value ->
+                    if (value.length <= 256) {
+                        confirm = value
+                        status = null
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Confirm password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+            Button(
+                onClick = {
+                    val error = settingsViewModel.saveHostUnattendedPassword(password, confirm)
+                    if (error != null) {
+                        status = error
+                        statusIsError = true
+                    } else {
+                        password = ""
+                        confirm = ""
+                        statusIsError = false
+                        status = "Unattended access enabled. Only a salted verifier is stored on this device."
+                    }
+                },
+                enabled = password.isNotEmpty() && confirm.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Set unattended password")
+            }
+        }
+        val message = status
+        if (message != null) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (statusIsError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+        }
+        Text(
+            text = "Unattended connections skip the approval prompt. Changes apply the next time hosting starts.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
