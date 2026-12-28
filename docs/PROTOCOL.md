@@ -184,21 +184,27 @@ accepts one-time-code (`auth: "code"`) sessions with approval, and optional unat
 (`auth: "password"`) sessions when a stored `SrpVerifier` is configured; password sessions skip
 the approval callback, missing verifier returns `unattended_disabled`, wrong password returns
 `auth_failed`. `session_info` advertises `supportsClipboard: true`
-when not view-only (plain text and PNG images ≤12 MiB; copied-file batches not yet),
-`supportsFileTransfer` true when not view-only (regular files in both directions; host-initiated
-sends use `host_file_*`, clipboard file batches are rejected), `supportsAudio: false`, one display
-(capped capture dimensions) and negotiated `viewOnly`. Clipboard follows the Windows wire flow with image-before-text
-precedence: controller `clipboard_set {text}` or binary packet kind 3 updates the Android
-clipboard (truncated to 1 MiB, echo suppressed); binary packet kind 5 updates the Android
-clipboard image when it passes `ClipboardRules.isValidImage` (PNG ≤12 MiB); `clipboard_get`
-answers with a kind 3 `ClipboardText` or kind 5 `ClipboardImage` packet; a 700 ms host poller
-sends host clipboard changes after the initial snapshot (1.5 s applied-echo window). Android 10+
-background clipboard read restrictions mean host polling only sees changes while Drishti is
-foreground. View-only ignores clipboard controls/text/image packets. Controller -> host files
+when not view-only (plain text ≤1 MiB, PNG images ≤12 MiB, copied-file batches ≤8 files/≤16 MiB
+each/≤32 MiB total), `supportsFileTransfer` true when not view-only (regular files and clipboard
+file batches in both directions), `supportsAudio: false`, one display
+(capped capture dimensions) and negotiated `viewOnly`. Clipboard follows the Windows wire flow with
+files → image → text precedence: controller `clipboard_set {text}` or binary packet kind 3
+updates the Android clipboard (truncated to 1 MiB, echo suppressed); binary packet kind 5 updates
+the Android clipboard image when it passes `ClipboardRules.isValidImage` (PNG ≤12 MiB);
+controller `file_start` clipboard batches (validated GUID, ≤8 files, ≤16 MiB each, ≤32 MiB
+total) are staged into `Downloads/DrishtiRemote` and applied to the Android clipboard as a URI
+list only after the final (`clipboardLast`) file commits via `file_done`; `clipboard_get`
+answers with a kind 3 `ClipboardText`, kind 5 `ClipboardImage` packet, or a background host
+clipboard file batch (`host_file_start` with shared `clipboardGroup` and `clipboardLast` on the
+final file, auto-accepted by controllers and applied after final commit); a 700 ms host poller
+sends host clipboard changes after the initial snapshot (1.5 s applied-echo window, `t:`/`i:`/`f:`
+content signatures). Android 10+ background clipboard read restrictions mean host polling only
+sees changes while Drishti is foreground. View-only ignores clipboard controls/text/image packets
+and rejects clipboard file batches. Controller -> host files
 use the standard `file_start`/`file_accept {fileName, resumeOffset}`/kind 4 `FileChunk`/
 `file_complete`/`file_done` or `file_error` flow: the Android host validates transfer ID,
-single-active transfer, ≤2 GiB size, safe name, optional SHA-256 `resumeKey`, rejects
-`clipboardGroup` batches, stages resumable bytes under app-private
+single-active transfer, ≤2 GiB size, safe name, optional SHA-256 `resumeKey`, clipboard batch
+limits, stages resumable bytes under app-private
 `filesDir/transfer-partials/<resumeKey>.part`, writes into `Downloads/DrishtiRemote` (MediaStore
 pending on Android 10+, legacy Downloads with storage permission on Android 8-9), commits to a
 unique final name on `file_complete`, and preserves non-empty partials on cancel/teardown while
@@ -280,8 +286,8 @@ off; `supportsAudio` is taken only from `session_info.supportsAudio ?: false`.
   validates the PNG signature and size. Invalid/oversized packets are skipped.
 - Copied files: up to 8 existing files, <= 16 MiB each and <= 32 MiB total, sent sequentially over
   the resumable file path with a shared `clipboardGroup` GUID and `clipboardLast` on the final
-  file. Android core has `ClipboardRules` and control fields; app-side copied-file clipboard sync
-  is tracked as pending in `docs/WINDOWS-PARITY.md`.
+  file. Implemented on the Android controller and Android host in both directions; host clipboard
+  snapshot precedence is files → image → text with `filesSignature` echo suppression.
 - Echo suppression uses content signatures: `t:`+SHA-256(text), `i:`+SHA-256(png),
   `f:`+SHA-256(joined file list). Remote updates record the applied signature so the local
   clipboard listener does not echo them back.

@@ -13,7 +13,7 @@ before the `v0.1.0` release.
 | Session history (host name, route, target, relay URL, timestamps, outcome, stats, view-only flag) | App-private DataStore JSON | Capped at 100 entries; Clear button in Sessions. |
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
 | Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. |
-| Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file transfer; view-only and clipboard file batches are rejected); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
+| Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file transfers and copied-file clipboard batches); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
 | Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable from Settings, removed on uninstall. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
 | Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; never written to disk, recordings, clipboard or logs. No microphone access or recording permission. |
@@ -120,12 +120,14 @@ and never captures audio from the phone's microphone or speakers.
   from the Host tab via the Android Storage Access Framework (only the selected URI is streamed,
   read permission is granted by the picker, no extra storage permission is requested, and the
   picked path/contents are never logged). Host audio stays advertised unsupported and
-  ignored/rejected; plain-text and PNG-image clipboard sync (≤12 MiB, image before text) is
-  offered when not view-only (never logged or persisted, skipped in view-only sessions, and
-  Android 10+ background read restrictions apply; clipboard images are staged temporarily under
-  the app cache for the system clipboard FileProvider); copied-file clipboard batches are
-  ignored; file contents are never logged or scanned; no microphone, contacts or location access
-  is added.
+  ignored/rejected; plain-text, PNG-image (≤12 MiB) and copied-file clipboard sync (≤8 files,
+  ≤16 MiB each, ≤32 MiB total; files → image → text precedence) is offered when not view-only
+  (never logged or persisted, skipped in view-only sessions, and Android 10+ background read
+  restrictions apply; clipboard images are staged temporarily under the app cache for the system
+  clipboard FileProvider; controller clipboard files are applied as a URI list to the Android
+  clipboard only after the final file commits; host clipboard file URIs are read only while the
+  host app is foreground and only the selected files are streamed to the approved controller);
+  file contents are never logged or scanned; no microphone, contacts or location access is added.
 - Input injection uses `HostAccessibilityService`, enabled explicitly by the user in Android
   Accessibility settings. It can read the focused editable node for best-effort text append and
   perform gestures/global Back/Home/Recents actions only while hosting; no accessibility data is

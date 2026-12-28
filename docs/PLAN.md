@@ -525,6 +525,32 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 20 - Android host copied-file clipboard batches (implementation complete; manual QA pending)
+
+- **Core** (`55cd14e`): `HostClipboardFile`/`HostClipboardFileBatch` and
+  `HostClipboardSink.readFileBatch`/`writeFileBatch`; `HostSession` clipboard snapshot precedence
+  files → image → text. Host → controller: clipboard poller/`clipboard_get` feed a conflated
+  background queue that sends each file with `host_file_start` `clipboardGroup` (shared UUID) and
+  `clipboardLast` on the final file; `sendFile` accepts optional group/last, enforces 16 MiB per
+  clipboard file with "Clipboard sync skips files larger than 16 MB.", suppresses per-file
+  progress, and stops the batch on first failure. Controller → host: `file_start` with
+  `clipboardGroup` validates UUID, 16 MiB per file, ≤8 files and ≤32 MiB total (Windows-matching
+  error strings), records committed target `savedLocation` values per group, sends `file_done`,
+  and applies the full location list to the host clipboard after the final file
+  (`filesSignature` echo suppression + 1.5 s applied window); cancel/failure clears the pending
+  group without deleting earlier saved files; view-only blocks both directions. Tests:
+  `HostIntegrationTests.hostClipboardFilesSyncBothWaysAndViewOnlyBlocksIt`.
+- **App** (`19ae82f`, green CI run `52212136299`): `AndroidHostClipboard.readFileBatch()` converts
+  the validated `AndroidClipboard.readFileBatch` content URIs into `HostClipboardFile` entries with
+  `ContentUriFileSource`, caching by clip timestamp + URI list so 700 ms polling is cheap;
+  `writeFileBatch(locations)` parses MediaStore/FileProvider URIs and writes an Android URI-list
+  clip via `AndroidClipboard.writeUris` on the main looper. Clipboard sync remains automatic while
+  hosting in the foreground (Android 10+ background read restriction still applies).
+- **Limits / manual QA**: ≤8 files, ≤16 MiB each, ≤32 MiB total, foreground reads only; host
+  audio and host P2P remain unimplemented. Manual QA pending on Android 9/16 + Windows/Android
+  controller: copy files on Android → paste on controller, copy files on controller → paste on
+  Android, oversized/too-many files rejected, echo suppression, view-only block.
+
 ## Milestone 19 - Android host sends files to controllers (implementation complete; manual QA pending)
 
 - **Core** (`020e1db`): `HostSession.sendFile(source, onProgress)` implements the standard
@@ -688,12 +714,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: host clipboard copied-file batches, host audio, host-side P2P UDP
-  hole punching, raw keyboard injection (IME/key event strategy), controller host-session
-  history, and configurable capture resolution/rotation handling. Plain-text clipboard sync is
-  implemented in Milestone 15, PNG clipboard images in Milestone 16, the unattended password
-  verifier in Milestone 17, controller->host file receiving in Milestone 18 and host->controller
-  file sending in Milestone 19.
+- Android host extensions: host audio, host-side P2P UDP hole punching, raw keyboard injection
+  (IME/key event strategy), controller host-session history, and configurable capture
+  resolution/rotation handling. Plain-text clipboard sync is implemented in Milestone 15, PNG
+  clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
+  controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19
+  and copied-file clipboard batches in Milestone 20.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

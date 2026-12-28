@@ -31,7 +31,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
-| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, plain-text and PNG-image clipboard sync (both directions ≤12 MiB, foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked) and host→controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text + PNG images; copied-file batches absent) and file transfer true when not view-only (regular files both directions; clipboard batches absent), audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`). |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, clipboard sync both directions (plain text ≤1 MiB, PNG images ≤12 MiB, copied-file batches ≤8 files/≤16 MiB each/≤32 MiB total applied after final file; precedence files → image → text; foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked) and host→controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text, images and copied-file batches) and file transfer true when not view-only (regular files both directions), audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -138,7 +138,8 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   partials in `filesDir/transfer-partials/<key>.part`, core local targets in
   `.drishti-partials/<key>.part`, final unique name allocated at commit, 14-day pruning, cancel/
   teardown preserves non-empty partials, protocol/write errors delete. Clipboard file batches add
-  `clipboardGroup` (GUID) + `clipboardLast` (fields/rules in core; app integration pending).
+  `clipboardGroup` (GUID) + `clipboardLast` and are implemented on controller and Android host
+  (both directions; ≤8 files, ≤16 MiB each, ≤32 MiB total).
 - Clipboard images: packet kind 5 PNG <= 12 MiB; `ClipboardRules` signatures (`t:`/`i:`/`f:` +
   SHA-256) drive echo suppression in the app's clipboard listener.
 - Audio: packet kind 6 PCM only when `session_info.supportsAudio`; `AudioRules` (48 kHz, 2ch,
@@ -587,12 +588,32 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   <controller>" button per non-view-only active session (SAF `OpenDocument` picker), progress row,
   cancel button, and result notice. Manual QA pending (Android 9/16 host -> Windows/Android
   controller send, resume, cancel, decline, view-only hidden/blocked, large file).
+- **Milestone 20 (2026-12-28): Android host copied-file clipboard batches both directions.**
+  Core `55cd14e`: `HostClipboardFile`/`HostClipboardFileBatch` and `HostClipboardSink.readFileBatch`/
+  `writeFileBatch`; `HostSession` snapshot precedence files → image → text; host clipboard poller
+  and `clipboard_get` queue a background `sendClipboardFileBatch` (`host_file_start` with
+  `clipboardGroup`/`clipboardLast` on a conflated channel, `sendFile` optional
+  `clipboardGroup`/`clipboardLast`, 16 MiB per-file limit, suppressed per-file progress, stops on
+  first failure) so controllers auto-accept and apply the batch on their final file; controller
+  → host `file_start` with `clipboardGroup` validates GUID/8-file/16 MiB/32 MiB limits with Windows
+  error strings, stages saved locations per group, applies them to the host clipboard after the
+  final file (`filesSignature` echo suppression), and clears the group on cancel/failure without
+  deleting earlier files; view-only blocks both paths. Tests:
+  `HostIntegrationTests.hostClipboardFilesSyncBothWaysAndViewOnlyBlocksIt` (host files to
+  controller via `clipboard_get`, controller batch to host clipboard with echo suppression check,
+  view-only request and raw clipboard `file_start` rejection). CI run `52212136299` green.
+  App `19ae82f`: `AndroidHostClipboard.readFileBatch()` converts `AndroidClipboard.readFileBatch`
+  content URIs to `HostClipboardFile` with `ContentUriFileSource`, caches by clip timestamp/URI
+  key, and `writeFileBatch` parses saved URI locations and writes a URI-list clip on the main
+  looper. No Host tab UI change (clipboard sync is automatic while hosting foreground, matching
+  text/images). Manual QA pending on Android 9/16 + Windows/Android controller: copy files on
+  Android → paste on controller, copy files on controller → paste on Android, >8 files/oversized
+  rejected, echo suppression, view-only block.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
-  then tag `v0.1.0` with release notes. Android host extensions still open: host clipboard
-  copied-file batches, host audio, host P2P, raw key injection, host session history (tracked in
-  `docs/PLAN.md`); remaining controller polish is device-level clipboard/MediaStore QA. Next
-  feature work: host clipboard copied-file batches or release QA/tag.
+  then tag `v0.1.0` with release notes. Android host extensions still open: host audio, host P2P,
+  raw key injection, host session history (tracked in `docs/PLAN.md`); remaining controller polish
+  is device-level clipboard/MediaStore QA. Next feature work: host audio or release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

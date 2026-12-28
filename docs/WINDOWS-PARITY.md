@@ -52,8 +52,10 @@ approval); Milestone 18 (`3824c80`, `968dc9d`) receives controller file transfer
 `Downloads/DrishtiRemote` (`supportsFileTransfer=true` when not view-only, resumable 2 GiB cap,
 `file_accept`/`file_done`, view-only rejection); Milestone 19 (`020e1db`, `983cc37`/`fbad17d`)
 adds host -> controller **Send file** per active session (SAF picker, progress/cancel, resumable,
-view-only hidden/blocked); copied-file clipboard batches, host audio and P2P remain unavailable.
-See details below. |
+view-only hidden/blocked); Milestone 20 (`55cd14e`, `19ae82f`) adds copied-file clipboard batches
+both directions (snapshot precedence files → image → text, `host_file_start`/`file_start`
+`clipboardGroup`/`clipboardLast`, ≤8 files/≤16 MiB each/≤32 MiB total, apply on final file,
+echo suppression, view-only blocked); host audio and P2P remain unavailable. See details below. |
 
 ## Feature details and follow-ups
 
@@ -318,21 +320,25 @@ See details below. |
 11. **Android host MVP limitations**: attended one-time-code sessions require approval; optional
     unattended password auth is available when a password verifier is set in the Host tab
     (password connections skip approval, missing verifier gets `unattended_disabled`);
-    host advertises `supportsClipboard=true` for **plain text and PNG images (≤12 MiB, image before
-    text)** — copied-file clipboard batches are not offered and Android 10+ blocks background
-    clipboard reads so host polling works only while the app is foreground (image reads are cached
-    by clip timestamp/URI); host receives controller file transfers into `Downloads/DrishtiRemote`
+    host advertises `supportsClipboard=true` for **plain text, PNG images (≤12 MiB) and copied-file
+    batches (≤8 files, ≤16 MiB each, ≤32 MiB total; files → image → text)** — Android 10+ blocks
+    background clipboard reads so host polling works only while the app is foreground (image and
+    file reads cached by clip timestamp/URI); host receives controller file transfers (regular
+    files and clipboard batches) into `Downloads/DrishtiRemote`
     when `fileReceiver` is configured and not view-only (`supportsFileTransfer=true` except
     view-only, resumable partials in app-private `filesDir/transfer-partials`, 2 GiB cap, unique
     final names via MediaStore on Android 10+ or legacy Downloads after storage permission on
-    Android 8-9); host sends regular files to the connected controller from the Host tab
+    Android 8-9); controller clipboard file batches are applied to the Android clipboard as a URI
+    list only after the final file commits (`filesSignature` echo suppression); host sends
+    regular files to the connected controller from the Host tab
     (**Send file to <controller>** SAF picker -> `host_file_start` with SHA-256 `resumeKey` ->
     `host_file_accept {fileName, resumeOffset}` -> chunks -> `host_file_complete` ->
     `host_file_done`/`host_file_error`, progress + cancel, 2 GiB cap, one active send at a time,
-    hidden and blocked in view-only); copied-file clipboard batches (`clipboardGroup` gets
-    `file_error`), host audio (`supportsAudio=false`) and host P2P (`supportsP2P` omitted,
-    relay-only for NAT) are not offered; controller host-side `host_file_*` receiving works as in
-    Windows;
+    hidden and blocked in view-only), and host clipboard copied files are sent as a
+    `host_file_start` clipboard batch with `clipboardGroup`/`clipboardLast` automatically while
+    the host clipboard poller sees a change (or on `clipboard_get`); host audio
+    (`supportsAudio=false`) and host P2P (`supportsP2P` omitted, relay-only for NAT) are not
+    offered; controller host-side `host_file_*` receiving works as in Windows;
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
     gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
@@ -493,7 +499,10 @@ See details below. |
   names, 2 GiB limit, cancel, view-only `file_start` rejection, Android 8-9 storage permission,
   Android 16 MediaStore save into `Downloads/DrishtiRemote`), host -> controller file sends
   (Host tab **Send file to <controller>**, SAF picker, progress/cancel, resume, decline, 2 GiB
-  cap, view-only hidden/blocked), host plain-text and
+  cap, view-only hidden/blocked), copied-file clipboard batches both directions (copy files on
+  Android → paste on controller; copy files on controller → paste on Android; ≤8 files, ≤16 MiB
+  each, ≤32 MiB total; files → image → text precedence; echoed files suppressed; view-only
+  blocked), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password

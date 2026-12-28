@@ -128,20 +128,24 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   skips approval; missing verifier gets `unattended_disabled`; encrypted `accepted`/`rejected`
   with `viewOnly`); `HostSession` receives `hello`, sends
   `session_info` (platform `android`, display list, `supportsClipboard = !viewOnly` for plain
-  text and PNG images, `supportsFileTransfer = !viewOnly && fileReceiver != null` for regular
-  files both ways, `supportsAudio = false`), handles ping/pong, `set_stream`
+  text, PNG images and copied-file batches, `supportsFileTransfer = !viewOnly && fileReceiver != null`
+  for regular files and clipboard batches both ways, `supportsAudio = false`), handles ping/pong, `set_stream`
   (`HostStreamConfig` quality 30-95, maxFps 5-30, scale 0.25-1.0, paused), `select_display`,
-  input controls through `HostInputSink` (ignored in view-only), chat callback, text/image
-  clipboard (`clipboard_get`/`clipboard_set`/binary `ClipboardText` and `ClipboardImage`/700 ms
-  polling with image-before-text precedence and echo suppression through `HostClipboardSink`),
+  input controls through `HostInputSink` (ignored in view-only), chat callback, clipboard sync
+  (`clipboard_get`/`clipboard_set`/binary `ClipboardText` and `ClipboardImage`/700 ms polling with
+  files → image → text precedence and `t:`/`i:`/`f:` echo suppression through
+  `HostClipboardSink.readText`/`writeText`/`readImagePng`/`writeImagePng`/`readFileBatch`/
+  `writeFileBatch`; host clipboard files are sent as background `host_file_start` clipboard
+  batches with a conflated queue; controller clipboard batches stage committed target locations
+  and write them to the host clipboard on the final file),
   controller -> host file transfer (`HostFileReceiveSink` creates `FileTransferTarget`s;
   `file_start`/`file_accept {fileName, resumeOffset}`/kind 4 `FileChunk`/`file_complete`/
-  `file_done`/`file_error`, resumable partials via `FileTransferRules`, rejects
-  `clipboardGroup` batches and view-only offers), host -> controller file sending
-  (`sendFile(source, onProgress)`: `host_file_start`/`host_file_accept`/chunks/
-  `host_file_complete`/`host_file_done`/`host_file_error`, `host_file_cancel`, preparing progress,
-  one active outgoing transfer per session, view-only blocked) and outbound JPEG
-  `VideoFramePacket`s.
+  `file_done`/`file_error`, resumable partials via `FileTransferRules`, clipboard batch UUID and
+  8-file/16 MiB/32 MiB limits, view-only rejection), host -> controller file sending
+  (`sendFile(source, clipboardGroup?, clipboardLast?, onProgress)`: `host_file_start`/
+  `host_file_accept`/chunks/`host_file_complete`/`host_file_done`/`host_file_error`,
+  `host_file_cancel`, preparing progress suppressed for clipboard batches, one active outgoing
+  transfer per session, view-only blocked) and outbound JPEG `VideoFramePacket`s.
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.
@@ -151,9 +155,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   broadcast; `HostScreenCapture` captures MediaProjection frames capped at 1280 px longest side
   with a conflated ImageReader -> background JPEG encoder honoring stream config;
   `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures, Back/Home/Recents and
-  best-effort focused text; `AndroidHostClipboard` bridges host session plain-text and PNG-image
-  clipboard to `AndroidClipboard` (caching image reads by clip timestamp/URI);
-  `AndroidHostFileReceive` delegates host file receive targets to `AndroidReceiveTargets`
+  best-effort focused text; `AndroidHostClipboard` bridges host session clipboard sync to
+  `AndroidClipboard` (text, PNG images and copied-file batches; image/file reads cached by clip
+  timestamp/URI); `AndroidHostFileReceive` delegates host file receive targets to `AndroidReceiveTargets`
   (MediaStore/legacy Downloads + app-private resumable partials); `HostUnattended`
   validates/encodes the optional unattended password verifier; `HostScreen` is the Host tab (start permission flow, device ID, code
   and countdown, addresses/relay status, active sessions, settings) and `DrishtiRoot` shows the
