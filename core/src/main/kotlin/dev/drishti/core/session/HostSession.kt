@@ -1,6 +1,7 @@
 package dev.drishti.core.session
 
 import dev.drishti.core.crypto.SecureChannelException
+import dev.drishti.core.protocol.AudioRules
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
@@ -128,7 +129,8 @@ data class HostSessionEnd(val reason: String, val durationMs: Long)
  * sends `session_info`, serves control/input traffic, forwards outbound JPEG video frames,
  * receives controller file transfers when a [HostFileReceiveSink] is configured and sends local
  * files to the controller via [sendFile]. Plain-text, PNG image and copied-file batch clipboard
- * sync is supported when not view-only; host audio is not offered by the Android host yet.
+ * sync is supported when not view-only; host-to-controller system audio (packet kind 6) is
+ * available when [audioSupported] is true, including in view-only sessions.
  */
 class HostSession(
     private val secure: SecureSession,
@@ -141,6 +143,7 @@ class HostSession(
     private val input: HostInputSink = object : HostInputSink {},
     private val clipboard: HostClipboardSink = object : HostClipboardSink {},
     private val fileReceiver: HostFileReceiveSink? = null,
+    private val audioSupported: Boolean = false,
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
 ) {
@@ -199,7 +202,7 @@ class HostSession(
                     viewOnly = viewOnly,
                     supportsClipboard = !viewOnly,
                     supportsFileTransfer = !viewOnly && fileReceiver != null,
-                    supportsAudio = false,
+                    supportsAudio = audioSupported,
                 ),
             )
             if (controllerVersion != null) {
@@ -283,6 +286,17 @@ class HostSession(
         secure.sendControl(
             ControlMessage(type = ControlTypes.NOTICE, message = message, level = level),
         )
+    }
+
+    /**
+     * Sends one raw 48 kHz/16-bit/stereo PCM audio chunk (packet kind 6) when audio sharing is
+     * enabled for this session. Invalid/oversized chunks are ignored. Audio works in view-only.
+     */
+    suspend fun sendAudio(pcm: ByteArray) {
+        if (closed.get() || !audioSupported || !AudioRules.isValidChunk(pcm)) {
+            return
+        }
+        secure.sendAudio(pcm)
     }
 
     /**

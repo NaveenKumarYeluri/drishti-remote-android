@@ -2,6 +2,7 @@ package dev.drishti.core.session
 
 import dev.drishti.core.crypto.Srp
 import dev.drishti.core.crypto.SrpVerifier
+import dev.drishti.core.protocol.AudioRules
 import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
@@ -144,6 +145,7 @@ class HostIntegrationTests {
         clipboardImagePng: ByteArray? = null,
         unattendedVerifier: SrpVerifier? = null,
         fileReceiver: HostFileReceiveSink? = null,
+        audioSupported: Boolean = false,
     ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
@@ -174,6 +176,7 @@ class HostIntegrationTests {
                     input = input,
                     clipboard = clipboard,
                     fileReceiver = fileReceiver,
+                    audioSupported = audioSupported,
                     onChat = { chats += it },
                 )
                 hostSession.complete(session)
@@ -969,6 +972,69 @@ class HostIntegrationTests {
         } finally {
             receiveDir.deleteRecursively()
             sourceDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hostAudioStreamsChunksAndWorksInViewOnly(): Unit = runBlocking {
+        val chunk = ByteArray(AudioRules.CHUNK_BYTES) { index -> ((index * 5) % 251).toByte() }
+        val fixture = startHost(clipboardText = null, audioSupported = true)
+        try {
+            val result = connect(fixture)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertTrue(session.info.supportsAudio)
+            val hostSession = withTimeout(5_000) { fixture.hostSession.await() }
+            val received = CopyOnWriteArrayList<ByteArray>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch {
+                session.audioChunks.collect { received += it }
+            }
+            delay(100)
+            hostSession.sendAudio(chunk)
+            hostSession.sendAudio(ByteArray(3))
+            withTimeout(5_000) {
+                while (received.isEmpty()) {
+                    delay(20)
+                }
+            }
+            assertEquals(1, received.size)
+            assertContentEquals(chunk, received.first())
+            collector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { fixture.hostEnd.await() }
+        } finally {
+            fixture.close()
+        }
+
+        val viewOnlyFixture = startHost(clipboardText = null, audioSupported = true)
+        try {
+            val result = connect(viewOnlyFixture, viewOnly = true)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertTrue(session.info.viewOnly)
+            assertTrue(session.info.supportsAudio)
+            val hostSession = withTimeout(5_000) { viewOnlyFixture.hostSession.await() }
+            val received = CopyOnWriteArrayList<ByteArray>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch {
+                session.audioChunks.collect { received += it }
+            }
+            delay(100)
+            hostSession.sendAudio(chunk)
+            withTimeout(5_000) {
+                while (received.isEmpty()) {
+                    delay(20)
+                }
+            }
+            assertContentEquals(chunk, received.first())
+            collector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
+        } finally {
+            viewOnlyFixture.close()
         }
     }
 
