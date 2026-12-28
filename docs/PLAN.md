@@ -525,6 +525,23 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 25 - Android host capture resolution and rotation/layout updates (implementation complete; manual QA pending)
+
+- **Core** (`049996f`): `HostSession` accepts updated display lists (`updateDisplays`) and
+  re-sends `session_info`; `ControllerSession.displays: StateFlow<List<DisplayInfo>>` refreshes
+  on repeated `session_info` messages. Test: `HostIntegrationTests.hostReannouncesUpdatedDisplayLayout`.
+- **App** (`9bf1b4e`, green CI run `52231723017`): `hostCaptureMaxDimension` setting (1280/1920/2560,
+  default 1920) in DataStore/Host settings; `HostScreenCapture` uses the configured cap, tracks
+  `DisplayManager` changes on the default display, resizes the VirtualDisplay and swaps the
+  ImageReader on rotation/size changes, and notifies `HostEngine`, which broadcasts updated
+  display lists to all active sessions; `SessionViewModel` applies live display updates to the
+  viewer/UI and selection fallback. Tests: `HostRulesTests` normalization, `SettingsStoreTests`
+  persistence, core re-announcement test.
+- **Limits / manual QA**: one display only (Android screen), rotation resizes in place; live
+  display list refresh covers both Android and Windows controllers. Manual QA pending on real
+  Android devices: rotate while streaming, switch 1280/1920/2560, verify controller updates and
+  input alignment.
+
 ## Milestone 24 - Android host raw key input (implementation complete; manual QA pending)
 
 - **App** (`f92e115`, compile fix `3580d0f`, green CI run `52222737928`): `HostKeyMapper` tracks
@@ -803,12 +820,13 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: configurable capture resolution/rotation handling and further device
-  polish. Plain-text clipboard sync is implemented in Milestone 15, PNG clipboard images in
-  Milestone 16, the unattended password verifier in Milestone 17, controller->host file receiving
-  in Milestone 18, host->controller file sending in Milestone 19, copied-file clipboard batches in
-  Milestone 20, host system audio sharing in Milestone 21, host Direct P2P in Milestone 22, host
-  session history in Milestone 23 and raw key input in Milestone 24.
+- Android host extensions: further device polish and future Phase 6 networking items (IPv6 UDP,
+  mid-session P2P fallback, HTTP proxy). Plain-text clipboard sync is implemented in Milestone 15,
+  PNG clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
+  controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19,
+  copied-file clipboard batches in Milestone 20, host system audio sharing in Milestone 21, host
+  Direct P2P in Milestone 22, host session history in Milestone 23, raw key input in Milestone 24
+  and configurable capture resolution/rotation updates in Milestone 25.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

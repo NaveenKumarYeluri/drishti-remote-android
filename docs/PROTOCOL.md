@@ -223,7 +223,10 @@ kind 4 chunks from `resumeOffset` -> `host_file_complete {transferId, fileSize}`
 `host_file_done {fileName}` or `host_file_error {message}` flow; the Android host sends
 one file at a time per session, hashes the whole file (SHA-256) before offering, reports
 progress, sends `host_file_cancel` on cancellation, and refuses sends in view-only sessions.
-View-only raw `file_start` returns `file_error`; mouse controls map to Accessibility gestures,
+The host re-sends `session_info` (same capabilities/view-only, updated `displays`) whenever the
+Android screen rotates/resizes; controllers replace their display list on repeated `session_info`
+messages without restarting the session. `session_info` may therefore arrive more than once per
+session. View-only raw `file_start` returns `file_error`; mouse controls map to Accessibility gestures,
 and controller `key`/`text` controls map to Accessibility text editing, node actions
 (SelectAll via selection, Copy/Cut/Paste, Click for Enter on non-editable focus), global
 Back/Home/Recents/lock/screenshot, `AudioManager` volume/media, or are ignored in view-only

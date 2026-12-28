@@ -9,7 +9,7 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-24
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-25
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
@@ -29,7 +29,9 @@ the clipboard, and transfer files, with end-to-end encryption.
 - **Host this device (MVP)** - 9-digit device ID, rotating one-time code + approval dialog,
   optional unattended password (only a salted SRP verifier is stored; password connections skip
   the Allow prompt), direct TCP (`47821`) + LAN discovery + optional relay (`/ws/host`), MediaProjection screen
-  capture (JPEG, quality/FPS/scale/pause from `set_stream`, longest side capped at 1280),
+  capture (JPEG, quality/FPS/scale/pause from `set_stream`, configurable longest-side cap
+  1280/1920/2560 px defaulting to 1920; rotation/display-size changes automatically resize the
+  virtual display and re-announce `session_info` so controllers refresh display choices),
   AccessibilityService tap/swipe/long-press/wheel input plus best-effort keyboard control
   (Back/Home/Recents/lock/screenshot global actions, volume/media keys, text editing
   Backspace/Delete/Enter/arrows/Home/End in focused fields, Ctrl+A/C/X/V clipboard shortcuts;
@@ -85,7 +87,8 @@ the clipboard, and transfer files, with end-to-end encryption.
 - **Modern Compose UI** - Material 3 with dynamic color, dark/light/system theme, adaptive
   navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
 - **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,
-  keyboard/IME text and sticky modifiers, multi-monitor switching, quality presets, connection
+  keyboard/IME text and sticky modifiers, multi-monitor switching with live display-list refresh
+  when the host re-announces its layout, quality presets, connection
   quality labels and copyable diagnostics. The viewer keeps the Android status bar (clock,
   battery, connectivity) visible with light icons on the black background and hides only the
   navigation bar.

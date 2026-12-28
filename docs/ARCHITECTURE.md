@@ -159,8 +159,13 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
 - App `host/`: `AndroidHostService` is a foreground `mediaProjection` service with a Stop
   notification action; `HostEngine` owns the rotating 5-minute OTP (also rotated after approval),
   direct/LAN/relay listeners, consent prompts (`HostRuntime`, 60 s), active session map and frame
-  broadcast; `HostScreenCapture` captures MediaProjection frames capped at 1280 px longest side
-  with a conflated ImageReader -> background JPEG encoder honoring stream config;
+  broadcast; `HostScreenCapture` captures MediaProjection frames with a configurable longest side
+  (1280/1920/2560, default 1920), registers a `DisplayManager` listener, resizes the VirtualDisplay
+  and swaps the ImageReader on rotation/display-size changes, and reports the new `DisplayInfo`
+  to `HostEngine`, which broadcasts updated display lists to active `HostSession`s;
+  `HostSession.updateDisplays` re-sends `session_info` and `ControllerSession.displays` refreshes
+  live in the controller UI; frames use a conflated ImageReader -> background JPEG encoder
+  honoring stream config;
   `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures and best-effort
   keyboard/text input: `HostKeyMapper` (pure) maps Windows VK + tracked Shift/Ctrl/Alt/Meta to
   printable US-layout insertion, text editing (Backspace/Delete/Enter/Tab/arrows/Home/End/
