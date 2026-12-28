@@ -664,6 +664,7 @@ class HostEngine(
             } finally {
                 sessions.remove(sessionId)
                 publishActiveSessions()
+                HostAccessibilityService.instance?.resetKeyState()
                 recordHostSessionHistory(
                     controllerName = handshake.controllerName,
                     transportLabel = label,
@@ -852,6 +853,7 @@ class HostEngine(
         }
         announcer = null
         releaseMulticastLock()
+        HostAccessibilityService.instance?.resetKeyState()
         val active = sessions.values.toList()
         sessions.clear()
         active.forEach { entry ->

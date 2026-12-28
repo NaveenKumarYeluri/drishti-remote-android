@@ -1,6 +1,5 @@
 package dev.drishti.remote.host
 
-import android.accessibilityservice.AccessibilityService
 import dev.drishti.core.protocol.MouseButtons
 import dev.drishti.core.session.HostInputSink
 import kotlin.math.abs
@@ -82,23 +81,7 @@ class AndroidHostInput : HostInputSink {
     }
 
     override fun onKey(vk: Int, down: Boolean, extended: Boolean) {
-        if (!down) {
-            return
-        }
-        val service = HostAccessibilityService.instance ?: return
-        val action = when (vk) {
-            VK_BACK, VK_ESCAPE, VK_BROWSER_BACK -> AccessibilityService.GLOBAL_ACTION_BACK
-            VK_HOME -> AccessibilityService.GLOBAL_ACTION_HOME
-            VK_APPS -> AccessibilityService.GLOBAL_ACTION_RECENTS
-            else -> null
-        }
-        if (action != null) {
-            try {
-                service.performGlobalAction(action)
-            } catch (_: Exception) {
-                // Best effort input injection.
-            }
-        }
+        HostAccessibilityService.instance?.handleKey(vk, down)
     }
 
     override fun onText(text: String) {
@@ -106,13 +89,5 @@ class AndroidHostInput : HostInputSink {
             return
         }
         HostAccessibilityService.instance?.typeText(text)
-    }
-
-    companion object {
-        private const val VK_BACK = 0x08
-        private const val VK_ESCAPE = 0x1B
-        private const val VK_HOME = 0x24
-        private const val VK_APPS = 0x5D
-        private const val VK_BROWSER_BACK = 0xA6
     }
 }

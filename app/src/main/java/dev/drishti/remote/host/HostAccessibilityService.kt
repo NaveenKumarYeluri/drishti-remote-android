@@ -5,10 +5,13 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import android.util.DisplayMetrics
+import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -19,16 +22,48 @@ import android.view.accessibility.AccessibilityNodeInfo
  * focused editable node; global Back/Home/Recents actions cover common key controls.
  */
 class HostAccessibilityService : AccessibilityService() {
+    private val keyLock = Any()
+    private var keyModifiers = HostKeyModifiers()
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        resetKeyState()
         instance = this
     }
 
     override fun onDestroy() {
+        resetKeyState()
         if (instance === this) {
             instance = null
         }
         super.onDestroy()
+    }
+
+    /** Clears held modifier state when a controller session ends. */
+    fun resetKeyState() {
+        synchronized(keyLock) {
+            keyModifiers = HostKeyModifiers()
+        }
+    }
+
+    /**
+     * Handles a controller `key` control: tracks modifier down/up and applies the mapped editing,
+     * global, volume or media action. Returns true when the event was recognized.
+     */
+    fun handleKey(vk: Int, down: Boolean): Boolean {
+        synchronized(keyLock) {
+            val modifier = HostKeyMapper.modifierFor(vk)
+            if (modifier != null) {
+                keyModifiers = HostKeyMapper.withModifier(keyModifiers, modifier, down)
+                return true
+            }
+            if (!down) {
+                return false
+            }
+            val focus = focusedEditableNode()
+            val action = HostKeyMapper.mapKey(vk, keyModifiers, focus != null) ?: return false
+            return applyKeyAction(action, focus)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -84,6 +119,220 @@ class HostAccessibilityService : AccessibilityService() {
                 )
             }
             focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun applyKeyAction(action: HostKeyAction, focus: AccessibilityNodeInfo?): Boolean {
+        return when (action) {
+            is HostKeyAction.InsertText -> insertFocusedText(focus, action.text)
+            is HostKeyAction.Edit -> applyTextEdit(action.edit, focus)
+            is HostKeyAction.Global -> performHostGlobalAction(action.key)
+            is HostKeyAction.Volume -> adjustHostVolume(action.key)
+            is HostKeyAction.Media -> dispatchHostMediaKey(action.key)
+        }
+    }
+
+    private fun focusedEditableNode(): AccessibilityNodeInfo? {
+        return try {
+            val focus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focus != null && focus.isEditable) focus else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun focusedAnyNode(): AccessibilityNodeInfo? {
+        return try {
+            val root = rootInActiveWindow ?: return null
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun insertFocusedText(focus: AccessibilityNodeInfo?, value: String): Boolean {
+        val node = focus ?: return false
+        if (!node.isEditable || value.isEmpty()) {
+            return false
+        }
+        val existing = node.text?.toString().orEmpty()
+        val result = HostTextEditing.insert(
+            text = existing,
+            selectionStart = node.textSelectionStart,
+            selectionEnd = node.textSelectionEnd,
+            value = value,
+        )
+        return writeNodeText(node, result)
+    }
+
+    private fun applyTextEdit(edit: HostTextEdit, focus: AccessibilityNodeInfo?): Boolean {
+        return when (edit) {
+            HostTextEdit.SelectAll -> nodeAction(focus, AccessibilityNodeInfo.ACTION_SELECT_ALL)
+            HostTextEdit.Copy -> nodeAction(focus, AccessibilityNodeInfo.ACTION_COPY)
+            HostTextEdit.Cut -> nodeAction(focus, AccessibilityNodeInfo.ACTION_CUT)
+            HostTextEdit.Paste -> nodeAction(focus, AccessibilityNodeInfo.ACTION_PASTE)
+            HostTextEdit.Tab -> focusNextNode()
+            HostTextEdit.Enter -> applyEnterKey(focus)
+            else -> applyTextCursorEdit(edit, focus)
+        }
+    }
+
+    private fun applyEnterKey(focus: AccessibilityNodeInfo?): Boolean {
+        if (focus != null && focus.isEditable) {
+            val handledByIme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    focus.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+                } catch (_: Exception) {
+                    false
+                }
+            } else {
+                false
+            }
+            if (handledByIme) {
+                return true
+            }
+            return applyTextCursorEdit(HostTextEdit.Enter, focus)
+        }
+        val target = focusedAnyNode() ?: return false
+        return nodeAction(target, AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    private fun applyTextCursorEdit(edit: HostTextEdit, focus: AccessibilityNodeInfo?): Boolean {
+        val node = focus ?: return false
+        if (!node.isEditable) {
+            return false
+        }
+        val existing = node.text?.toString().orEmpty()
+        val result = HostTextEditing.apply(
+            text = existing,
+            selectionStart = node.textSelectionStart,
+            selectionEnd = node.textSelectionEnd,
+            edit = edit,
+        ) ?: return false
+        if (result.textChanged) {
+            return writeNodeText(node, result)
+        }
+        return setNodeSelection(node, result.selectionStart, result.selectionEnd)
+    }
+
+    private fun writeNodeText(node: AccessibilityNodeInfo, result: HostTextEditResult): Boolean {
+        val updated = try {
+            val arguments = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    result.text,
+                )
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+        } catch (_: Exception) {
+            false
+        }
+        if (!updated) {
+            return false
+        }
+        setNodeSelection(node, result.selectionStart, result.selectionEnd)
+        return true
+    }
+
+    private fun setNodeSelection(node: AccessibilityNodeInfo, start: Int, end: Int): Boolean {
+        return try {
+            val arguments = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, arguments)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun nodeAction(node: AccessibilityNodeInfo?, action: Int): Boolean {
+        if (node == null) {
+            return false
+        }
+        return try {
+            node.performAction(action)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun focusNextNode(): Boolean {
+        return try {
+            val root = rootInActiveWindow ?: return false
+            val current = focusedAnyNode() ?: root
+            val next = current.focusSearch(View.FOCUS_FORWARD) ?: return false
+            val focused = next.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (focused) {
+                true
+            } else if (next.isEditable) {
+                next.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun performHostGlobalAction(key: HostGlobalKey): Boolean {
+        val action = when (key) {
+            HostGlobalKey.Back -> AccessibilityService.GLOBAL_ACTION_BACK
+            HostGlobalKey.Home -> AccessibilityService.GLOBAL_ACTION_HOME
+            HostGlobalKey.Recents -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            HostGlobalKey.LockScreen -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
+            } else {
+                return false
+            }
+
+            HostGlobalKey.Screenshot -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
+            } else {
+                return false
+            }
+        }
+        return try {
+            performGlobalAction(action)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun adjustHostVolume(key: HostVolumeKey): Boolean {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            val direction = when (key) {
+                HostVolumeKey.Up -> AudioManager.ADJUST_RAISE
+                HostVolumeKey.Down -> AudioManager.ADJUST_LOWER
+                HostVolumeKey.Mute -> if (manager.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                    AudioManager.ADJUST_UNMUTE
+                } else {
+                    AudioManager.ADJUST_MUTE
+                }
+            }
+            manager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun dispatchHostMediaKey(key: HostMediaKey): Boolean {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val keyCode = when (key) {
+            HostMediaKey.PlayPause -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            HostMediaKey.Next -> KeyEvent.KEYCODE_MEDIA_NEXT
+            HostMediaKey.Previous -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            HostMediaKey.Stop -> KeyEvent.KEYCODE_MEDIA_STOP
+        }
+        return try {
+            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            true
         } catch (_: Exception) {
             false
         }
