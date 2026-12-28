@@ -226,17 +226,20 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
 
 ### Direct P2P implementation notes (Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`)
 
-- Wire compatibility (Android matches Windows exactly): `UdpReflection` sends 20-byte `DRR1` +
-  16-byte nonce and parses 26-byte `DRA1` + nonce + observed IPv4/port. `UdpTransport` uses
+- Wire compatibility (Android matches Windows exactly; current version 2 adds IPv6 + multiple candidate ports):
+  `UdpReflection` sends 20-byte `DRR1` + 16-byte nonce and parses 26-byte `DRA1` IPv4 or 38-byte
+  `DRA6` IPv6 observed endpoint/port responses. `UdpTransport` uses
   `DRU1` datagrams <= 1200 bytes, 16-byte header, 28-byte data header (seq/messageId/fragment
   index/fragment count), 36-byte ACK (cumulative seq + 128-bit SACK), 180 ms initial RTO backing
   off to 1 s, 128 in-flight fragments, 64-message reorder window, 32 MiB buffered cap, keepalive
-  and idle timeout, `bye` close. `P2PNegotiator` exchanges `drishti-p2p:` JSON offers
-  (`version:1`, hex nonce, up to 8 public/local IPv4 candidates), derives the 64-bit token
-  `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)[0..8]`, probes with 13-byte `DRP1`
-  `P`/`A` packets every 70 ms, commits after both sides are ready (35 ms grace), or aborts and
-  waits for the peer abort (600 ms) before falling back; any non-P2P frames consumed during
-  negotiation are replayed via `ReplayTransport`.
+  and idle timeout, `bye` close. `P2PNegotiator` binds up to two sockets per available family,
+  exchanges `drishti-p2p:` JSON offers (`version:2`, hex nonce, up to 8 public/local IPv4/IPv6
+  candidates), derives the 64-bit token `SHA-256("drishti/p2p/v1" || hostNonce ||
+  controllerNonce)[0..8]`, probes with 15-byte `DRP2` `P`/`A` packets (socket ids) every 70 ms,
+  selects an acked socket pair, commits `{socket, peerSocket}` with host-authoritative convergence
+  (35 ms grace), or aborts and waits for the peer abort (600 ms) before falling back; any
+  non-P2P frames consumed during negotiation are replayed via `ReplayTransport`. Version 1 peers
+  use 13-byte `DRP1` probes and plain commits over one IPv4-preferred socket.
 - Signaling: `connect` carries `supportsP2P: true`; `session_created` supplies optional `p2p` and
   `udpPort`. P2P is attempted only for relay routes when both the server advertised P2P with a valid
   UDP port and `RelaySession.supportsP2P` is true; `ControllerSession.connect(enableP2P = true,
@@ -257,10 +260,11 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   `51910791768` (core, `c52dc36`), `51912519904` (session upgrade, `38996c8`),
   `51912977713` (app labels/history, `879668d`) — core tests, debug APK, app unit tests, lint and
   unsigned R8 release check.
-- Limits: IPv4 only; no IPv6, port prediction, mid-session relay fallback after UDP is selected, or
-  HTTP proxy support; P2P depends on the relay server exposing its UDP reflector port
-  (`DRISHTI_UDP_PORT` / published `47800/udp`) and the Windows host keeping **Direct
-  peer-to-peer** enabled. Symmetric NAT or UDP-blocked networks simply stay on the relay.
+- Limits: IPv6 and multi-port candidate gathering (2 ports per family) are implemented; no
+  mid-session relay fallback after UDP is selected and no HTTP proxy support; P2P depends on the
+  relay server exposing its UDP reflector port (`DRISHTI_UDP_PORT` / published `47800/udp`) and
+  the Windows host keeping **Direct peer-to-peer** enabled. Symmetric NAT or UDP-blocked networks
+  simply stay on the relay.
 
 ## Known Android bugs / limitations
 
@@ -320,10 +324,10 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     transport, negotiation abort/fallback, controller and Android host relay→DirectUdp upgrades,
     but real carrier/office NATs, symmetric NAT, firewall prompt behavior and simultaneous
     bidirectional traffic over a mobile network still need manual testing on a phone with the
-    Windows/Android host and a relay advertising `udpPort`. P2P is IPv4 only, has no mid-session
-    fallback to relay, and does not support HTTP proxies; `ControllerSession.connect` and the
-    Android host each add up to `p2pTimeoutMs` / `HOST_P2P_TIMEOUT_MS` (3 s) before falling back
-    when hole punching is impossible.
+    Windows/Android host and a relay advertising `udpPort`. IPv6 and multi-port candidates are
+    implemented; mid-session fallback to relay and HTTP proxies are not. `ControllerSession.connect`
+    and the Android host each add up to `p2pTimeoutMs` / `HOST_P2P_TIMEOUT_MS` (3 s) before falling
+    back when hole punching is impossible.
 11. **Android host MVP limitations**: attended one-time-code sessions require approval; optional
     unattended password auth is available when a password verifier is set in the Host tab
     (password connections skip approval, missing verifier gets `unattended_disabled`);
@@ -351,7 +355,8 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     Host tab **Direct P2P (UDP hole punching)** toggle on by default
     (`register.supportsP2P=true`, `incoming.p2p`/`udpPort`, host-side offer/probe/commit before
     SRP, relay transport closed on success, active session/consent logs show "Direct P2P";
-    fallback to relay on failure; IPv4 only, no mid-session fallback, no HTTP proxy); host session
+    fallback to relay on failure; IPv4/IPv6 multi-port candidates, no mid-session fallback, no
+    HTTP proxy); host session
     history records each established controller session into the shared local Sessions list
     (Milestone 23: Host session rows with controller name, route/P2P, view-only, auth mode,
     duration, outcome; Connect recent list shows controller sessions only); controller

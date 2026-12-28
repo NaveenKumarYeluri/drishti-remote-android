@@ -30,8 +30,8 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Updates | GitHub Releases APK + in-app updater (mirrors Windows since 2026-12-25): automatic checks are opt-in off by default, manual Check now always works; weekly default schedule, daily/monthly/custom every N days (1..365); ask first, auto-download optional off by default; stable channel by default. See `docs/UPDATES.md`. |
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Host-to-controller playback: Windows host opt-in **Share system audio**, and Android 10+ host opt-in Host tab **Share system audio** (AudioPlaybackCapture via MediaProjection + `RECORD_AUDIO`, off by default, 48 kHz stereo PCM packet kind 6, `session_info.supportsAudio` gate). Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone capture. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Milestone 21 adds Android host capture. Mirrors Windows `fa63138` / `490fa2f`. |
-| Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the host allows P2P (Windows host or Android host toggle, default on); hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics, host active sessions and history show Direct P2P / Direct P2P connection. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`; Android host Milestone 22. |
-| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture with configurable longest-side cap (1280/1920/2560, default 1920), automatic rotation handling and `session_info` layout re-announcement, AccessibilityService pointer/text/raw-key input (text editing, clipboard shortcuts, global Back/Home/Recents/lock/screenshot, volume/media keys), clipboard sync both directions (plain text <=1 MiB, PNG images <=12 MiB, copied-file batches <=8 files/<=16 MiB each/<=32 MiB total applied after final file; precedence files -> image -> text; foreground-only reads), controller->host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), host->controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), optional host system audio sharing (Android 10+, Host tab **Share system audio** off by default, `RECORD_AUDIO` playback capture via MediaProjection, 48 kHz stereo PCM packet kind 6 to all controllers, view-only allowed, never recorded/logged), Direct P2P relay->UDP upgrade (Host tab **Direct P2P (UDP hole punching)** toggle on by default, `register.supportsP2P`, host-side negotiation before SRP, fallback relay, IPv4 only, no mid-session fallback), host session history (accepted sessions recorded as Host session rows; Connect recent shows controller sessions only), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true, file transfer true when not view-only, audio true only while audio sharing capture is active; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`) + Milestone 21 host audio (`b409def`/`29b904b`) + Milestone 22 host P2P (`2f3506c`/`eadd889`) + Milestone 23 host session history (`d0ab013`) + Milestone 24 raw key input (`f92e115`/`3580d0f`) + Milestone 25 capture resolution/rotation (`049996f`/`9bf1b4e`). |
+| Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4/IPv6 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the host allows P2P (Windows host or Android host toggle, default on); up to 2 candidate ports per family (4 total), version 2 `DRP2` probes with socket selection and host-authoritative commit convergence, legacy v1 `DRP1` interop; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics, host active sessions and history show Direct P2P / Direct P2P connection. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` plus IPv6/multi-port `d1d537b`; Android host Milestone 22 + 26. |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture with configurable longest-side cap (1280/1920/2560, default 1920), automatic rotation handling and `session_info` layout re-announcement, AccessibilityService pointer/text/raw-key input (text editing, clipboard shortcuts, global Back/Home/Recents/lock/screenshot, volume/media keys), clipboard sync both directions (plain text <=1 MiB, PNG images <=12 MiB, copied-file batches <=8 files/<=16 MiB each/<=32 MiB total applied after final file; precedence files -> image -> text; foreground-only reads), controller->host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), host->controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), optional host system audio sharing (Android 10+, Host tab **Share system audio** off by default, `RECORD_AUDIO` playback capture via MediaProjection, 48 kHz stereo PCM packet kind 6 to all controllers, view-only allowed, never recorded/logged), Direct P2P relay->UDP upgrade (Host tab **Direct P2P (UDP hole punching)** toggle on by default, `register.supportsP2P`, host-side negotiation before SRP, fallback relay, IPv4/IPv6 multi-port candidates, no mid-session fallback), host session history (accepted sessions recorded as Host session rows; Connect recent shows controller sessions only), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true, file transfer true when not view-only, audio true only while audio sharing capture is active; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`) + Milestone 20 clipboard file batches (`55cd14e`/`19ae82f`) + Milestone 21 host audio (`b409def`/`29b904b`) + Milestone 22 host P2P (`2f3506c`/`eadd889`) + Milestone 23 host session history (`d0ab013`) + Milestone 24 raw key input (`f92e115`/`3580d0f`) + Milestone 25 capture resolution/rotation (`049996f`/`9bf1b4e`) + Milestone 26 IPv6/multi-port P2P (`bfa4e83`/`baa7583`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -101,7 +101,7 @@ core/src/main/kotlin/dev/drishti/core/
               ResumeKeyCache), FileTransferEngine.kt
   recording/  SessionRecording.kt (.drishtirec writer/reader, limits, corruption checks)
   transport/  Transport.kt (+ P2PRelayEndpoint), TcpTransport.kt, RelaySession.kt, LanDiscovery.kt,
-              UdpTransport.kt (reliable DRU1), P2PNegotiator.kt (drishti-p2p:/DRP1 + ReplayTransport),
+              UdpTransport.kt (reliable DRU1 over IPv4/IPv6), P2PNegotiator.kt (drishti-p2p: v2/DRP2 multi-socket + legacy DRP1 + ReplayTransport),
               HostTcpServer.kt, LanDiscoveryAnnouncer.kt, RelayHost.kt (host /ws/host + session transport)
 core/src/test/kotlin/dev/drishti/core/    JVM unit tests ported from the Windows test suite
 docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.md, PRIVACY.md, CONTRIBUTING.md
@@ -159,11 +159,13 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   binary frames as `[16-byte .NET GUID][sealed packet]`. Close with `close_session`.
 - Direct P2P (relay upgrade before SRP): when `p2p:true` + valid `udpPort` and P2P is enabled,
   relay text frames prefixed `drishti-p2p:` carry JSON `{type: offer|commit|abort, version, nonce
-  (32 hex), candidates (<=8 ip:port)}`; `DRR1`(20B)/`DRA1`(26B) reflect the public IPv4 endpoint;
-  13-byte `DRP1` `P`/`A` probes carry token `SHA-256("drishti/p2p/v1" || hostNonce ||
-  controllerNonce)[0..8]`; reliable UDP uses `DRU1` datagrams <=1200B (16B header, 28B data
-  header, 36B ACK with 128-bit SACK), 128-fragment window, 180ms->1s RTO, keepalive/idle timeout.
-  Upgraded sessions use `TransportKind.DirectUdp`; failure replays early frames and stays on relay.
+  (32 hex), candidates (<=8 ip:port or [ipv6]:port), socket, peerSocket}`; `DRR1`(20B) reflection
+  receives `DRA1`(26B, IPv4) or `DRA6`(38B, IPv6); `DRP2` 15-byte `P`/`A` probes carry socket ids
+  across up to 4 sockets (2 per family), with legacy 13-byte `DRP1` fallback for version 1 peers;
+  token = `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)[0..8]`; reliable UDP uses
+  `DRU1` datagrams <=1200B (16B header, 28B data header, 36B ACK with 128-bit SACK), 128-fragment
+  window, 180ms->1s RTO, keepalive/idle timeout. Upgraded sessions use `TransportKind.DirectUdp`;
+  failure replays early frames and stays on relay.
 - Direct TCP: `[kind:1][len:4 BE][payload]`, kind 1 = text, 2 = binary, max frame 16 MiB.
 - LAN discovery: UDP 47825, JSON `{"magic":"DRISHTI_DISCOVERY_V1","deviceId","name","platform","directPort","version"}`;
   multicast 239.255.47.82 + broadcast; announced every 2 s, expire after 12 s.
@@ -401,8 +403,8 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
     `docs/ARCHITECTURE.md` (transports/lifecycle/security), `docs/WINDOWS-PARITY.md` (matrix,
     implementation notes, limitation #10, QA checklist), AGENTS.md.
   - Remaining: manual on-device QA across real NATs (success + UDP-blocked fallback + legacy relay
-    without `udpPort` + Windows host P2P toggle off). IPv4 only, no mid-session relay fallback, no
-    proxy support.
+    without `udpPort` + Windows host P2P toggle off). Mid-session relay fallback and HTTP proxy
+    are not implemented; IPv6 and multi-port candidates landed in Milestone 26.
 - **Milestone 10 (resumable final-copy progress and cancellation) implementation complete; manual QA pending.**
   - Core (`33e2046`, green run `51916523519`): `FileTransferProgress.finalizing`; new
     `FileTransferTarget.commitWithProgress(onProgress, isCanceled)` defaulting to `commit()`; new
@@ -704,12 +706,26 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   selected display fallback and display choices live. Manual QA pending (rotate device during a
   hosted session, change 1280/1920/2560 and restart hosting, verify controllers refresh display
   label/layout and input stays aligned).
+- **Milestone 26 (2026-12-28): IPv6 UDP + multi-port P2P candidates (mirrors Windows `d1d537b`).**
+  Core `bfa4e83` (green CI run `52244089407`): `UdpReflection` adds `DRA6` (38-byte IPv6 response)
+  alongside `DRA1` and normalizes IPv4-mapped addresses; `P2PNegotiator` binds up to 2 UDP sockets
+  per address family (4 candidate ports, IPv4 + IPv6), reflects in parallel, sends version 2 offers
+  with IPv4 and bracketed IPv6 candidates (public first, max 8), uses 15-byte `DRP2` probe/ack with
+  socket IDs and path recording, commits `{socket, peerSocket}` with host-authoritative convergence
+  when both sides pick different first-ack pairs, and downgrades to single-socket 13-byte `DRP1`
+  probes for version 1 peers. IPv6 sockets use `DatagramChannel.open(INET6)`; `JavaUdpDatagramSocket`
+  ignores stale `PortUnreachableException` until the receive deadline so stray ICMP cannot tear down
+  a live UDP socket. Tests: `UdpReflectionTests` IPv6 round-trip/rejection, `P2PNegotiatorTests`
+  IPv4 multi-port loopback and IPv6 loopback upgrades (reflector records >=2 client ports). App
+  `baa7583`: Host settings P2P description mentions IPv4 or IPv6. Docs synchronized.
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
-  then tag `v0.1.0` with release notes. All tracked Android host feature gaps are implemented;
-  remaining host polish is device-level manual QA and optional future Phase 6 networking items
-  (IPv6 UDP, mid-session P2P fallback, HTTP proxy). Next feature work: release QA/tag or P2P NAT
-  refinements.
+  then tag `v0.1.0` with release notes. Remaining Phase 6 networking items: mid-session relay
+  fallback, HTTP proxy, broader IPv6 connectivity polish. Follow-up device reports queued:
+  Android host chat not working, Android host should prompt Accept/Decline for incoming controller
+  files, file-transfer pause/resume + retry/restart and byte progress on both apps, Android->Windows
+  APK transfer failure, Android background/gesture disconnect, and quick reconnect when the peer
+  stays hosting.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification

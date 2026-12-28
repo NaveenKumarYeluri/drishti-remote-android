@@ -38,7 +38,7 @@ for controllers. Accept `http(s)://` by mapping to `ws(s)://`.
 3. Wait up to 20 s for either:
    - `{"type":"session_created","requestId":"...","sessionId":"<32 hex>","hostName":"Office PC","p2p":true,"udpPort":47800}`
      (`p2p` is true only when the relay has a bound UDP reflector and both peers advertised
-     support; `udpPort` is the server's IPv4 UDP reflection port)
+     support; `udpPort` is the server's UDP reflection port, dual-stack IPv4/IPv6 when available)
    - `{"type":"connect_failed","requestId":"...","code":"offline","message":"..."}`. Codes: `offline`,
      `host_busy`, `host_unreachable`, `rate_limited`, `server_busy`, `invalid_request`,
      `message_too_large`.
@@ -53,24 +53,31 @@ for controllers. Accept `http(s)://` by mapping to `ws(s)://`.
 ## Direct P2P (UDP hole punching)
 
 When `session_created` advertises `p2p: true` and a valid `udpPort`, the controller (with P2P
-enabled) attempts to upgrade the relayed session to a direct IPv4 UDP path before the SRP
+enabled) attempts to upgrade the relayed session to a direct IPv4 or IPv6 UDP path before the SRP
 handshake. Batches/relay binary frames use the existing framing; P2P negotiation uses relay text
-frames prefixed `drishti-p2p:` (JSON `{type, version, nonce, candidates}` where `type` is
-`offer`, `commit` or `abort`; `nonce` is 32 hex chars; `candidates` are up to 8 `ip:port` IPv4
-strings). If negotiation fails or aborts, the session continues over the relay unchanged; no
-mid-session fallback exists after UDP is selected.
+frames prefixed `drishti-p2p:` (JSON `{type, version, nonce, candidates, socket, peerSocket}`
+where `type` is `offer`, `commit` or `abort`; `nonce` is 32 hex chars; `candidates` are up to 8
+`ip:port` or `[ipv6]:port` strings; version 2 commit includes socket ids). If negotiation fails or
+aborts, the session continues over the relay unchanged; no mid-session fallback exists after UDP
+is selected. An offer with `version` omitted or `< 2` is handled with the legacy single-socket
+`DRP1` path.
 
-- `DRR1` request (20 bytes): magic `DRR1` + 16-byte nonce. `DRA1` response (26 bytes): magic
-  `DRA1` + 16-byte nonce + observed IPv4 (4 bytes) + UDP port (uint16 BE). Send from the same
-  UDP socket used for probes; retry until the reflection timeout.
-- `DRP1` probe/ack (13 bytes): magic `DRP1` + opcode `P` (probe) or `A` (ack) + 8-byte session
-  token. Token = first 8 bytes (big-endian `long`) of
-  `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)`. Both sides send `offer`;
-  host/controller roles only order the nonces for the token (`hostNonce` is the host's nonce,
-  `controllerNonce` the controller's). Probe every 70 ms until both sides receive an ack from
-  the same peer endpoint; commit after both `commit` messages and a 35 ms grace, or send `abort`
-  and wait up to 600 ms for the peer's `abort` echo before falling back (preserving any non-P2P
-  frames consumed during negotiation via replay).
+- `DRR1` request (20 bytes): magic `DRR1` + 16-byte nonce. Responses: `DRA1` (26 bytes) = magic
+  `DRA1` + nonce + observed IPv4 (4 bytes) + UDP port (uint16 BE), or `DRA6` (38 bytes) = magic
+  `DRA6` + nonce + observed IPv6 (16 bytes) + UDP port. Send from the same UDP socket used for
+  probes; retry until the reflection timeout. Each peer binds up to two UDP sockets per available
+  address family (up to four candidate ports) and reflects them in parallel.
+- `DRP2` probe/ack (15 bytes, version 2): magic `DRP2` + opcode `P` (probe) or `A` (ack) + 8-byte
+  session token + 2-byte socket id (BE). Probes carry the sender socket id, acks the responder
+  socket id; peers probe all same-family candidates from all sockets every 70 ms, record observed
+  paths, and select the first acked pair. Token = first 8 bytes (big-endian `long`) of
+  `SHA-256("drishti/p2p/v1" || hostNonce || controllerNonce)`. Commits carry
+  `{type:"commit",socket:<own>,peerSocket:<peer>}`; if both sides selected different first-ack
+  pairs, the host's commit wins and the controller adopts/re-commits the host pair after verifying
+  the observed path. Both commit after a 35 ms grace, or send `abort` and wait up to 600 ms for the
+  peer's `abort` echo before falling back (preserving any non-P2P frames consumed during
+  negotiation via replay). Legacy version 1 peers use 13-byte `DRP1` probes and plain commits over
+  a single IPv4-preferred socket.
 - `DRU1` reliable UDP datagrams (<= 1200 bytes): 16-byte header (`DRU1`, type `1` data / `2` ack /
   `3` bye / `4` keepalive, flags bit 0 = binary, 2 reserved, 64-bit BE session token). Data
   datagram = header + `seq u32 BE`, `messageId u32 BE`, `fragmentIndex u16 BE`,
@@ -182,9 +189,10 @@ disabled), handles `registered`, `incoming {sessionId, controllerName, p2p?, udp
 text (base64), binary `[16-byte .NET GUID][sealed packet]`, `peer_left` and sends
 `close_session`. When the incoming session advertises `p2p: true` with a valid `udpPort`, host P2P
 is enabled, and the relay host is known, the host runs the same `drishti-p2p:` offer/probe/commit
-negotiation as the controller (host role) before `HostHandshake`, closes the relay transport on
-success (session traffic then uses `DRU1` UDP), and falls back to the relay/replay transport on
-any failure; no mid-session fallback exists. `HostHandshake`
+negotiation as the controller (host role, IPv4/IPv6 multi-port version 2 with legacy v1 fallback)
+before `HostHandshake`, closes the relay transport on success (session traffic then uses `DRU1`
+UDP over IPv4 or IPv6), and falls back to the relay/replay transport on any failure; no
+mid-session fallback exists. `HostHandshake`
 accepts one-time-code (`auth: "code"`) sessions with approval, and optional unattended password
 (`auth: "password"`) sessions when a stored `SrpVerifier` is configured; password sessions skip
 the approval callback, missing verifier returns `unattended_disabled`, wrong password returns

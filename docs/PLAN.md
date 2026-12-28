@@ -525,6 +525,22 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 26 - IPv6 UDP and multi-port P2P candidates (implementation complete; manual QA pending)
+
+- **Core** (`bfa4e83`, green CI run `52244089407`): `UdpReflection` adds 38-byte `DRA6` IPv6
+  reflection responses alongside 26-byte `DRA1`; `P2PNegotiator` binds up to two UDP sockets per
+  address family, reflects them in parallel, offers IPv4 + bracketed IPv6 candidates (max 8),
+  probes with 15-byte `DRP2` packets carrying socket IDs, records candidate paths, commits with
+  `socket`/`peerSocket` and resolves racing first-ack paths by host-authoritative adoption; legacy
+  version 1 offers downgrade to single-socket `DRP1` probes. `UdpTransport` works over IPv6 and
+  ignores stale `PortUnreachableException` until timeout. Tests cover IPv6 reflection, IPv4
+  multi-port loopback upgrade, and IPv6 loopback upgrade.
+- **App** (`baa7583`): Host settings Direct P2P description mentions IPv4/IPv6; session labels and
+  history stay **Direct P2P**.
+- **Limits / manual QA**: IPv6 requires IPv6 connectivity to the relay and on both peers; no
+  mid-session relay fallback, no HTTP proxy. Manual cross-network IPv4/IPv6 and firewalled-NAT QA
+  pending.
+
 ## Milestone 25 - Android host capture resolution and rotation/layout updates (implementation complete; manual QA pending)
 
 - **Core** (`049996f`): `HostSession` accepts updated display lists (`updateDisplays`) and
@@ -600,8 +616,9 @@ and control this device (attended one-time code + approval; no new protocol vers
   active sessions, logs), and uses the replay/relay transport on fallback; `AndroidHostService`
   forwards the extra; Host settings card adds the toggle; `SettingsStoreTests` covers default/persist.
 - **Limits / manual QA**: relay must advertise `p2p: true`/`udpPort` (server UDP reflector bound),
-  host toggle on, controller P2P enabled; IPv4 only, no mid-session fallback, no HTTP proxy;
-  loopback/JVM tests cover negotiation and fallback, while real-NAT/cross-network QA is pending.
+  host toggle on, controller P2P enabled; IPv6 and multi-port candidates landed in Milestone 26;
+  no mid-session fallback, no HTTP proxy. Loopback/JVM tests cover negotiation and fallback, while
+  real-NAT/cross-network QA is pending.
   Next remaining host gaps: raw key injection and host session history.
 
 ## Milestone 21 - Android host system audio sharing (implementation complete; manual QA pending)
@@ -820,17 +837,18 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: further device polish and future Phase 6 networking items (IPv6 UDP,
-  mid-session P2P fallback, HTTP proxy). Plain-text clipboard sync is implemented in Milestone 15,
+- Android host extensions: further device polish and future Phase 6 networking items (mid-session
+  P2P fallback, HTTP proxy). Plain-text clipboard sync is implemented in Milestone 15,
   PNG clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
   controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19,
   copied-file clipboard batches in Milestone 20, host system audio sharing in Milestone 21, host
-  Direct P2P in Milestone 22, host session history in Milestone 23, raw key input in Milestone 24
-  and configurable capture resolution/rotation updates in Milestone 25.
+  Direct P2P in Milestone 22, host session history in Milestone 23, raw key input in Milestone 24,
+  configurable capture resolution/rotation updates in Milestone 25 and IPv6/multi-port P2P in
+  Milestone 26.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
-- NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
-  support.
+- Remaining NAT traversal refinements: mid-session relay fallback and HTTP proxy support (IPv6 and
+  multi-port candidates are implemented).
 - Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
   device controls (audio-focus handling is implemented in Milestone 12).
 - QR-code pairing from the host screen.

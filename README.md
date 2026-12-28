@@ -9,10 +9,10 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-25
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-26
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
-> plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
+> plus IPv4/IPv6 multi-port P2P candidates, release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
 > final-copy progress, audio-focus handling), and Android can now **host** screen-sharing
 > sessions for controllers (attended one-time code + approval or optional unattended password
 > verifier, direct TCP, LAN discovery and
@@ -48,7 +48,7 @@ the clipboard, and transfer files, with end-to-end encryption.
   cap, hidden and blocked for view-only sessions), optional **Share system audio** for the host
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
   capture as 48 kHz stereo PCM to controllers, works in view-only, never recorded or logged),
-  Direct P2P (relay sessions upgrade to encrypted IPv4 UDP hole punching when the relay advertises
+  Direct P2P (relay sessions upgrade to encrypted IPv4/IPv6 UDP hole punching with multiple candidate ports per address family when the relay advertises
   it; Host tab toggle on by default; clean relay fallback), host session history (each accepted
   controller session is recorded in the local Sessions list with controller name, route,
   view-only, auth mode, duration and outcome), and an ongoing foreground-service
@@ -68,10 +68,12 @@ the clipboard, and transfer files, with end-to-end encryption.
   - **Direct TCP** - `host` or `host:port` (default `47821`).
   - **Relay** - 9-digit device ID through a self-hosted relay server (`ws://` or `wss://`).
 - **Direct P2P (UDP hole punching)** - relayed sessions upgrade automatically to an encrypted
-  direct UDP path (`DRU1`) when the relay advertises P2P and the host allows it (Windows host, or
-  Android host with **Direct P2P** enabled in Hosting settings, on by default), falling
-  back cleanly to the relay if hole punching fails. Viewer, host and history label the route
-  **Direct P2P** (IPv4 only; no mid-session fallback).
+  direct UDP path (`DRU1`, IPv4 or IPv6) when the relay advertises P2P and the host allows it
+  (Windows host, or Android host with **Direct P2P** enabled in Hosting settings, on by
+  default), falling back cleanly to the relay if hole punching fails. Each peer gathers up to
+  four UDP candidate ports (two per available address family) and probes all IPv4/IPv6 candidates;
+  older version 1 peers stay compatible. Viewer, host and history label the route
+  **Direct P2P** (IPv6 needs IPv6 connectivity on the relay and both peers; no mid-session fallback).
 - **End-to-end security** - SRP-6a (RFC 3526 2048-bit group, SHA-256) with the host's one-time code
   or unattended password, then AES-256-GCM session packets with directional keys and counter
   nonces. The relay only forwards ciphertext. The security-code field auto-inserts the

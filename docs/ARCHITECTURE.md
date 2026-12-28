@@ -47,12 +47,13 @@ interface Transport {
   Incoming frames are delivered through a channel so `receive()` is suspending. `open()` performs
   the `connect` -> `session_created` exchange with a 20 s timeout, advertises `supportsP2P` and
   exposes the server's `p2p`/`udpPort` + relay host through `P2PRelayEndpoint`.
-- **UdpTransport** (`TransportKind.DirectUdp`) - reliable ordered IPv4 UDP (`DRU1`) used after
+- **UdpTransport** (`TransportKind.DirectUdp`) - reliable ordered IPv4/IPv6 UDP (`DRU1`) used after
   P2P upgrade: 1200-byte datagrams, fragmentation, 128-fragment window with cumulative + 128-bit
   SACK ACKs, retransmission backoff, strict message ordering, keepalive/idle timeout. `P2PNegotiator`
-  performs stateless UDP reflection (`DRR1`/`DRA1`), `drishti-p2p:` offer/commit/abort signaling,
-  `DRP1` probes and token validation over the relay, returning either a `UdpTransport` or the
-  relay (wrapped in `ReplayTransport` if early frames were consumed).
+  performs stateless UDP reflection (`DRR1`/`DRA1` IPv4 or `DRR1`/`DRA6` IPv6), `drishti-p2p:`
+  version 2 offer/commit/abort signaling, multi-socket `DRP2` probes with socket ids and token
+  validation over the relay (legacy `DRP1` for version 1 peers), returning either a `UdpTransport`
+  or the relay (wrapped in `ReplayTransport` if early frames were consumed).
 - **LAN discovery** - separate from `Transport`: listens for host announcements on UDP 47825 and
   exposes a list of `DiscoveredDevice`s; selecting one connects a `TcpTransport` to its address.
 
