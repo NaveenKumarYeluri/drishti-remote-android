@@ -50,8 +50,10 @@ view-only; image reads cached by clip timestamp/URI); Milestone 17 (`c6e7e4f`, `
 `fa4dfc2`) adds an optional unattended password (stored salted SRP verifier; password auth skips
 approval); Milestone 18 (`3824c80`, `968dc9d`) receives controller file transfers into
 `Downloads/DrishtiRemote` (`supportsFileTransfer=true` when not view-only, resumable 2 GiB cap,
-`file_accept`/`file_done`, view-only rejection); host-initiated file sends, copied-file clipboard
-batches, host audio and P2P remain unavailable. See details below. |
+`file_accept`/`file_done`, view-only rejection); Milestone 19 (`020e1db`, `983cc37`/`fbad17d`)
+adds host -> controller **Send file** per active session (SAF picker, progress/cancel, resumable,
+view-only hidden/blocked); copied-file clipboard batches, host audio and P2P remain unavailable.
+See details below. |
 
 ## Feature details and follow-ups
 
@@ -323,9 +325,14 @@ batches, host audio and P2P remain unavailable. See details below. |
     when `fileReceiver` is configured and not view-only (`supportsFileTransfer=true` except
     view-only, resumable partials in app-private `filesDir/transfer-partials`, 2 GiB cap, unique
     final names via MediaStore on Android 10+ or legacy Downloads after storage permission on
-    Android 8-9); host-initiated file sends, copied-file clipboard batches (`clipboardGroup` gets
-    `file_error`), host audio (`supportsAudio=false`) and `host_file_*` packets are not offered;
-    no host P2P (`supportsP2P` omitted, relay-only for NAT);
+    Android 8-9); host sends regular files to the connected controller from the Host tab
+    (**Send file to <controller>** SAF picker -> `host_file_start` with SHA-256 `resumeKey` ->
+    `host_file_accept {fileName, resumeOffset}` -> chunks -> `host_file_complete` ->
+    `host_file_done`/`host_file_error`, progress + cancel, 2 GiB cap, one active send at a time,
+    hidden and blocked in view-only); copied-file clipboard batches (`clipboardGroup` gets
+    `file_error`), host audio (`supportsAudio=false`) and host P2P (`supportsP2P` omitted,
+    relay-only for NAT) are not offered; controller host-side `host_file_*` receiving works as in
+    Windows;
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
     gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
@@ -484,7 +491,9 @@ batches, host audio and P2P remain unavailable. See details below. |
   Back/Home/Recents/text input, chat status line, controller -> host file transfers
   (`file_start`/`file_accept` with resume offset/chunks/`file_done`, resumable partials, unique
   names, 2 GiB limit, cancel, view-only `file_start` rejection, Android 8-9 storage permission,
-  Android 16 MediaStore save into `Downloads/DrishtiRemote`), host plain-text and
+  Android 16 MediaStore save into `Downloads/DrishtiRemote`), host -> controller file sends
+  (Host tab **Send file to <controller>**, SAF picker, progress/cancel, resume, decline, 2 GiB
+  cap, view-only hidden/blocked), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password

@@ -525,6 +525,35 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 19 - Android host sends files to controllers (implementation complete; manual QA pending)
+
+- **Core** (`020e1db`): `HostSession.sendFile(source, onProgress)` implements the standard
+  `host_file_start` -> `host_file_accept {fileName, resumeOffset}` -> kind 4 `FileChunk`s ->
+  `host_file_complete` -> `host_file_done` / `host_file_error` flow. One active outgoing transfer
+  per session; validates safe file name and ≤2 GiB size; computes SHA-256 `resumeKey` with
+  `preparing` progress and cancellable hashing; honours `host_file_accept` `resumeOffset` (seeks
+  source, rejects out-of-range offsets with `host_file_cancel` and "The remote PC sent an invalid
+  resume position."); handles decline/error messages ("The remote PC declined the file." / "The
+  remote PC could not receive the file."); cancellation sends `host_file_cancel` and returns a
+  canceled outcome; session teardown fails in-flight sends with "The connection was lost.";
+  view-only returns "File transfer is disabled in view-only sessions.". Tests:
+  `HostIntegrationTests.hostSendsFileToControllerWithResumeDeclineCancelAndViewOnly` (resumable
+  send from staged controller partial, decline, cancel-on-progress, view-only block).
+- **App** (`983cc37`, fix `fbad17d`, green CI run `52209071075`): `HostRuntime.HostUiState` adds
+  `activeFileSend: HostFileSendUi?` and `fileSendNotice`; `HostEngine.sendFile(sessionId, uri)`
+  streams a SAF `ContentUriFileSource`, allows one outgoing transfer at a time, wires progress
+  into `activeFileSend`, logs only generic outcome metadata, and `cancelFileSend()` cancels the
+  job. `AndroidHostService` handles `ACTION_SEND_FILE`/`ACTION_CANCEL_FILE` intents without
+  restarting/stopping hosting and exposes `sendFile`/`cancelFileSend` helpers. `HostScreen` shows
+  **Send file to <controller>** on each non-view-only active session (SAF `OpenDocument` picker),
+  a `SENDING FILE` progress row with **Cancel file send**, and a final notice. Changes apply to
+  new/active sessions immediately.
+- **Limits / manual QA**: regular host -> controller files only; clipboard `clipboardGroup`
+  batches, host audio and host P2P remain unimplemented; view-only sessions hide and reject host
+  sends. Manual QA pending on Android 9/16 + Windows/Android controller: pick/send file, progress,
+  cancel, resume after cancel, decline/timeout, 2 GiB cap, view-only hidden/blocked, screen-off
+  or service stop failure notice.
+
 ## Milestone 18 - Android host receives controller file transfers (implementation complete; manual QA pending)
 
 - **Core** (`3824c80`): `HostFileReceiveSink` interface and `HostSession` `fileReceiver` parameter;
@@ -659,12 +688,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: host clipboard copied-file batches, host-initiated file sends,
-  host audio, host-side P2P UDP hole punching, raw keyboard injection (IME/key event strategy),
-  controller host-session history, and configurable capture resolution/rotation handling.
-  Plain-text clipboard sync is implemented in Milestone 15, PNG clipboard images in Milestone 16,
-  the unattended password verifier in Milestone 17 and controller->host file receiving in
-  Milestone 18.
+- Android host extensions: host clipboard copied-file batches, host audio, host-side P2P UDP
+  hole punching, raw keyboard injection (IME/key event strategy), controller host-session
+  history, and configurable capture resolution/rotation handling. Plain-text clipboard sync is
+  implemented in Milestone 15, PNG clipboard images in Milestone 16, the unattended password
+  verifier in Milestone 17, controller->host file receiving in Milestone 18 and host->controller
+  file sending in Milestone 19.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy

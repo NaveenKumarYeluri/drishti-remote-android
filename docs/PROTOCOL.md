@@ -185,8 +185,8 @@ accepts one-time-code (`auth: "code"`) sessions with approval, and optional unat
 the approval callback, missing verifier returns `unattended_disabled`, wrong password returns
 `auth_failed`. `session_info` advertises `supportsClipboard: true`
 when not view-only (plain text and PNG images ≤12 MiB; copied-file batches not yet),
-`supportsFileTransfer` true when not view-only (controller -> host regular files only;
-`host_file_*` and clipboard file batches are not offered), `supportsAudio: false`, one display
+`supportsFileTransfer` true when not view-only (regular files in both directions; host-initiated
+sends use `host_file_*`, clipboard file batches are rejected), `supportsAudio: false`, one display
 (capped capture dimensions) and negotiated `viewOnly`. Clipboard follows the Windows wire flow with image-before-text
 precedence: controller `clipboard_set {text}` or binary packet kind 3 updates the Android
 clipboard (truncated to 1 MiB, echo suppressed); binary packet kind 5 updates the Android
@@ -202,8 +202,15 @@ single-active transfer, ≤2 GiB size, safe name, optional SHA-256 `resumeKey`, 
 `filesDir/transfer-partials/<resumeKey>.part`, writes into `Downloads/DrishtiRemote` (MediaStore
 pending on Android 10+, legacy Downloads with storage permission on Android 8-9), commits to a
 unique final name on `file_complete`, and preserves non-empty partials on cancel/teardown while
-deleting them on protocol/write errors. View-only raw `file_start` returns `file_error`;
-mouse/key/text controls are mapped to Accessibility gestures/global actions or
+deleting them on protocol/write errors. Host -> controller files use the standard
+`host_file_start {transferId, fileName, fileSize, resumeKey}` ->
+`host_file_accept {transferId, fileName, resumeOffset?}` or `host_file_reject {message}` ->
+kind 4 chunks from `resumeOffset` -> `host_file_complete {transferId, fileSize}` ->
+`host_file_done {fileName}` or `host_file_error {message}` flow; the Android host sends
+one file at a time per session, hashes the whole file (SHA-256) before offering, reports
+progress, sends `host_file_cancel` on cancellation, and refuses sends in view-only sessions.
+View-only raw `file_start` returns `file_error`; mouse/key/text controls are mapped to
+Accessibility gestures/global actions or
 ignored in view-only sessions. `set_stream` quality/FPS/scale/paused apply to JPEG
 capture/encoding (longest side capped at 1280 px).
 

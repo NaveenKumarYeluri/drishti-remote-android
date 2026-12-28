@@ -9,7 +9,7 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-18
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-19
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
@@ -36,10 +36,12 @@ the clipboard, and transfer files, with end-to-end encryption.
   clipboard polling with echo suppression; image reads cached by clip timestamp/URI; works while
   the Android app is foreground — Android 10+ blocks background clipboard reads), incoming
   controller file transfers saved to `Downloads/DrishtiRemote` (resumable, 2 GiB cap, unique
-  names, view-only blocked; Android 8-9 asks for storage permission in the Host tab), and an
-  ongoing foreground-service notification. Clipboard copied-file batches, host-initiated file
-  sends, host audio and P2P are not offered by the Android host yet; view-only controllers are
-  supported (and clipboard/file transfer is blocked in view-only). **Keep the phone
+  names, view-only blocked; Android 8-9 asks for storage permission in the Host tab), **Send
+  file** per active controller from the Host tab (SAF picker, progress/cancel, resumable 2 GiB
+  cap, hidden and blocked for view-only sessions), and an ongoing foreground-service
+  notification. Clipboard copied-file batches, host audio and P2P are not offered by the Android
+  host yet; view-only controllers are supported (and clipboard/file transfer is blocked in
+  view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
   automatically stops MediaProjection when the screen is locked or the power button is pressed,
   ending the hosted session; a partial wake lock and battery-unrestricted background status keep

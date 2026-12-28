@@ -128,8 +128,8 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   skips approval; missing verifier gets `unattended_disabled`; encrypted `accepted`/`rejected`
   with `viewOnly`); `HostSession` receives `hello`, sends
   `session_info` (platform `android`, display list, `supportsClipboard = !viewOnly` for plain
-  text and PNG images, `supportsFileTransfer = !viewOnly && fileReceiver != null` for
-  controller -> host regular files, `supportsAudio = false`), handles ping/pong, `set_stream`
+  text and PNG images, `supportsFileTransfer = !viewOnly && fileReceiver != null` for regular
+  files both ways, `supportsAudio = false`), handles ping/pong, `set_stream`
   (`HostStreamConfig` quality 30-95, maxFps 5-30, scale 0.25-1.0, paused), `select_display`,
   input controls through `HostInputSink` (ignored in view-only), chat callback, text/image
   clipboard (`clipboard_get`/`clipboard_set`/binary `ClipboardText` and `ClipboardImage`/700 ms
@@ -137,7 +137,11 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   controller -> host file transfer (`HostFileReceiveSink` creates `FileTransferTarget`s;
   `file_start`/`file_accept {fileName, resumeOffset}`/kind 4 `FileChunk`/`file_complete`/
   `file_done`/`file_error`, resumable partials via `FileTransferRules`, rejects
-  `clipboardGroup` batches and view-only offers) and outbound JPEG `VideoFramePacket`s.
+  `clipboardGroup` batches and view-only offers), host -> controller file sending
+  (`sendFile(source, onProgress)`: `host_file_start`/`host_file_accept`/chunks/
+  `host_file_complete`/`host_file_done`/`host_file_error`, `host_file_cancel`, preparing progress,
+  one active outgoing transfer per session, view-only blocked) and outbound JPEG
+  `VideoFramePacket`s.
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.

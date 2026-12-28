@@ -113,15 +113,19 @@ and never captures audio from the phone's microphone or speakers.
   unattended password on the Host tab. In that case controllers authenticating with the password
   skip the approval prompt; only the salted SRP salt + verifier are stored in app-private
   DataStore (the plaintext password is never stored or logged, and password fields stay in
-  memory). The host supports controller -> host regular file transfers (2 GiB cap, resumable
-  app-private partial staging, saved into the user-visible `Downloads/DrishtiRemote` folder;
-  Android 8-9 asks for storage permission in the Host tab, Android 10+ uses MediaStore), while
-  host-initiated file sends and host audio are advertised unsupported and ignored/rejected;
-  plain-text and PNG-image clipboard sync (≤12 MiB, image before text) is offered when not
-  view-only (never logged or persisted, skipped in view-only sessions, and Android 10+ background
-  read restrictions apply; clipboard images are staged temporarily under the app cache for the
-  system clipboard FileProvider); copied-file clipboard batches are ignored; received file
-  contents are never logged or scanned; no microphone, contacts or location access is added.
+  memory). The host supports regular file transfers in both directions (2 GiB cap, resumable
+  app-private partial staging): controller -> host receives into the user-visible
+  `Downloads/DrishtiRemote` folder (Android 8-9 asks for storage permission in the Host tab,
+  Android 10+ uses MediaStore), and host -> controller sends a file the user explicitly picks
+  from the Host tab via the Android Storage Access Framework (only the selected URI is streamed,
+  read permission is granted by the picker, no extra storage permission is requested, and the
+  picked path/contents are never logged). Host audio stays advertised unsupported and
+  ignored/rejected; plain-text and PNG-image clipboard sync (≤12 MiB, image before text) is
+  offered when not view-only (never logged or persisted, skipped in view-only sessions, and
+  Android 10+ background read restrictions apply; clipboard images are staged temporarily under
+  the app cache for the system clipboard FileProvider); copied-file clipboard batches are
+  ignored; file contents are never logged or scanned; no microphone, contacts or location access
+  is added.
 - Input injection uses `HostAccessibilityService`, enabled explicitly by the user in Android
   Accessibility settings. It can read the focused editable node for best-effort text append and
   perform gestures/global Back/Home/Recents actions only while hosting; no accessibility data is

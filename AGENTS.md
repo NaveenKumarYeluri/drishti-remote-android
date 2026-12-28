@@ -31,7 +31,7 @@ the sibling `../windows-remote-access-application` checkout, upstream
 | Session recording | Local-only `.drishtirec` files (remote JPEG video frames only; no chat, clipboard, files or audio). Allowed in view-only sessions; not announced to the host. Android saves in app-specific external `Movies/DrishtiRemote/Recordings` (no storage permission) with in-app playback and FileProvider sharing. Mirrors Windows `2b59a51` / `81a9b00`. |
 | Host system audio | Controller playback only (Android is never a host in v1). Host opts in via Windows **Share system audio**; packet kind 6 raw PCM 48 kHz/16-bit/stereo, `session_info.supportsAudio` gates playback. Mute/Unmute in viewer, allowed in view-only, never recorded/logged, no microphone permission. Milestone 12 adds Android audio-focus request/abandon, duck to volume 16, transient-loss pause/resume, and permanent-loss pause until unmute/reconnect. Mirrors Windows `fa63138` / `490fa2f`. |
 | Direct P2P | Relay sessions upgrade to reliable encrypted direct IPv4 UDP (`DRU1`) before SRP when the relay advertises `p2p`+`udpPort` and the Windows host allows P2P; hole-punch failure falls back to relay cleanly; no mid-session fallback. Viewer, diagnostics and history show Direct P2P. Mirrors Windows `80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`. |
-| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, plain-text and PNG-image clipboard sync (both directions ≤12 MiB, foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text + PNG images; copied-file batches absent) and file transfer true when not view-only (host-initiated sends and clipboard batches absent), audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`). |
+| Android host | Android can host screen-sharing sessions from the **Host** tab: 9-digit device ID, attended rotating one-time code + approval, optional unattended password backed by a stored SRP verifier (password connections skip approval), direct TCP `47821` + LAN discovery + optional relay `/ws/host`, MediaProjection JPEG capture capped at 1280 px, AccessibilityService gesture/text input, plain-text and PNG-image clipboard sync (both directions ≤12 MiB, foreground-only reads), controller→host file receiving into `Downloads/DrishtiRemote` (resumable, 2 GiB cap, view-only blocked) and host→controller **Send file** per active session (SAF picker, progress/cancel/resume, view-only hidden/blocked), foreground `mediaProjection` service + Stop notification, and background keep-awake overlay. Advertises clipboard true (text + PNG images; copied-file batches absent) and file transfer true when not view-only (regular files both directions; clipboard batches absent), audio false; no host P2P; host limitations tracked in `docs/WINDOWS-PARITY.md` #11. Milestone 13 (`29230e7`/`9cfe010`) + Milestone 15 text (`abbe42c`/`9a1643a`) + Milestone 16 images (`254159e`/`a297086`) + Milestone 17 unattended password (`c6e7e4f`/`226d178`) + Milestone 18 file receive (`3824c80`/`968dc9d`) + Milestone 19 file send (`020e1db`/`983cc37`, fix `fbad17d`). |
 | Windows repo | Minimal, separately committed, coordinated fixes are allowed when Android needs a host/protocol fix. Record them in both repos. |
 | Git history | Small, meaningful commits with conventional prefixes (`feat(core):`, `feat(app):`, `fix:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`). Never squash unrelated work. |
 
@@ -568,12 +568,31 @@ docs/         PLAN.md, WINDOWS-PARITY.md, ARCHITECTURE.md, PROTOCOL.md, UPDATES.
   salt + SRP verifier stored in app-private DataStore; `auth:"password"` auto-accepts without the
   Allow prompt, missing verifier returns `unattended_disabled`, wrong password `auth_failed`;
   attended one-time code flow unchanged. Manual QA pending.
+- **Milestone 19 (2026-12-28): Android host sends files to connected controllers.** Core `020e1db`:
+  `HostSession.sendFile(source, onProgress)` implements the `host_file_*` flow (one active outgoing
+  transfer per session; sanitized safe name; ≤2 GiB; SHA-256 `resumeKey` with preparing progress;
+  `host_file_start` -> `host_file_accept {fileName, resumeOffset}` with 30 s timeout; kind 4
+  `FileChunk`s from resume offset with progress every 100 ms; `host_file_complete` -> await
+  `host_file_done`/`host_file_error`; rejects decline/error/out-of-range offsets; cancellation
+  sends `host_file_cancel` and returns a canceled outcome; session teardown fails pending sends;
+  view-only returns "File transfer is disabled in view-only sessions."). Tests:
+  `HostIntegrationTests.hostSendsFileToControllerWithResumeDeclineCancelAndViewOnly` (resumed send
+  with staged partial, decline, cancel on progress, view-only block). CI run `52207235762` green.
+  App `983cc37` + fix `fbad17d` (CI run `52209071075` green): `HostEngine.sendFile` streams a SAF
+  `ContentUriFileSource` on the IO scope, blocks concurrent sends, publishes
+  `HostRuntime.activeFileSend` (`HostFileSendUi`: session/controller/name/bytes/percent/preparing/
+  resumed) and `fileSendNotice`, logs only generic metadata; `HostEngine.cancelFileSend` cancels
+  the job; `AndroidHostService` handles `ACTION_SEND_FILE`/`ACTION_CANCEL_FILE` intents (keeping
+  hosting alive) with `sendFile`/`cancelFileSend` helpers; `HostScreen` adds a "Send file to
+  <controller>" button per non-view-only active session (SAF `OpenDocument` picker), progress row,
+  cancel button, and result notice. Manual QA pending (Android 9/16 host -> Windows/Android
+  controller send, resume, cancel, decline, view-only hidden/blocked, large file).
 - **Next:** manual QA on real Android devices + Windows/Android controllers using
   `docs/WINDOWS-PARITY.md` (controller checklist + Android host checklist) and R8 release smoke,
   then tag `v0.1.0` with release notes. Android host extensions still open: host clipboard
-  copied-file batches, host-initiated file sends, host audio, host P2P, raw key injection, host
-  session history (tracked in `docs/PLAN.md`); remaining controller polish is device-level
-  clipboard/MediaStore QA. Next feature work: host clipboard copied-file batches or release QA/tag.
+  copied-file batches, host audio, host P2P, raw key injection, host session history (tracked in
+  `docs/PLAN.md`); remaining controller polish is device-level clipboard/MediaStore QA. Next
+  feature work: host clipboard copied-file batches or release QA/tag.
 - After each milestone: update this section, record the green CI run/commit, and keep commits small.
 
 ## 8. Build and verification
