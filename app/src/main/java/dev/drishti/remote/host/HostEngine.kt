@@ -7,6 +7,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.annotation.RequiresApi
 import dev.drishti.core.crypto.OneTimeCode
+import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.session.HostConsentRequest
@@ -238,6 +239,37 @@ class HostEngine(
     fun cancelFileSend() {
         val job = synchronized(fileSendLock) { fileSendJob }
         job?.cancel()
+    }
+
+    /**
+     * Sends an encrypted chat message from the host to [sessionId]. The transcript is kept in
+     * memory only in [HostRuntime] and cleared when the session ends.
+     */
+    fun sendChat(sessionId: String, rawText: String) {
+        val entry = sessions[sessionId]
+        val normalized = ChatRules.normalize(rawText)
+        if (!normalized.isValid) {
+            HostRuntime.setChatError(sessionId, normalized.error ?: "Enter a message to send.")
+            return
+        }
+        if (entry == null) {
+            HostRuntime.setChatError(sessionId, "The controller session is no longer active.")
+            return
+        }
+        HostRuntime.setChatError(sessionId, null)
+        scope.launch {
+            val result = entry.session.sendChat(normalized.message)
+            if (result.success) {
+                HostRuntime.appendChatMessage(
+                    sessionId = sessionId,
+                    controllerName = entry.session.controllerName,
+                    fromController = false,
+                    text = normalized.message,
+                )
+            } else {
+                HostRuntime.setChatError(sessionId, result.errorMessage ?: "Message not sent.")
+            }
+        }
     }
 
     private fun updateHostState(transform: (HostUiState) -> HostUiState) {
@@ -635,9 +667,12 @@ class HostEngine(
                 fileReceiver = fileReceiver,
                 audioSupported = audioCapture?.isRunning == true,
                 onChat = { message ->
-                    HostRuntime.update {
-                        it.copy(statusMessage = "Chat from ${handshake.controllerName}: ${message.take(80)}")
-                    }
+                    HostRuntime.appendChatMessage(
+                        sessionId = sessionId,
+                        controllerName = handshake.controllerName,
+                        fromController = true,
+                        text = message,
+                    )
                 },
                 onStreamChanged = { config ->
                     capture?.updateConfig(config)
@@ -666,6 +701,7 @@ class HostEngine(
                 throw e
             } finally {
                 sessions.remove(sessionId)
+                HostRuntime.removeChatThread(sessionId)
                 publishActiveSessions()
                 HostAccessibilityService.instance?.resetKeyState()
                 recordHostSessionHistory(

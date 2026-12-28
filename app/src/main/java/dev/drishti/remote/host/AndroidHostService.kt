@@ -77,6 +77,17 @@ class AndroidHostService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_SEND_CHAT -> {
+                val activeEngine = engine
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
+                val text = intent.getStringExtra(EXTRA_CHAT_TEXT)
+                if (activeEngine != null && !sessionId.isNullOrBlank() && text != null) {
+                    activeEngine.sendChat(sessionId, text)
+                } else if (activeEngine == null) {
+                    stopHosting()
+                }
+                return START_NOT_STICKY
+            }
             else -> {
                 stopHosting()
                 return START_NOT_STICKY
@@ -174,6 +185,10 @@ class AndroidHostService : Service() {
                     state.pendingConsent != null && state.isRunning -> {
                         val consent = state.pendingConsent
                         "Connection request from ${consent.controllerName} \u2014 open Drishti Remote to approve"
+                    }
+
+                    state.activeSessions.isNotEmpty() && state.unreadChatCount > 0 -> {
+                        "Hosting \u2022 ${state.unreadChatCount} unread chat \u2014 open Drishti Remote"
                     }
 
                     state.activeSessions.isNotEmpty() -> {
@@ -312,6 +327,7 @@ class AndroidHostService : Service() {
         const val ACTION_STOP = "dev.drishti.remote.action.HOST_STOP"
         const val ACTION_SEND_FILE = "dev.drishti.remote.action.HOST_SEND_FILE"
         const val ACTION_CANCEL_FILE = "dev.drishti.remote.action.HOST_CANCEL_FILE"
+        const val ACTION_SEND_CHAT = "dev.drishti.remote.action.HOST_SEND_CHAT"
         const val EXTRA_RESULT_CODE = "host_result_code"
         const val EXTRA_RESULT_DATA = "host_result_data"
         const val EXTRA_DEVICE_ID = "host_device_id"
@@ -325,6 +341,7 @@ class AndroidHostService : Service() {
         const val EXTRA_CAPTURE_MAX_DIMENSION = "host_capture_max_dimension"
         const val EXTRA_SESSION_ID = "host_session_id"
         const val EXTRA_FILE_URI = "host_file_uri"
+        const val EXTRA_CHAT_TEXT = "host_chat_text"
         private const val CHANNEL_ID = "host_mode"
         private const val NOTIFICATION_ID = 4201
 
@@ -390,6 +407,21 @@ class AndroidHostService : Service() {
                 context.startService(intent)
             } catch (_: Exception) {
                 // Best effort.
+            }
+        }
+
+        /** Queues an encrypted chat message to an active controller session. */
+        fun sendChat(context: Context, sessionId: String, text: String) {
+            try {
+                val intent = Intent(context, AndroidHostService::class.java).apply {
+                    action = ACTION_SEND_CHAT
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                    putExtra(EXTRA_CHAT_TEXT, text)
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Best effort; HostRuntime shows an error if the session is gone.
+                HostRuntime.setChatError(sessionId, "The controller session is no longer active.")
             }
         }
     }

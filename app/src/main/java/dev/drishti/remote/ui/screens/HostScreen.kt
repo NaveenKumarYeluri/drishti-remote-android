@@ -14,20 +14,24 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,20 +40,26 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.protocol.ChatRules
 import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.host.AndroidHostService
 import dev.drishti.remote.host.HostAccessibilityService
+import dev.drishti.remote.host.HostChatThreadUi
 import dev.drishti.remote.host.HostEngine
 import dev.drishti.remote.host.HostKeepAwakeOverlay
 import dev.drishti.remote.host.HostRuntime
@@ -58,6 +68,8 @@ import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
 import dev.drishti.remote.ui.components.ToggleRow
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -81,6 +93,14 @@ fun HostScreen(
     val context = LocalContext.current
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
+    var openChatSessionId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(hostState.activeSessions, hostState.isRunning) {
+        val openId = openChatSessionId
+        if (!hostState.isRunning || (openId != null && hostState.activeSessions.none { it.id == openId })) {
+            openChatSessionId = null
+            HostRuntime.closeChat(openId)
+        }
+    }
     var accessibilityEnabled by remember { mutableStateOf(HostAccessibilityService.isEnabled(context)) }
     var canWriteSettings by remember { mutableStateOf(HostKeepAwakeOverlay.canDrawOverlays(context)) }
     val needsLegacyStoragePermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
@@ -173,6 +193,14 @@ fun HostScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val chatNotice = hostState.chatNotice
+                    if (!chatNotice.isNullOrBlank()) {
+                        Text(
+                            text = chatNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     val error = hostState.errorMessage
                     if (!error.isNullOrBlank()) {
                         Text(
@@ -271,15 +299,30 @@ fun HostScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                if (!session.viewOnly) {
+                                val unread = hostState.chatThreads[session.id]?.unread ?: 0
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     OutlinedButton(
                                         onClick = {
-                                            sendTargetSessionId = session.id
-                                            sendFileLauncher.launch(arrayOf("*/*"))
+                                            openChatSessionId = session.id
+                                            HostRuntime.openChat(session.id, session.controllerName)
                                         },
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.weight(1f),
                                     ) {
-                                        Text("Send file to ${session.controllerName}")
+                                        Text(if (unread > 0) "Chat ($unread)" else "Chat")
+                                    }
+                                    if (!session.viewOnly) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                sendTargetSessionId = session.id
+                                                sendFileLauncher.launch(arrayOf("*/*"))
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text("Send file")
+                                        }
                                     }
                                 }
                             }
@@ -481,6 +524,131 @@ fun HostScreen(
 
         item { Text("") }
     }
+
+    val activeChatId = openChatSessionId
+    if (activeChatId != null) {
+        val chatSession = hostState.activeSessions.firstOrNull { it.id == activeChatId }
+        if (chatSession != null) {
+            HostChatDialog(
+                sessionId = activeChatId,
+                controllerName = chatSession.controllerName,
+                thread = hostState.chatThreads[activeChatId],
+                onDismiss = {
+                    openChatSessionId = null
+                    HostRuntime.closeChat(activeChatId)
+                },
+                onSend = { text -> AndroidHostService.sendChat(context, activeChatId, text) },
+                onDraftChanged = { HostRuntime.clearChatError(activeChatId) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HostChatDialog(
+    sessionId: String,
+    controllerName: String,
+    thread: HostChatThreadUi?,
+    onDismiss: () -> Unit,
+    onSend: (String) -> Unit,
+    onDraftChanged: () -> Unit,
+) {
+    var draft by rememberSaveable(sessionId) { mutableStateOf("") }
+    val scrollState = rememberScrollState()
+    val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val lines = thread?.lines.orEmpty()
+
+    LaunchedEffect(lines.size) {
+        if (lines.isNotEmpty()) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
+
+    fun send() {
+        val normalized = ChatRules.normalize(draft)
+        if (normalized.isValid) {
+            draft = ""
+            onSend(normalized.message)
+        } else {
+            onSend(draft)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chat with $controllerName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (lines.isEmpty()) {
+                    Text(
+                        text = "No messages yet. Chat is end-to-end encrypted and never saved.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 80.dp, max = 280.dp)
+                            .verticalScroll(scrollState),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        lines.forEach { line ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "${if (line.fromController) controllerName else "You"}  \u2022  " +
+                                        timeFormat.format(Date(line.timestampMs)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+                val error = thread?.error
+                if (!error.isNullOrBlank()) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { value ->
+                        draft = value.take(ChatRules.MAX_MESSAGE_CHARS)
+                        onDraftChanged()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Message") },
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Send,
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { send() }, enabled = draft.isNotBlank()) {
+                Text("Send")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
 }
 
 @Composable

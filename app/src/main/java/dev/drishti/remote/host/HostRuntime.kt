@@ -1,9 +1,11 @@
 package dev.drishti.remote.host
 
+import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.session.HostConsentRequest
 import dev.drishti.remote.data.HostRules
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +50,23 @@ data class HostConsentUi(
     val expiresAtMs: Long,
 )
 
+/** One line in a host session's ephemeral encrypted chat transcript. */
+data class HostChatMessageUi(
+    val id: Long,
+    val fromController: Boolean,
+    val text: String,
+    val timestampMs: Long,
+)
+
+/** Ephemeral chat transcript for one active controller session. */
+data class HostChatThreadUi(
+    val sessionId: String,
+    val controllerName: String,
+    val lines: List<HostChatMessageUi> = emptyList(),
+    val unread: Int = 0,
+    val error: String? = null,
+)
+
 /** UI/notification state for the Android host foreground service. */
 data class HostUiState(
     val isRunning: Boolean = false,
@@ -70,9 +89,14 @@ data class HostUiState(
     val activeFileSend: HostFileSendUi? = null,
     val fileSendNotice: String? = null,
     val audioSharing: Boolean = false,
+    val chatThreads: Map<String, HostChatThreadUi> = emptyMap(),
+    val chatNotice: String? = null,
 ) {
     val activeSessionCount: Int
         get() = activeSessions.size
+
+    val unreadChatCount: Int
+        get() = chatThreads.values.sumOf { it.unread }
 }
 
 /** Process-wide host state shared by the foreground service, notification and Compose UI. */
@@ -82,9 +106,112 @@ object HostRuntime {
 
     private val decisions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val consentLock = Any()
+    private val chatLineIds = AtomicLong(0L)
+
+    @Volatile
+    private var openChatSessionId: String? = null
 
     fun update(transform: (HostUiState) -> HostUiState) {
         _state.update(transform)
+    }
+
+    /** Appends an encrypted chat line to the host session transcript (max 200 lines, memory only). */
+    fun appendChatMessage(
+        sessionId: String,
+        controllerName: String,
+        fromController: Boolean,
+        text: String,
+    ) {
+        val line = HostChatMessageUi(
+            id = chatLineIds.incrementAndGet(),
+            fromController = fromController,
+            text = text,
+            timestampMs = System.currentTimeMillis(),
+        )
+        val chatOpen = openChatSessionId == sessionId
+        _state.update { current ->
+            val existing = current.chatThreads[sessionId]
+            val lines = ((existing?.lines ?: emptyList()) + line)
+                .takeLast(ChatRules.MAX_HISTORY_ENTRIES)
+            val unread = if (fromController && !chatOpen) {
+                ((existing?.unread ?: 0) + 1).coerceAtMost(ChatRules.MAX_HISTORY_ENTRIES)
+            } else {
+                existing?.unread ?: 0
+            }
+            val thread = HostChatThreadUi(
+                sessionId = sessionId,
+                controllerName = existing?.controllerName?.takeIf { it.isNotBlank() } ?: controllerName,
+                lines = lines,
+                unread = if (chatOpen) 0 else unread,
+                error = existing?.error,
+            )
+            current.copy(
+                chatThreads = current.chatThreads + (sessionId to thread),
+                chatNotice = if (fromController && !chatOpen) {
+                    "New chat message from ${thread.controllerName}"
+                } else {
+                    current.chatNotice
+                },
+            )
+        }
+    }
+
+    fun openChat(sessionId: String, controllerName: String) {
+        openChatSessionId = sessionId
+        _state.update { current ->
+            val existing = current.chatThreads[sessionId]
+            val thread = (existing ?: HostChatThreadUi(
+                sessionId = sessionId,
+                controllerName = controllerName,
+            )).copy(unread = 0, error = null)
+            current.copy(
+                chatThreads = current.chatThreads + (sessionId to thread),
+                chatNotice = null,
+            )
+        }
+    }
+
+    fun closeChat(sessionId: String? = null) {
+        if (sessionId == null || openChatSessionId == sessionId) {
+            openChatSessionId = null
+        }
+    }
+
+    fun clearChatError(sessionId: String) {
+        _state.update { current ->
+            val thread = current.chatThreads[sessionId] ?: return@update current
+            if (thread.error == null) {
+                current
+            } else {
+                current.copy(chatThreads = current.chatThreads + (sessionId to thread.copy(error = null)))
+            }
+        }
+    }
+
+    fun setChatError(sessionId: String, message: String?) {
+        _state.update { current ->
+            val thread = current.chatThreads[sessionId] ?: return@update current
+            current.copy(chatThreads = current.chatThreads + (sessionId to thread.copy(error = message)))
+        }
+    }
+
+    fun removeChatThread(sessionId: String) {
+        if (openChatSessionId == sessionId) {
+            openChatSessionId = null
+        }
+        _state.update { current ->
+            if (!current.chatThreads.containsKey(sessionId)) {
+                current
+            } else {
+                current.copy(chatThreads = current.chatThreads - sessionId)
+            }
+        }
+    }
+
+    fun clearChatNotice() {
+        _state.update { current ->
+            if (current.chatNotice == null) current else current.copy(chatNotice = null)
+        }
     }
 
     fun markStarting(
@@ -93,6 +220,7 @@ object HostRuntime {
         directPort: Int,
         relayUrl: String,
     ) {
+        openChatSessionId = null
         _state.update {
             HostUiState(
                 isRunning = false,
@@ -109,6 +237,7 @@ object HostRuntime {
 
     fun resetStopped(deviceId: String, hostName: String) {
         denyPendingConsent()
+        openChatSessionId = null
         _state.update {
             HostUiState(
                 isRunning = false,
