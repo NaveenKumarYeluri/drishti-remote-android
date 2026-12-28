@@ -27,8 +27,9 @@ class HostUnattendedTests {
         assertFalse(salt.contains("password123"))
         assertFalse(value.contains("password123"))
 
-        val parsed = assertNotNull(HostUnattended.parse(salt, value))
-        assertTrue(Srp.verifySecret(parsed, Srp.DEFAULT_IDENTITY, "password123"))
+        val parsed = HostUnattended.parse(salt, value)
+        assertNotNull(parsed)
+        assertTrue(Srp.verifySecret(parsed!!, Srp.DEFAULT_IDENTITY, "password123"))
         assertFalse(Srp.verifySecret(parsed, Srp.DEFAULT_IDENTITY, "wrong-password"))
     }
 

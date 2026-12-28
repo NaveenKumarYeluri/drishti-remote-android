@@ -109,8 +109,9 @@ class SettingsStoreTests {
         val saved = store.settings.firstValue()
         assertEquals(salt, saved.hostUnattendedSalt)
         assertEquals(value, saved.hostUnattendedVerifier)
-        val parsed = assertNotNull(HostUnattended.parse(saved.hostUnattendedSalt, saved.hostUnattendedVerifier))
-        assertTrue(Srp.verifySecret(parsed, Srp.DEFAULT_IDENTITY, "password123"))
+        val parsed = HostUnattended.parse(saved.hostUnattendedSalt, saved.hostUnattendedVerifier)
+        assertNotNull(parsed)
+        assertTrue(Srp.verifySecret(parsed!!, Srp.DEFAULT_IDENTITY, "password123"))
         assertFalse(Srp.verifySecret(parsed, Srp.DEFAULT_IDENTITY, "wrong-password"))
 
         store.clearHostUnattendedVerifier()
