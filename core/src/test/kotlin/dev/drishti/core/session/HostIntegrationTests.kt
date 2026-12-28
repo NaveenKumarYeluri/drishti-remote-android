@@ -2,6 +2,7 @@ package dev.drishti.core.session
 
 import dev.drishti.core.crypto.Srp
 import dev.drishti.core.crypto.SrpVerifier
+import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
@@ -83,6 +84,10 @@ class HostIntegrationTests {
         var imagePng: ByteArray? = initialImagePng?.copyOf()
         val imageWrites = CopyOnWriteArrayList<ByteArray>()
 
+        @Volatile
+        var fileBatch: HostClipboardFileBatch? = null
+        val fileWrites = CopyOnWriteArrayList<List<String>>()
+
         override fun readText(): String? = text
 
         override fun writeText(text: String) {
@@ -95,6 +100,24 @@ class HostIntegrationTests {
         override fun writeImagePng(png: ByteArray) {
             imagePng = png.copyOf()
             imageWrites += png.copyOf()
+        }
+
+        override fun readFileBatch(): HostClipboardFileBatch? = fileBatch
+
+        override fun writeFileBatch(locations: List<String>) {
+            fileWrites += locations.toList()
+            val files = locations.map { path ->
+                HostClipboardFile(File(path).name, LocalFileSource(File(path)))
+            }
+            fileBatch = HostClipboardFileBatch(ClipboardRules.filesSignature(locations), files)
+        }
+
+        fun setFiles(files: List<File>) {
+            val paths = files.map { it.absolutePath }
+            fileBatch = HostClipboardFileBatch(
+                ClipboardRules.filesSignature(paths),
+                files.map { HostClipboardFile(it.name, LocalFileSource(it)) },
+            )
         }
     }
 
@@ -640,6 +663,188 @@ class HostIntegrationTests {
         } finally {
             receiveDir.deleteRecursively()
             sourceDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hostClipboardFilesSyncBothWaysAndViewOnlyBlocksIt(): Unit = runBlocking {
+        val hostClipboardDir = Files.createTempDirectory("drishti-host-clip-files").toFile()
+        val hostReceiveDir = Files.createTempDirectory("drishti-host-clip-receive").toFile()
+        val controllerReceiveDir = Files.createTempDirectory("drishti-ctl-clip-receive").toFile()
+        val controllerSourceDir = Files.createTempDirectory("drishti-ctl-clip-source").toFile()
+        try {
+            val hostFiles = listOf(
+                File(hostClipboardDir, "host-a.txt").apply { writeText("alpha") },
+                File(hostClipboardDir, "host-b.txt").apply { writeText("beta") },
+            )
+            val fixture = startHost(
+                clipboardText = null,
+                fileReceiver = HostFileReceiveSink { name, resumeKey, expected ->
+                    LocalFileReceiveTargets(hostReceiveDir).create(name, resumeKey, expected)
+                },
+            )
+            fixture.clipboard.setFiles(hostFiles)
+            try {
+                val result = connect(fixture)
+                assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+                val session = assertNotNull(result.session)
+                val targets = LocalFileReceiveTargets(controllerReceiveDir)
+                val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val engine = FileTransferEngine.forSession(
+                    session = session,
+                    createReceiveTarget = { name, resumeKey, expectedSize ->
+                        targets.create(name, resumeKey, expectedSize)
+                    },
+                    inspectResumeOffset = { resumeKey, expectedSize ->
+                        targets.inspectResumeOffset(resumeKey, expectedSize)
+                    },
+                    scope = engineScope,
+                    offerTimeoutMs = 5_000,
+                    responseTimeoutMs = 5_000,
+                )
+                val clipboardEvents = CopyOnWriteArrayList<List<String>>()
+                val eventsJob = engineScope.launch {
+                    engine.events.collect { event ->
+                        if (event is FileTransferEvent.ClipboardFilesReceived) {
+                            clipboardEvents += event.locations
+                        }
+                    }
+                }
+                try {
+                    delay(100)
+                    session.requestClipboard()
+                    withTimeout(5_000) {
+                        while (clipboardEvents.isEmpty()) {
+                            delay(20)
+                        }
+                    }
+                    val hostSaved = clipboardEvents.first()
+                    assertEquals(2, hostSaved.size)
+                    assertTrue(hostSaved.all { File(it).isFile })
+                    val savedNames = hostSaved.map { File(it).name }.toSet()
+                    assertEquals(setOf("host-a.txt", "host-b.txt"), savedNames)
+                    val initialEventCount = clipboardEvents.size
+
+                    val payloadA = "from-controller-a".toByteArray()
+                    val payloadB = "from-controller-b".toByteArray()
+                    val fileA = File(controllerSourceDir, "phone-a.txt").apply { writeBytes(payloadA) }
+                    val fileB = File(controllerSourceDir, "phone-b.txt").apply { writeBytes(payloadB) }
+                    val group = UUID.randomUUID()
+                    val first = engine.send(
+                        LocalFileSource(fileA),
+                        clipboardGroup = group,
+                        clipboardLast = false,
+                    )
+                    assertTrue(first.success, first.errorMessage)
+                    val second = engine.send(
+                        LocalFileSource(fileB),
+                        clipboardGroup = group,
+                        clipboardLast = true,
+                    )
+                    assertTrue(second.success, second.errorMessage)
+                    withTimeout(5_000) {
+                        while (fixture.clipboard.fileWrites.isEmpty()) {
+                            delay(20)
+                        }
+                    }
+                    val written = fixture.clipboard.fileWrites.last()
+                    assertEquals(2, written.size)
+                    assertTrue(written.all { File(it).isFile })
+                    assertContentEquals(payloadA, File(written[0]).readBytes())
+                    assertContentEquals(payloadB, File(written[1]).readBytes())
+
+                    // Host-applied controller files must not be echoed back by the clipboard poller.
+                    delay(1_800)
+                    assertEquals(initialEventCount, clipboardEvents.size)
+                } finally {
+                    eventsJob.cancel()
+                    engine.close()
+                    engineScope.cancel()
+                }
+
+                session.disconnect()
+                withTimeout(5_000) { fixture.hostEnd.await() }
+            } finally {
+                fixture.close()
+            }
+
+            val viewOnlyFixture = startHost(
+                clipboardText = null,
+                fileReceiver = HostFileReceiveSink { name, resumeKey, expected ->
+                    LocalFileReceiveTargets(hostReceiveDir).create(name, resumeKey, expected)
+                },
+            )
+            viewOnlyFixture.clipboard.setFiles(hostFiles)
+            try {
+                val result = connect(viewOnlyFixture, viewOnly = true)
+                assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+                val session = assertNotNull(result.session)
+                assertFalse(session.info.supportsClipboard)
+                val targets = LocalFileReceiveTargets(controllerReceiveDir)
+                val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val engine = FileTransferEngine.forSession(
+                    session = session,
+                    createReceiveTarget = { name, resumeKey, expectedSize ->
+                        targets.create(name, resumeKey, expectedSize)
+                    },
+                    scope = engineScope,
+                    offerTimeoutMs = 5_000,
+                    responseTimeoutMs = 5_000,
+                )
+                val clipboardEvents = CopyOnWriteArrayList<List<String>>()
+                val eventsJob = engineScope.launch {
+                    engine.events.collect { event ->
+                        if (event is FileTransferEvent.ClipboardFilesReceived) {
+                            clipboardEvents += event.locations
+                        }
+                    }
+                }
+                val controls = CopyOnWriteArrayList<ControlMessage>()
+                val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val controlsJob = collectorScope.launch {
+                    session.controlMessages.collect { controls += it }
+                }
+                delay(100)
+                session.requestClipboard()
+                val transferId = UUID.randomUUID()
+                val group = UUID.randomUUID()
+                session.sendControl(
+                    ControlMessage(
+                        type = ControlTypes.FILE_START,
+                        transferId = transferId.toString(),
+                        fileName = "blocked.txt",
+                        fileSize = 1L,
+                        clipboardGroup = group.toString(),
+                        clipboardLast = true,
+                    ),
+                )
+                withTimeout(5_000) {
+                    while (controls.none { it.type == ControlTypes.FILE_ERROR }) {
+                        delay(20)
+                    }
+                }
+                assertEquals(
+                    "File transfer is disabled in view-only sessions.",
+                    controls.first { it.type == ControlTypes.FILE_ERROR }.message,
+                )
+                delay(1_000)
+                assertTrue(clipboardEvents.isEmpty())
+                assertTrue(viewOnlyFixture.clipboard.fileWrites.isEmpty())
+                controlsJob.cancel()
+                collectorScope.cancel()
+                eventsJob.cancel()
+                engine.close()
+                engineScope.cancel()
+                session.disconnect()
+                withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
+            } finally {
+                viewOnlyFixture.close()
+            }
+        } finally {
+            hostClipboardDir.deleteRecursively()
+            hostReceiveDir.deleteRecursively()
+            controllerReceiveDir.deleteRecursively()
+            controllerSourceDir.deleteRecursively()
         }
     }
 

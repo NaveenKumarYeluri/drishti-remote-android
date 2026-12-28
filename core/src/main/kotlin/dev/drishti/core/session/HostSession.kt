@@ -26,6 +26,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -73,7 +74,19 @@ interface HostInputSink {
     fun onText(text: String) {}
 }
 
-/** Platform clipboard bridge used for plain-text and PNG image host clipboard sync. */
+/** A file copied to the host clipboard, ready to send to a controller. */
+data class HostClipboardFile(
+    val name: String,
+    val source: FileTransferSource,
+)
+
+/** Snapshot of copied files currently on the host clipboard. */
+data class HostClipboardFileBatch(
+    val signature: String,
+    val files: List<HostClipboardFile>,
+)
+
+/** Platform clipboard bridge used for plain-text, PNG image and copied-file host clipboard sync. */
 interface HostClipboardSink {
     /** Returns the current clipboard text, or null when unavailable/empty. */
     fun readText(): String? = null
@@ -86,6 +99,12 @@ interface HostClipboardSink {
 
     /** Replaces the local clipboard with a PNG image (validated by the caller). */
     fun writeImagePng(png: ByteArray) {}
+
+    /** Returns the current copied-file batch (files take precedence over images and text). */
+    fun readFileBatch(): HostClipboardFileBatch? = null
+
+    /** Replaces the local clipboard with the given saved file locations (URI/path strings). */
+    fun writeFileBatch(locations: List<String>) {}
 }
 
 /** Platform receive-folder bridge for controller -> host file transfers. */
@@ -108,9 +127,8 @@ data class HostSessionEnd(val reason: String, val durationMs: Long)
  * Host-side encrypted session after [HostHandshake] approval: handles the controller `hello`,
  * sends `session_info`, serves control/input traffic, forwards outbound JPEG video frames,
  * receives controller file transfers when a [HostFileReceiveSink] is configured and sends local
- * files to the controller via [sendFile]. Plain-text and PNG image host clipboard sync is supported
- * when not view-only; copied-file clipboard batches and host audio are not offered by the Android
- * host yet.
+ * files to the controller via [sendFile]. Plain-text, PNG image and copied-file batch clipboard
+ * sync is supported when not view-only; host audio is not offered by the Android host yet.
  */
 class HostSession(
     private val secure: SecureSession,
@@ -137,6 +155,9 @@ class HostSession(
 
     private var incomingFile: IncomingFile? = null
 
+    private val clipboardFileGroups = mutableMapOf<String, IncomingClipboardGroup>()
+    private val clipboardFileQueue = Channel<List<HostClipboardFile>>(Channel.CONFLATED)
+
     private val outgoingLock = Any()
     private var outgoingFile: OutgoingFile? = null
 
@@ -159,6 +180,7 @@ class HostSession(
     suspend fun run(): HostSessionEnd = coroutineScope {
         var reason = "connection_lost"
         var clipboardJob: Job? = null
+        var clipboardFileJob: Job? = null
         try {
             val helloPacket = secure.receive() ?: return@coroutineScope finish(reason)
             val hello = (helloPacket as? SessionPacket.Control)?.message
@@ -185,6 +207,11 @@ class HostSession(
                 // by the handshake version.
             }
             if (!viewOnly) {
+                clipboardFileJob = launch {
+                    for (files in clipboardFileQueue) {
+                        sendClipboardFileBatch(files)
+                    }
+                }
                 // Snapshot the current clipboard so polling only pushes changes made after connect;
                 // the controller asks for the initial value with clipboard_get.
                 readLocalClipboardSnapshot()?.let { clipboardSignature = it.signature }
@@ -235,6 +262,7 @@ class HostSession(
             reason = "connection_lost"
         } finally {
             clipboardJob?.cancel()
+            clipboardFileJob?.cancel()
         }
         finish(reason)
     }
@@ -265,6 +293,8 @@ class HostSession(
      */
     suspend fun sendFile(
         source: FileTransferSource,
+        clipboardGroup: UUID? = null,
+        clipboardLast: Boolean = false,
         onProgress: ((FileTransferProgress) -> Unit)? = null,
     ): FileTransferOutcome {
         if (viewOnly) {
@@ -272,6 +302,12 @@ class HostSession(
         }
         if (closed.get()) {
             return FileTransferOutcome.fail("The session is not connected.")
+        }
+        if (clipboardGroup != null &&
+            clipboardGroup.mostSignificantBits == 0L &&
+            clipboardGroup.leastSignificantBits == 0L
+        ) {
+            return FileTransferOutcome.fail("The clipboard file group is not valid.")
         }
         val safeName = FileTransferRules.sanitizeFileName(source.fileName)
         if (safeName.isEmpty()) {
@@ -285,10 +321,20 @@ class HostSession(
         if (size < 0L) {
             return FileTransferOutcome.fail("Could not determine the file size.")
         }
+        if (clipboardGroup != null && size > ClipboardRules.MAX_FILE_BYTES) {
+            return FileTransferOutcome.fail(
+                "Clipboard sync skips files larger than ${ClipboardRules.MAX_FILE_BYTES / (1024 * 1024)} MB.",
+            )
+        }
         if (size > FileTransferRules.MAX_FILE_SIZE) {
             return FileTransferOutcome.fail("Files larger than 2 GB are not supported.")
         }
-        val state = OutgoingFile(UUID.randomUUID(), safeName, size)
+        val state = OutgoingFile(
+            id = UUID.randomUUID(),
+            fileName = safeName,
+            size = size,
+            clipboardGroup = clipboardGroup?.toString(),
+        )
         val busy = synchronized(outgoingLock) {
             if (outgoingFile != null) {
                 true
@@ -328,6 +374,8 @@ class HostSession(
                         fileName = state.fileName,
                         fileSize = state.size,
                         resumeKey = resumeKey,
+                        clipboardGroup = state.clipboardGroup,
+                        clipboardLast = if (state.clipboardGroup == null) null else clipboardLast,
                     ),
                 )
             } catch (_: Exception) {
@@ -356,7 +404,9 @@ class HostSession(
                 totalBytes = state.size,
                 resumed = state.resumed,
             )
-            onProgress?.invoke(startProgress)
+            if (state.clipboardGroup == null) {
+                onProgress?.invoke(startProgress)
+            }
 
             val input = try {
                 source.open()
@@ -403,7 +453,9 @@ class HostSession(
                     }
                     offset += read
                     val now = System.nanoTime()
-                    if (offset >= state.size || now - lastReportNanos >= PROGRESS_INTERVAL_NANOS) {
+                    if (state.clipboardGroup == null &&
+                        (offset >= state.size || now - lastReportNanos >= PROGRESS_INTERVAL_NANOS)
+                    ) {
                         lastReportNanos = now
                         onProgress?.invoke(
                             FileTransferProgress(
@@ -441,16 +493,18 @@ class HostSession(
                 return FileTransferOutcome.fail(done.error)
             }
             val savedName = done.fileName?.takeIf { it.isNotBlank() } ?: displayName
-            onProgress?.invoke(
-                FileTransferProgress(
-                    transferId = state.id,
-                    direction = FileTransferDirection.Send,
-                    fileName = savedName,
-                    bytesTransferred = state.size,
-                    totalBytes = state.size,
-                    resumed = state.resumed,
-                ),
-            )
+            if (state.clipboardGroup == null) {
+                onProgress?.invoke(
+                    FileTransferProgress(
+                        transferId = state.id,
+                        direction = FileTransferDirection.Send,
+                        fileName = savedName,
+                        bytesTransferred = state.size,
+                        totalBytes = state.size,
+                        resumed = state.resumed,
+                    ),
+                )
+            }
             return FileTransferOutcome.ok(savedName, resumed = state.resumed)
         } catch (e: CancellationException) {
             val message = state.errorMessage
@@ -615,12 +669,20 @@ class HostSession(
         val target: FileTransferTarget,
         val stream: OutputStream,
         var received: Long,
+        val clipboardGroup: String? = null,
+        val clipboardLast: Boolean = false,
     )
+
+    private class IncomingClipboardGroup {
+        val locations = mutableListOf<String>()
+        var totalBytes: Long = 0L
+    }
 
     private class OutgoingFile(
         val id: UUID,
         val fileName: String,
         val size: Long,
+        val clipboardGroup: String? = null,
     ) {
         val accepted = CompletableDeferred<OutgoingAccepted>()
         val finished = CompletableDeferred<OutgoingFinished>()
@@ -651,6 +713,9 @@ class HostSession(
         hashedBytes: Long,
         onProgress: ((FileTransferProgress) -> Unit)?,
     ) {
+        if (state.clipboardGroup != null) {
+            return
+        }
         val total = state.size.coerceAtLeast(0L)
         val hashed = hashedBytes.coerceIn(0L, total)
         if (state.lastPreparingBytes == hashed) {
@@ -771,6 +836,7 @@ class HostSession(
         val signature: String,
         val text: String? = null,
         val imagePng: ByteArray? = null,
+        val files: List<HostClipboardFile>? = null,
     )
 
     private fun parseTransferId(raw: String?): UUID? {
@@ -819,9 +885,44 @@ class HostSession(
             }
             resumeKey = normalized
         }
+        var clipboardGroup: String? = null
+        var clipboardLast = false
         if (!message.clipboardGroup.isNullOrEmpty()) {
-            sendFileError(transferId, "Clipboard file sync is not available on this Android host.")
-            return
+            val parsedGroup = try {
+                UUID.fromString(message.clipboardGroup.trim())
+            } catch (_: Exception) {
+                null
+            }
+            if (parsedGroup == null ||
+                (parsedGroup.mostSignificantBits == 0L && parsedGroup.leastSignificantBits == 0L)
+            ) {
+                sendFileError(transferId, "The clipboard file group is not valid.")
+                return
+            }
+            if (size > ClipboardRules.MAX_FILE_BYTES) {
+                sendFileError(
+                    transferId,
+                    "Clipboard sync skips files larger than ${ClipboardRules.MAX_FILE_BYTES / (1024 * 1024)} MB.",
+                )
+                return
+            }
+            clipboardGroup = parsedGroup.toString()
+            clipboardLast = message.clipboardLast ?: false
+            val batch = clipboardFileGroups[clipboardGroup]
+            val limitError = when {
+                batch != null && batch.locations.size >= ClipboardRules.MAX_FILES ->
+                    "Clipboard sync supports at most ${ClipboardRules.MAX_FILES} files at a time."
+
+                batch != null && batch.totalBytes + size > ClipboardRules.MAX_FILES_TOTAL_BYTES ->
+                    "Clipboard sync skips more than ${ClipboardRules.MAX_FILES_TOTAL_BYTES / (1024 * 1024)} MB of files at a time."
+
+                else -> null
+            }
+            if (limitError != null) {
+                clipboardFileGroups.remove(clipboardGroup)
+                sendFileError(transferId, limitError)
+                return
+            }
         }
 
         val target = try {
@@ -862,6 +963,8 @@ class HostSession(
             target = target,
             stream = stream,
             received = offset,
+            clipboardGroup = clipboardGroup,
+            clipboardLast = clipboardLast,
         )
         sendControl(
             ControlMessage(
@@ -913,6 +1016,26 @@ class HostSession(
         if (incomingFile === incoming) {
             incomingFile = null
         }
+        var clipboardLocations: List<String>? = null
+        val group = incoming.clipboardGroup
+        if (group != null) {
+            val savedLocation = try {
+                incoming.target.savedLocation
+            } catch (_: Exception) {
+                null
+            }
+            if (!savedLocation.isNullOrEmpty()) {
+                val batch = clipboardFileGroups.getOrPut(group) { IncomingClipboardGroup() }
+                batch.locations += savedLocation
+                batch.totalBytes += incoming.size
+                if (incoming.clipboardLast) {
+                    clipboardLocations = batch.locations.toList()
+                    clipboardFileGroups.remove(group)
+                }
+            } else if (incoming.clipboardLast) {
+                clipboardFileGroups.remove(group)
+            }
+        }
         sendControl(
             ControlMessage(
                 type = ControlTypes.FILE_DONE,
@@ -921,6 +1044,9 @@ class HostSession(
                 fileSize = incoming.size,
             ),
         )
+        if (clipboardLocations != null && !viewOnly) {
+            applyClipboardFilesFromController(clipboardLocations)
+        }
     }
 
     private suspend fun handleFileCancel(message: ControlMessage) {
@@ -930,6 +1056,7 @@ class HostSession(
             return
         }
         incomingFile = null
+        incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
         try {
             incoming.stream.close()
         } catch (_: Exception) {
@@ -946,6 +1073,7 @@ class HostSession(
         if (incomingFile === incoming) {
             incomingFile = null
         }
+        incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
         try {
             incoming.stream.close()
         } catch (_: Exception) {
@@ -997,8 +1125,18 @@ class HostSession(
         if (text.length > MAX_CLIPBOARD_CHARS) text.substring(0, MAX_CLIPBOARD_CHARS) else text
 
     private fun readLocalClipboardSnapshot(): ClipboardSnapshot? {
-        // Match Windows clipboard precedence: image before text (copied-file batches are not
-        // offered by the Android host yet).
+        // Match Windows clipboard precedence: copied files, then image, then text.
+        try {
+            val files = clipboard.readFileBatch()
+            if (files != null && files.files.isNotEmpty()) {
+                return ClipboardSnapshot(
+                    signature = files.signature,
+                    files = files.files,
+                )
+            }
+        } catch (_: Exception) {
+            // Fall through to image/text.
+        }
         try {
             val image = clipboard.readImagePng()
             if (image != null && ClipboardRules.isValidImage(image)) {
@@ -1026,16 +1164,45 @@ class HostSession(
         }
     }
 
+    private suspend fun sendLocalClipboardSnapshot(snapshot: ClipboardSnapshot) {
+        val files = snapshot.files
+        if (files != null) {
+            clipboardFileQueue.trySend(files)
+            return
+        }
+        val image = snapshot.imagePng
+        if (image != null) {
+            secure.sendClipboardImage(image)
+        } else {
+            snapshot.text?.let { secure.sendClipboard(it) }
+        }
+    }
+
+    private suspend fun sendClipboardFileBatch(files: List<HostClipboardFile>) {
+        if (files.isEmpty() || viewOnly || closed.get()) {
+            return
+        }
+        val group = UUID.randomUUID()
+        for ((index, file) in files.withIndex()) {
+            if (closed.get()) {
+                return
+            }
+            val outcome = sendFile(
+                source = file.source,
+                clipboardGroup = group,
+                clipboardLast = index == files.lastIndex,
+            )
+            if (!outcome.success) {
+                return
+            }
+        }
+    }
+
     private suspend fun answerClipboardGet() {
         val snapshot = readLocalClipboardSnapshot() ?: return
         try {
             clipboardSignature = snapshot.signature
-            val image = snapshot.imagePng
-            if (image != null) {
-                secure.sendClipboardImage(image)
-            } else {
-                snapshot.text?.let { secure.sendClipboard(it) }
-            }
+            sendLocalClipboardSnapshot(snapshot)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -1073,6 +1240,19 @@ class HostSession(
         }
     }
 
+    private fun applyClipboardFilesFromController(locations: List<String>) {
+        if (viewOnly || locations.isEmpty()) {
+            return
+        }
+        clipboardSignature = ClipboardRules.filesSignature(locations)
+        clipboardAppliedAtNanos = System.nanoTime()
+        try {
+            clipboard.writeFileBatch(locations)
+        } catch (_: Exception) {
+            // Best effort; OEM clipboard restrictions are ignored.
+        }
+    }
+
     private suspend fun clipboardLoop() {
         while (kotlinx.coroutines.currentCoroutineContext().isActive && !closed.get()) {
             delay(CLIPBOARD_POLL_MS)
@@ -1086,12 +1266,7 @@ class HostSession(
             }
             clipboardSignature = snapshot.signature
             try {
-                val image = snapshot.imagePng
-                if (image != null) {
-                    secure.sendClipboardImage(image)
-                } else {
-                    snapshot.text?.let { secure.sendClipboard(it) }
-                }
+                sendLocalClipboardSnapshot(snapshot)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1106,6 +1281,7 @@ class HostSession(
 
     private fun finish(reason: String): HostSessionEnd {
         cleanupIncomingFile(preservePartial = true)
+        clipboardFileGroups.clear()
         failOutgoingOnClose()
         if (closed.compareAndSet(false, true)) {
             try {
