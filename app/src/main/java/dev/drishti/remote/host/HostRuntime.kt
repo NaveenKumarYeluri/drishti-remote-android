@@ -69,6 +69,7 @@ data class HostUiState(
     val streamSummary: String = "",
     val activeFileSend: HostFileSendUi? = null,
     val fileSendNotice: String? = null,
+    val audioSharing: Boolean = false,
 ) {
     val activeSessionCount: Int
         get() = activeSessions.size

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import androidx.annotation.RequiresApi
 import dev.drishti.core.crypto.OneTimeCode
 import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.VideoFramePacket
@@ -33,6 +34,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -57,6 +60,7 @@ class HostEngine(
         val resultData: Intent,
         val unattendedSalt: String = "",
         val unattendedVerifier: String = "",
+        val shareAudio: Boolean = false,
     )
 
     private data class ActiveSessionEntry(
@@ -89,6 +93,9 @@ class HostEngine(
     private var currentCode: String = ""
 
     private var capture: HostScreenCapture? = null
+    private var audioCapture: HostAudioCapture? = null
+    private var audioJob: Job? = null
+    private var audioChannel: Channel<ByteArray>? = null
     private var tcpServer: HostTcpServer? = null
     private var announcer: LanDiscoveryAnnouncer? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -276,6 +283,13 @@ class HostEngine(
             failStart("Could not start screen capture.")
             return false
         }
+        if (config.shareAudio) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startAudioCapture(newCapture)
+            } else {
+                AppLog.info("Host", "System audio sharing requires Android 10 or newer.")
+            }
+        }
 
         scheduleCodeRotation()
         startDirectServer()
@@ -292,6 +306,66 @@ class HostEngine(
         return true
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun startAudioCapture(screenCapture: HostScreenCapture) {
+        val projection = screenCapture.activeProjection ?: return
+        val channel = Channel<ByteArray>(
+            capacity = AUDIO_QUEUE_CAPACITY,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        audioChannel = channel
+        audioJob = scope.launch {
+            for (pcm in channel) {
+                broadcastAudio(pcm)
+            }
+        }
+        val capture = HostAudioCapture(appContext, projection) { pcm -> channel.trySend(pcm) }
+        val started = try {
+            capture.start()
+        } catch (_: Exception) {
+            false
+        }
+        if (!started) {
+            AppLog.warn("Host", "Could not start host system audio sharing.")
+            try {
+                capture.stop()
+            } catch (_: Exception) {
+                // ignored
+            }
+            audioJob?.cancel()
+            audioJob = null
+            try {
+                channel.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            audioChannel = null
+            return
+        }
+        audioCapture = capture
+        HostRuntime.update { if (it.isRunning) it.copy(audioSharing = true) else it }
+        AppLog.info("Host", "Host system audio sharing started.")
+    }
+
+    private fun stopAudioCapture() {
+        val capture = audioCapture
+        audioCapture = null
+        try {
+            capture?.stop()
+        } catch (_: Exception) {
+            // ignored
+        }
+        val channel = audioChannel
+        audioChannel = null
+        try {
+            channel?.close()
+        } catch (_: Exception) {
+            // ignored
+        }
+        audioJob?.cancel()
+        audioJob = null
+    }
+
     private fun failStart(message: String) {
         if (!running) {
             return
@@ -299,6 +373,7 @@ class HostEngine(
         running = false
         codeRotateJob?.cancel()
         codeRotateJob = null
+        stopAudioCapture()
         relayJob?.cancel()
         relayJob = null
         try {
@@ -522,6 +597,7 @@ class HostEngine(
                 input = input,
                 clipboard = clipboard,
                 fileReceiver = fileReceiver,
+                audioSupported = audioCapture?.isRunning == true,
                 onChat = { message ->
                     HostRuntime.update {
                         it.copy(statusMessage = "Chat from ${handshake.controllerName}: ${message.take(80)}")
@@ -570,6 +646,22 @@ class HostEngine(
                 throw e
             } catch (_: Exception) {
                 // A closed session must not affect capture for other controllers.
+            }
+        }
+    }
+
+    private suspend fun broadcastAudio(pcm: ByteArray) {
+        val active = sessions.values.map { it.session }
+        if (active.isEmpty()) {
+            return
+        }
+        for (session in active) {
+            try {
+                session.sendAudio(pcm)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A closed session must not affect audio sharing for other controllers.
             }
         }
     }
@@ -647,6 +739,7 @@ class HostEngine(
         running = false
         codeRotateJob?.cancel()
         codeRotateJob = null
+        stopAudioCapture()
         val sendJob = synchronized(fileSendLock) {
             val active = fileSendJob
             fileSendJob = null
@@ -715,6 +808,7 @@ class HostEngine(
     companion object {
         const val OTP_ROTATION_MS = 5L * 60L * 1000L
         const val HOST_APPROVAL_TIMEOUT_MS = 60_000L
+        private const val AUDIO_QUEUE_CAPACITY = 32
 
         fun defaultHostName(): String {
             val model = try {

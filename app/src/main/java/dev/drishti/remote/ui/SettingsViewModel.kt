@@ -265,6 +265,13 @@ class SettingsViewModel(
         }
     }
 
+    fun setHostShareAudio(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setHostShareAudio(enabled)
+            AppLog.info("Host", "Host system audio sharing " + if (enabled) "enabled." else "disabled.")
+        }
+    }
+
     fun setDeviceFavorite(id: String, favorite: Boolean) {
         viewModelScope.launch { store.setDeviceFavorite(id, favorite) }
     }

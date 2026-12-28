@@ -287,6 +287,8 @@ data class AppSettings(
     val hostUnattendedSalt: String = "",
     /** Base64 SRP verifier (v = g^x mod N) for optional unattended host access; never the password. */
     val hostUnattendedVerifier: String = "",
+    /** Opt-in: share this device's media/game playback audio to controllers while hosting. */
+    val hostShareAudio: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_CONTROLLER_NAME = "Android"

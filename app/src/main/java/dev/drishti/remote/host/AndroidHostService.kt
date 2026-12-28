@@ -95,6 +95,7 @@ class AndroidHostService : Service() {
         val relayUrl = HostRules.normalizeRelayUrl(intent.getStringExtra(EXTRA_RELAY_URL)) ?: ""
         val unattendedSalt = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_SALT))
         val unattendedVerifier = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_VERIFIER))
+        val shareAudio = intent.getBooleanExtra(EXTRA_SHARE_AUDIO, false)
         HostRuntime.markStarting(deviceId, hostName, port, relayUrl)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -131,6 +132,7 @@ class AndroidHostService : Service() {
                 resultData = resultData,
                 unattendedSalt = unattendedSalt,
                 unattendedVerifier = unattendedVerifier,
+                shareAudio = shareAudio,
             ),
             onHostStopped = { stopHosting() },
         )
@@ -312,6 +314,7 @@ class AndroidHostService : Service() {
         const val EXTRA_RELAY_URL = "host_relay_url"
         const val EXTRA_UNATTENDED_SALT = "host_unattended_salt"
         const val EXTRA_UNATTENDED_VERIFIER = "host_unattended_verifier"
+        const val EXTRA_SHARE_AUDIO = "host_share_audio"
         const val EXTRA_SESSION_ID = "host_session_id"
         const val EXTRA_FILE_URI = "host_file_uri"
         private const val CHANNEL_ID = "host_mode"
@@ -327,6 +330,7 @@ class AndroidHostService : Service() {
             relayUrl: String,
             unattendedSalt: String = "",
             unattendedVerifier: String = "",
+            shareAudio: Boolean = false,
         ) {
             val intent = Intent(context, AndroidHostService::class.java).apply {
                 action = ACTION_START
@@ -338,6 +342,7 @@ class AndroidHostService : Service() {
                 putExtra(EXTRA_RELAY_URL, relayUrl)
                 putExtra(EXTRA_UNATTENDED_SALT, unattendedSalt)
                 putExtra(EXTRA_UNATTENDED_VERIFIER, unattendedVerifier)
+                putExtra(EXTRA_SHARE_AUDIO, shareAudio)
             }
             ContextCompat.startForegroundService(context, intent)
         }

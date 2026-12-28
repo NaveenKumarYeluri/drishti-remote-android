@@ -99,6 +99,16 @@ class SettingsStoreTests {
     }
 
     @Test
+    fun hostShareAudioDefaultsOffAndPersists(): Unit = runTest {
+        val store = store()
+        assertFalse(store.settings.firstValue().hostShareAudio)
+        store.setHostShareAudio(true)
+        assertTrue(store.settings.firstValue().hostShareAudio)
+        store.setHostShareAudio(false)
+        assertFalse(store.settings.firstValue().hostShareAudio)
+    }
+
+    @Test
     fun hostUnattendedVerifierPersistsAndClears(): Unit = runTest {
         val store = store()
         val verifier = HostUnattended.createVerifier("password123")

@@ -54,6 +54,7 @@ import dev.drishti.remote.host.HostUnattended
 import dev.drishti.remote.ui.SettingsViewModel
 import dev.drishti.remote.ui.components.InfoRow
 import dev.drishti.remote.ui.components.SectionCard
+import dev.drishti.remote.ui.components.ToggleRow
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -64,6 +65,7 @@ private data class HostStartRequest(
     val relayUrl: String,
     val unattendedSalt: String,
     val unattendedVerifier: String,
+    val shareAudio: Boolean,
 )
 
 @Composable
@@ -127,6 +129,7 @@ fun HostScreen(
                 relayUrl = request.relayUrl,
                 unattendedSalt = request.unattendedSalt,
                 unattendedVerifier = request.unattendedVerifier,
+                shareAudio = request.shareAudio,
             )
         }
     }
@@ -241,6 +244,9 @@ fun HostScreen(
                         if (hostState.streamSummary.isNotBlank()) {
                             InfoRow(label = "Stream", value = hostState.streamSummary)
                         }
+                        if (hostState.audioSharing) {
+                            InfoRow(label = "Audio", value = "Sharing system audio")
+                        }
                         if (hostState.activeSessions.isNotEmpty()) {
                             Text(
                                 text = "ACTIVE SESSIONS",
@@ -346,6 +352,10 @@ fun HostScreen(
             }
 
             item {
+                HostAudioCard(settingsViewModel = settingsViewModel, settings = settings)
+            }
+
+            item {
                 HostUnattendedCard(
                     settingsViewModel = settingsViewModel,
                     settings = settings,
@@ -430,6 +440,7 @@ fun HostScreen(
                                 relayUrl = relayUrl,
                                 unattendedSalt = settings.hostUnattendedSalt,
                                 unattendedVerifier = settings.hostUnattendedVerifier,
+                                shareAudio = settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
                             )
                             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                 as? MediaProjectionManager
@@ -460,6 +471,65 @@ fun HostScreen(
         }
 
         item { Text("") }
+    }
+}
+
+@Composable
+private fun HostAudioCard(
+    settingsViewModel: SettingsViewModel,
+    settings: dev.drishti.remote.data.AppSettings,
+) {
+    val context = LocalContext.current
+    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    var permissionGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> permissionGranted = granted }
+    LaunchedEffect(settings.hostShareAudio, supported) {
+        if (supported) {
+            permissionGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+    SectionCard(title = "Share system audio", icon = Icons.Filled.PlayArrow) {
+        ToggleRow(
+            title = "Share system audio",
+            description = "Stream this device's media and game audio to controllers (off by default). Uses Android's playback capture; never recorded or logged. Changes apply the next time hosting starts.",
+            checked = settings.hostShareAudio && supported,
+            enabled = supported,
+            onCheckedChange = { enabled ->
+                if (enabled && !permissionGranted) {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                settingsViewModel.setHostShareAudio(enabled)
+            },
+        )
+        if (!supported) {
+            Text(
+                text = "System audio sharing requires Android 10 or newer.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (settings.hostShareAudio && !permissionGranted) {
+            Text(
+                text = "Audio capture permission is needed for playback capture (Drishti does not use the microphone). Controllers hear audio after permission is granted and hosting is restarted.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            OutlinedButton(
+                onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Allow audio capture")
+            }
+        }
     }
 }
 

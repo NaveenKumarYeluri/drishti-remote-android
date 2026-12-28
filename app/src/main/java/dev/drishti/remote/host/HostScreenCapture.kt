@@ -65,6 +65,10 @@ class HostScreenCapture(
     val isRunning: Boolean
         get() = !stopped && projection != null
 
+    /** Active MediaProjection while hosting, for [HostAudioCapture] playback capture. */
+    val activeProjection: MediaProjection?
+        get() = synchronized(lock) { if (stopped) null else projection }
+
     fun updateConfig(newConfig: HostStreamConfig) {
         config = newConfig.normalized()
     }
