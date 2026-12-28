@@ -66,6 +66,7 @@ private data class HostStartRequest(
     val unattendedSalt: String,
     val unattendedVerifier: String,
     val shareAudio: Boolean,
+    val enableP2P: Boolean,
 )
 
 @Composable
@@ -130,6 +131,7 @@ fun HostScreen(
                 unattendedSalt = request.unattendedSalt,
                 unattendedVerifier = request.unattendedVerifier,
                 shareAudio = request.shareAudio,
+                enableP2P = request.enableP2P,
             )
         }
     }
@@ -441,6 +443,7 @@ fun HostScreen(
                                 unattendedSalt = settings.hostUnattendedSalt,
                                 unattendedVerifier = settings.hostUnattendedVerifier,
                                 shareAudio = settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+                                enableP2P = settings.hostEnableP2P,
                             )
                             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                 as? MediaProjectionManager
@@ -693,6 +696,12 @@ private fun HostSettingsCard(
             label = { Text("Relay URL (optional)") },
             supportingText = { Text("Leave blank for LAN/direct only, or enter ws:// or wss:// self-hosted relay URL.") },
             singleLine = true,
+        )
+        ToggleRow(
+            title = "Direct P2P (UDP hole punching)",
+            description = "Try a direct peer-to-peer UDP path when the self-hosted relay supports it, falling back to the relay if hole punching fails (IPv4 only). Changes apply the next time hosting starts.",
+            checked = settings.hostEnableP2P,
+            onCheckedChange = { enabled -> settingsViewModel.setHostEnableP2P(enabled) },
         )
         if (!errorMessage.isNullOrBlank()) {
             Text(

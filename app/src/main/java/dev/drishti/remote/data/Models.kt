@@ -289,6 +289,8 @@ data class AppSettings(
     val hostUnattendedVerifier: String = "",
     /** Opt-in: share this device's media/game playback audio to controllers while hosting. */
     val hostShareAudio: Boolean = false,
+    /** Opt-out: allow relay sessions to upgrade to direct UDP hole punching when available. */
+    val hostEnableP2P: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_CONTROLLER_NAME = "Android"

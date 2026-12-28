@@ -272,6 +272,13 @@ class SettingsViewModel(
         }
     }
 
+    fun setHostEnableP2P(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setHostEnableP2P(enabled)
+            AppLog.info("Host", "Host direct P2P " + if (enabled) "enabled." else "disabled.")
+        }
+    }
+
     fun setDeviceFavorite(id: String, favorite: Boolean) {
         viewModelScope.launch { store.setDeviceFavorite(id, favorite) }
     }

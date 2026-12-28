@@ -99,6 +99,16 @@ class SettingsStoreTests {
     }
 
     @Test
+    fun hostEnableP2PDefaultsOnAndPersists(): Unit = runTest {
+        val store = store()
+        assertTrue(store.settings.firstValue().hostEnableP2P)
+        store.setHostEnableP2P(false)
+        assertFalse(store.settings.firstValue().hostEnableP2P)
+        store.setHostEnableP2P(true)
+        assertTrue(store.settings.firstValue().hostEnableP2P)
+    }
+
+    @Test
     fun hostShareAudioDefaultsOffAndPersists(): Unit = runTest {
         val store = store()
         assertFalse(store.settings.firstValue().hostShareAudio)

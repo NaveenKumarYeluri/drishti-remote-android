@@ -20,6 +20,7 @@ import dev.drishti.core.transport.HostTcpServer
 import dev.drishti.core.transport.RelayException
 import dev.drishti.core.transport.RelayHostConnection
 import dev.drishti.core.transport.Transport
+import dev.drishti.core.transport.upgradeHostRelayToP2P
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.logging.AppLog
@@ -61,6 +62,7 @@ class HostEngine(
         val unattendedSalt: String = "",
         val unattendedVerifier: String = "",
         val shareAudio: Boolean = false,
+        val enableP2P: Boolean = true,
     )
 
     private data class ActiveSessionEntry(
@@ -474,6 +476,7 @@ class HostEngine(
                         name = effectiveHostName,
                         platform = "android",
                         version = BuildConfig.VERSION_NAME,
+                        enableP2P = config.enableP2P,
                     )
                     relayConnection = connection
                     HostRuntime.update {
@@ -553,9 +556,31 @@ class HostEngine(
             return
         }
         try {
+            var activeTransport = transport
+            var label = transportLabel
+            if (label == "Relay" && config.enableP2P) {
+                val upgrade = try {
+                    upgradeHostRelayToP2P(transport, HOST_P2P_TIMEOUT_MS)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (upgrade != null) {
+                    if (upgrade.upgraded) {
+                        try {
+                            transport.close()
+                        } catch (_: Exception) {
+                            // ignored
+                        }
+                        label = "Direct P2P"
+                    }
+                    activeTransport = upgrade.transport
+                }
+            }
             val code = currentCode
             val handshake: HostHandshakeResult = HostHandshake.accept(
-                transport = transport,
+                transport = activeTransport,
                 oneTimeCode = code,
                 approve = { request ->
                     HostRuntime.askConsent(request, HOST_APPROVAL_TIMEOUT_MS)
@@ -581,7 +606,7 @@ class HostEngine(
             }
             AppLog.info(
                 "Host",
-                "Controller approved (transport=$transportLabel, viewOnly=${handshake.viewOnly}, auth=${handshake.authMode}).",
+                "Controller approved (transport=$label, viewOnly=${handshake.viewOnly}, auth=${handshake.authMode}).",
             )
             rotateOneTimeCode()
             val display = capture?.displayInfo ?: defaultDisplayInfo()
@@ -612,7 +637,7 @@ class HostEngine(
             )
             val entry = ActiveSessionEntry(
                 session = session,
-                transportLabel = transportLabel,
+                transportLabel = label,
                 connectedAtMs = System.currentTimeMillis(),
             )
             sessions[sessionId] = entry
@@ -808,6 +833,7 @@ class HostEngine(
     companion object {
         const val OTP_ROTATION_MS = 5L * 60L * 1000L
         const val HOST_APPROVAL_TIMEOUT_MS = 60_000L
+        const val HOST_P2P_TIMEOUT_MS = 3_000L
         private const val AUDIO_QUEUE_CAPACITY = 32
 
         fun defaultHostName(): String {

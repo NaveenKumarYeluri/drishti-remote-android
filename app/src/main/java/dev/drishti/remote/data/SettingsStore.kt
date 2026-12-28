@@ -145,6 +145,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         update { current -> current.copy(hostShareAudio = enabled) }
     }
 
+    suspend fun setHostEnableP2P(enabled: Boolean) {
+        update { current -> current.copy(hostEnableP2P = enabled) }
+    }
+
     suspend fun ensureHostDeviceId(): String {
         val existing = settings.first().hostDeviceId
         if (HostRules.isValidDeviceId(existing)) {
@@ -199,6 +203,7 @@ private object Keys {
     val HOST_UNATTENDED_SALT = stringPreferencesKey("host.unattendedSalt")
     val HOST_UNATTENDED_VERIFIER = stringPreferencesKey("host.unattendedVerifier")
     val HOST_SHARE_AUDIO = booleanPreferencesKey("host.shareAudio")
+    val HOST_ENABLE_P2P = booleanPreferencesKey("host.enableP2P")
 }
 
 private fun Preferences.toAppSettings(): AppSettings {
@@ -237,6 +242,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         hostUnattendedSalt = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_SALT]),
         hostUnattendedVerifier = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_VERIFIER]),
         hostShareAudio = this[Keys.HOST_SHARE_AUDIO] ?: false,
+        hostEnableP2P = this[Keys.HOST_ENABLE_P2P] ?: true,
     )
 }
 
@@ -279,6 +285,7 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.HOST_UNATTENDED_SALT] = HostUnattended.sanitizeStored(settings.hostUnattendedSalt)
     this[Keys.HOST_UNATTENDED_VERIFIER] = HostUnattended.sanitizeStored(settings.hostUnattendedVerifier)
     this[Keys.HOST_SHARE_AUDIO] = settings.hostShareAudio
+    this[Keys.HOST_ENABLE_P2P] = settings.hostEnableP2P
 }
 
 internal fun normalizeControllerName(raw: String?): String {
