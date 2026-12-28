@@ -1,8 +1,11 @@
 package dev.drishti.remote.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.host.AndroidHostService
@@ -72,6 +76,19 @@ fun HostScreen(
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
     var accessibilityEnabled by remember { mutableStateOf(HostAccessibilityService.isEnabled(context)) }
     var canWriteSettings by remember { mutableStateOf(HostKeepAwakeOverlay.canDrawOverlays(context)) }
+    val needsLegacyStoragePermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+    var storagePermissionGranted by remember {
+        mutableStateOf(
+            !needsLegacyStoragePermission ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> storagePermissionGranted = granted }
     var pendingStart by remember { mutableStateOf<HostStartRequest?>(null) }
 
     LaunchedEffect(settings.hostDeviceId) {
@@ -83,6 +100,12 @@ fun HostScreen(
         while (true) {
             accessibilityEnabled = HostAccessibilityService.isEnabled(context)
             canWriteSettings = HostKeepAwakeOverlay.canDrawOverlays(context)
+            if (needsLegacyStoragePermission) {
+                storagePermissionGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
             delay(1_000L)
         }
     }
@@ -314,6 +337,24 @@ fun HostScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Allow background keep-awake")
+                        }
+                    }
+                    InfoRow(
+                        label = "Receive files",
+                        value = if (storagePermissionGranted) {
+                            "Receives controller files into Downloads/DrishtiRemote"
+                        } else {
+                            "Allow storage access to save controller files on Android 8-9"
+                        },
+                    )
+                    if (!storagePermissionGranted) {
+                        OutlinedButton(
+                            onClick = {
+                                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Allow storage access")
                         }
                     }
                     val deviceId = settings.hostDeviceId

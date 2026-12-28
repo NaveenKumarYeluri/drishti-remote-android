@@ -64,6 +64,7 @@ class HostEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val input = AndroidHostInput()
     private val clipboard = AndroidHostClipboard(appContext)
+    private val fileReceiver = AndroidHostFileReceive(appContext)
     private val unattendedVerifier = HostUnattended.parse(
         config.unattendedSalt,
         config.unattendedVerifier,
@@ -388,6 +389,7 @@ class HostEngine(
                 displays = listOf(display),
                 input = input,
                 clipboard = clipboard,
+                fileReceiver = fileReceiver,
                 onChat = { message ->
                     HostRuntime.update {
                         it.copy(statusMessage = "Chat from ${handshake.controllerName}: ${message.take(80)}")
