@@ -175,7 +175,11 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   which feeds `HostEngine.HostLaunchConfig.enableP2P` and `RelayHostConnection.open`, and the host
   audio toggle) and `DrishtiRoot` shows the global consent dialog. Host settings/device ID live
   in DataStore via `HostRules`; `HostEngine` upgrades relay sessions with
-  `upgradeHostRelayToP2P` before `HostHandshake` and labels upgraded sessions Direct P2P.
+  `upgradeHostRelayToP2P` before `HostHandshake` and labels upgraded sessions Direct P2P, and
+  records each established session on end through `SettingsStore.addSessionRecord` as a
+  `SessionDirection.Host` row (`hostName` = controller name, route/P2P, view-only, auth mode,
+  timestamps/outcome) inside `NonCancellable`. `SessionsScreen` labels host vs controller rows and
+  `ConnectScreen` filters its recent list to `SessionDirection.Controller` rows.
 
 ## App layers (`dev.drishti.remote`)
 

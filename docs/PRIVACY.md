@@ -10,7 +10,7 @@ before the `v0.1.0` release.
 |---|---|---|
 | Settings (theme, dynamic color, controller name, stream preset, opt-in clipboard auto-sync, update preferences, host device ID/name/optional relay URL/direct port, optional unattended password SRP salt + verifier) | App-private DataStore (`SettingsStore`) | Clipboard auto-sync and automatic update checks default to **off**. Host settings only configure this device as a host. Unattended host access stores only the salted SRP verifier (never the password). |
 | Saved PCs (custom name, group, route, address/9-digit ID, optional relay URL, favorite) | App-private DataStore JSON | No passwords or one-time codes are stored; they are re-entered for each connection. Clearable per row in Connect. |
-| Session history (host name, route, target, relay URL, timestamps, outcome, stats, view-only flag) | App-private DataStore JSON | Capped at 100 entries; Clear button in Sessions. |
+| Session history (direction Host/Controller, host or controller name, route, target, relay URL, timestamps, outcome, stats, view-only flag, host auth mode) | App-private DataStore JSON | Capped at 100 entries shared by controller and host sessions; Clear button in Sessions. Host session rows store only metadata (controller name, route/P2P, view-only, auth mode, duration, outcome), never session content or secrets. |
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
 | Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. |
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file transfers and copied-file clipboard batches); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
@@ -152,7 +152,9 @@ output; an Android 10+ host with opt-in **Share system audio** captures only med
 - The 9-digit host device ID, display name, optional relay URL and direct port are stored in the
   same app-private DataStore settings; the one-time code lives only in memory. Host logs contain
   generic lifecycle/transport/error metadata only (no device ID, code, controller input, chat or
-  screen content).
+  screen content). Accepted host sessions add a local history row (controller name, route/P2P,
+  view-only flag, auth mode, duration, outcome) to the shared 100-entry DataStore history;
+  Connect's recent list filters to controller sessions.
 
 ## Review checks (2026-12-26)
 

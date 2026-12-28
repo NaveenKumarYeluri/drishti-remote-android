@@ -9,7 +9,7 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-22
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-23
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
@@ -44,7 +44,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
   capture as 48 kHz stereo PCM to controllers, works in view-only, never recorded or logged),
   Direct P2P (relay sessions upgrade to encrypted IPv4 UDP hole punching when the relay advertises
-  it; Host tab toggle on by default; clean relay fallback), and an ongoing foreground-service
+  it; Host tab toggle on by default; clean relay fallback), host session history (each accepted
+  controller session is recorded in the local Sessions list with controller name, route,
+  view-only, auth mode, duration and outcome), and an ongoing foreground-service
   notification; view-only controllers are supported (and clipboard/file transfer is blocked in
   view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system
@@ -97,7 +99,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   packet kind 6, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume handling,
   view-only allowed, never recorded or logged.
 - **Address book and history** - saved PCs with names, groups, favorites, search/filter, inline
-  editing, per-device relay URL overrides, stable target ids, and session history.
+  editing, per-device relay URL overrides, stable target ids, and session history for both
+  controller connections and hosted controller sessions (Host session/Controller session labels,
+  auth mode, route, duration, outcome, clearable).
 - **Diagnostics** - rotating privacy-safe logs with SAF export; no secrets, clipboard, chat, screen
   or file contents logged.
 - **Auto-update from GitHub Releases** - optional, with daily, weekly (default), monthly, or custom

@@ -351,14 +351,19 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     Host tab **Direct P2P (UDP hole punching)** toggle on by default
     (`register.supportsP2P=true`, `incoming.p2p`/`udpPort`, host-side offer/probe/commit before
     SRP, relay transport closed on success, active session/consent logs show "Direct P2P";
-    fallback to relay on failure; IPv4 only, no mid-session fallback, no HTTP proxy); controller
+    fallback to relay on failure; IPv4 only, no mid-session fallback, no HTTP proxy); host session
+    history records each established controller session into the shared local Sessions list
+    (Milestone 23: Host session rows with controller name, route/P2P, view-only, auth mode,
+    duration, outcome; Connect recent list shows controller sessions only); controller
     host-side `host_file_*` receiving works as in Windows;
     screen capture is capped at 1280 px longest side with current config applied on encode
     (rotation/display size changes are not re-announced); input relies on AccessibilityService
     gestures (tap/swipe, right-click long press, wheel swipes, Back/Home/Recents, best-effort text
     append on focused editable fields; no raw key injection), so it does nothing until the user
     enables Accessibility; controller chat only updates a transient Host status line; host
-    sessions are not stored in the controller session history; consent requires the app UI (60 s
+    sessions are recorded in the local Sessions list as Host session rows (controller name, route,
+    P2P, view-only, auth mode, duration, outcome; shared 100-entry cap; no frame/byte stats; Connect
+    recent list only offers controller sessions for reconnect); consent requires the app UI (60 s
     timeout while backgrounded); Android 14+ requires the foreground media-projection service
     order implemented in `AndroidHostService` and still needs real-device verification.
 
@@ -527,7 +532,10 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   disabled note, stop releases capture), Android host Direct P2P (Host tab toggle on/off, relay
   advertising `p2p`/`udpPort`, connect from Android or Windows controller, verify active session
   shows **Direct P2P** and consent/logs record direct P2P; block UDP or disable host/controller
-  P2P and confirm relay fallback within ~3 s; toggle off and restart gives relay-only), host plain-text and
+  P2P and confirm relay fallback within ~3 s; toggle off and restart gives relay-only), host
+  session history (approve controller, disconnect/close/host-stop, verify Host session row shows
+  controller name, route/P2P, view-only, auth mode, duration and outcome; clear history; Connect
+  recent list excludes host rows), host plain-text and
   PNG-image clipboard sync both ways (`clipboard_set`, `clipboard_get`, binary text/image
   packets, host polling while foreground, image-before-text precedence, >12 MiB image ignored,
   echo suppression, view-only blocking, background read restriction), unattended password

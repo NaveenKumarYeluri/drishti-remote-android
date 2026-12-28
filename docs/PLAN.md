@@ -525,6 +525,26 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 23 - Android host session history (implementation complete; manual QA pending)
+
+- **App** (`d0ab013`, green CI run `52219452330`): `SessionRecord` gains backward-compatible
+  `direction: SessionDirection` (`Controller` default, `Host` for hosted controller sessions) and
+  `authMode` ("code"/"password"); `SessionOutcomes.fromHostEndReason` maps host end reasons
+  (`disconnected` -> Disconnected, `connection_lost` -> ConnectionLost, `security_error` ->
+  SecurityError, `protocol_error` -> Failed, otherwise HostClosed). `HostEngine` records every
+  established `HostSession` when it ends (including cancellation on host stop) through
+  `SettingsStore` inside `NonCancellable`: controller name as display name, route from transport
+  label (Relay/Direct), `p2p` for Direct P2P, view-only, auth mode, timestamps; logs only the
+  outcome. `SessionsScreen` adds "Host session"/"Controller session" labels and shows host auth
+  mode; `ConnectScreen` recent list filters to controller rows so host sessions cannot be
+  "reconnected". `SettingsStoreTests.hostSessionHistoryRecordsDirectionAuthAndOutcome` covers
+  persistence and outcome mapping.
+- **Limits / manual QA**: shared 100-entry history cap with controller history; no packet/frame
+  counts for host sessions; local-only DataStore (same privacy rules as controller history). Manual
+  QA pending on Android 9/16: approve a controller, end/disconnect/host-stop, verify Host session
+  rows (duration, outcome, auth, view-only, Direct P2P/Relay/Direct), clear history, and confirm
+  Connect recent excludes host rows. Remaining host gap: raw key injection.
+
 ## Milestone 22 - Android host Direct P2P (relay UDP hole punching) (implementation complete; manual QA pending)
 
 - **Core** (`2f3506c`): public `HostP2PResult` and `upgradeHostRelayToP2P(relay, timeoutMs)` wrap
@@ -760,12 +780,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 ## Later / ideas
 
-- Android host extensions: raw keyboard injection (IME/key event strategy), controller host-session
-  history, and configurable capture resolution/rotation handling. Plain-text clipboard sync is
-  implemented in Milestone 15, PNG clipboard images in Milestone 16, the unattended password
-  verifier in Milestone 17, controller->host file receiving in Milestone 18, host->controller file
-  sending in Milestone 19, copied-file clipboard batches in Milestone 20, host system audio
-  sharing in Milestone 21 and host Direct P2P in Milestone 22.
+- Android host extensions: raw keyboard injection (IME/key event strategy) and configurable
+  capture resolution/rotation handling. Plain-text clipboard sync is implemented in Milestone 15,
+  PNG clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
+  controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19,
+  copied-file clipboard batches in Milestone 20, host system audio sharing in Milestone 21, host
+  Direct P2P in Milestone 22 and host session history in Milestone 23.
 - MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
   recording export, and Android-as-host recording once host mode exists.
 - NAT traversal refinements (port prediction, IPv6 UDP, mid-session relay fallback) and HTTP proxy
