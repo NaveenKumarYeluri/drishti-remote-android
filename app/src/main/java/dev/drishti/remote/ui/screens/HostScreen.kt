@@ -705,7 +705,7 @@ private fun HostSettingsCard(
         )
         ToggleRow(
             title = "Direct P2P (UDP hole punching)",
-            description = "Try a direct peer-to-peer UDP path when the self-hosted relay supports it, falling back to the relay if hole punching fails (IPv4 only). Changes apply the next time hosting starts.",
+            description = "Try a direct peer-to-peer UDP path (IPv4 or IPv6) when the self-hosted relay supports it, falling back to the relay if hole punching fails. Changes apply the next time hosting starts.",
             checked = settings.hostEnableP2P,
             onCheckedChange = { enabled -> settingsViewModel.setHostEnableP2P(enabled) },
         )
