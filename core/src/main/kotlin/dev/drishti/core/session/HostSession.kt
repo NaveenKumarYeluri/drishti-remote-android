@@ -24,6 +24,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -125,6 +126,17 @@ fun interface HostFileReceiveSink {
 data class HostSessionEnd(val reason: String, val durationMs: Long)
 
 /**
+ * A controller file offer waiting for the Android host user to accept or decline it. Resolve it
+ * with [HostSession.acceptIncomingFileOffer] or [HostSession.declineIncomingFileOffer].
+ */
+data class HostFileOfferRequest(
+    val transferId: UUID,
+    val fileName: String,
+    val fileSize: Long,
+    val expiresAtMs: Long,
+)
+
+/**
  * Host-side encrypted session after [HostHandshake] approval: handles the controller `hello`,
  * sends `session_info`, serves control/input traffic, forwards outbound JPEG video frames,
  * receives controller file transfers when a [HostFileReceiveSink] is configured and sends local
@@ -143,6 +155,7 @@ class HostSession(
     private val input: HostInputSink = object : HostInputSink {},
     private val clipboard: HostClipboardSink = object : HostClipboardSink {},
     private val fileReceiver: HostFileReceiveSink? = null,
+    private val onFileOffered: ((HostFileOfferRequest) -> Unit)? = null,
     private val audioSupported: Boolean = false,
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
@@ -157,6 +170,7 @@ class HostSession(
     private var clipboardAppliedAtNanos: Long = 0L
 
     private var incomingFile: IncomingFile? = null
+    private var pendingIncomingOffer: PendingIncomingOffer? = null
 
     private val clipboardFileGroups = mutableMapOf<String, IncomingClipboardGroup>()
     private val clipboardFileQueue = Channel<List<HostClipboardFile>>(Channel.CONFLATED)
@@ -743,6 +757,17 @@ class HostSession(
         val clipboardLast: Boolean = false,
     )
 
+    private class PendingIncomingOffer(
+        val transferId: UUID,
+        val safeName: String,
+        val size: Long,
+        val resumeKey: String?,
+        val clipboardGroup: String?,
+        val clipboardLast: Boolean,
+    ) {
+        var expiryJob: Job? = null
+    }
+
     private class IncomingClipboardGroup {
         val locations = mutableListOf<String>()
         var totalBytes: Long = 0L
@@ -927,12 +952,11 @@ class HostSession(
             sendFileError(transferId, "File transfer is disabled in view-only sessions.")
             return
         }
-        val receiver = fileReceiver
-        if (receiver == null) {
+        if (fileReceiver == null) {
             sendFileError(transferId, "File transfer is not available on this Android host.")
             return
         }
-        if (incomingFile != null) {
+        if (incomingFile != null || pendingIncomingOffer != null) {
             sendFileError(transferId, "Another file transfer is already in progress on the host.")
             return
         }
@@ -995,6 +1019,90 @@ class HostSession(
             }
         }
 
+        if (onFileOffered != null && clipboardGroup == null) {
+            val pending = PendingIncomingOffer(
+                transferId = transferId,
+                safeName = safeName,
+                size = size,
+                resumeKey = resumeKey,
+                clipboardGroup = null,
+                clipboardLast = false,
+            )
+            pendingIncomingOffer = pending
+            val request = HostFileOfferRequest(
+                transferId = transferId,
+                fileName = safeName,
+                fileSize = size,
+                expiresAtMs = System.currentTimeMillis() + FILE_OFFER_TIMEOUT_MS,
+            )
+            val timeoutScope = CoroutineScope(currentCoroutineContext())
+            pending.expiryJob = timeoutScope.launch {
+                delay(FILE_OFFER_TIMEOUT_MS)
+                declineIncomingOfferInternal(transferId, "The file offer timed out.")
+            }
+            try {
+                onFileOffered.invoke(request)
+            } catch (_: Exception) {
+                declineIncomingOfferInternal(transferId, "The host declined the file.")
+            }
+            return
+        }
+
+        acceptIncomingTransfer(
+            transferId = transferId,
+            safeName = safeName,
+            size = size,
+            resumeKey = resumeKey,
+            clipboardGroup = clipboardGroup,
+            clipboardLast = clipboardLast,
+        )
+    }
+
+    /**
+     * Accepts a pending controller file offer previously delivered to `onFileOffered`. Returns
+     * false when the offer is no longer pending (expired, declined, canceled or replaced).
+     */
+    suspend fun acceptIncomingFileOffer(transferId: UUID): Boolean {
+        val pending = pendingIncomingOffer?.takeIf { it.transferId == transferId } ?: return false
+        pendingIncomingOffer = null
+        pending.expiryJob?.cancel()
+        return acceptIncomingTransfer(
+            transferId = pending.transferId,
+            safeName = pending.safeName,
+            size = pending.size,
+            resumeKey = pending.resumeKey,
+            clipboardGroup = pending.clipboardGroup,
+            clipboardLast = pending.clipboardLast,
+        )
+    }
+
+    /** Declines a pending controller file offer and sends `file_error` with [reason]. */
+    suspend fun declineIncomingFileOffer(
+        transferId: UUID,
+        reason: String = "The file transfer was declined on the host.",
+    ): Boolean = declineIncomingOfferInternal(transferId, reason)
+
+    private suspend fun declineIncomingOfferInternal(transferId: UUID, reason: String): Boolean {
+        val pending = pendingIncomingOffer?.takeIf { it.transferId == transferId } ?: return false
+        pendingIncomingOffer = null
+        pending.expiryJob?.cancel()
+        pending.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+        sendFileError(transferId, reason)
+        return true
+    }
+
+    private suspend fun acceptIncomingTransfer(
+        transferId: UUID,
+        safeName: String,
+        size: Long,
+        resumeKey: String?,
+        clipboardGroup: String?,
+        clipboardLast: Boolean,
+    ): Boolean {
+        val receiver = fileReceiver ?: run {
+            sendFileError(transferId, "File transfer is not available on this Android host.")
+            return false
+        }
         val target = try {
             receiver.createReceiveTarget(safeName, resumeKey, size)
         } catch (_: Exception) {
@@ -1002,7 +1110,7 @@ class HostSession(
         }
         if (target == null) {
             sendFileError(transferId, "The host could not create the file in its receive folder.")
-            return
+            return false
         }
         val offset = target.resumeOffset
         if (offset < 0L || offset > size) {
@@ -1012,7 +1120,7 @@ class HostSession(
                 // ignored
             }
             sendFileError(transferId, "The host could not create the file in its receive folder.")
-            return
+            return false
         }
         val stream = try {
             target.open()
@@ -1023,7 +1131,7 @@ class HostSession(
                 // ignored
             }
             sendFileError(transferId, "The host could not create the file in its receive folder.")
-            return
+            return false
         }
         val displayName = target.fileName.ifBlank { safeName }
         incomingFile = IncomingFile(
@@ -1044,6 +1152,7 @@ class HostSession(
                 resumeOffset = offset,
             ),
         )
+        return true
     }
 
     private suspend fun handleFileChunk(chunk: FileChunkPacket) {
@@ -1121,6 +1230,13 @@ class HostSession(
 
     private suspend fun handleFileCancel(message: ControlMessage) {
         val transferId = parseTransferId(message.transferId) ?: return
+        val pending = pendingIncomingOffer
+        if (pending != null && pending.transferId == transferId) {
+            pendingIncomingOffer = null
+            pending.expiryJob?.cancel()
+            pending.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+            return
+        }
         val incoming = incomingFile ?: return
         if (incoming.transferId != transferId) {
             return
@@ -1174,6 +1290,9 @@ class HostSession(
     }
 
     private fun cleanupIncomingFile(preservePartial: Boolean) {
+        val pending = pendingIncomingOffer
+        pendingIncomingOffer = null
+        pending?.expiryJob?.cancel()
         val incoming = incomingFile
         incomingFile = null
         if (incoming == null) {
@@ -1369,5 +1488,6 @@ class HostSession(
         private const val CLIPBOARD_POLL_MS = 700L
         private const val RESPONSE_TIMEOUT_MS = 30_000L
         private const val PROGRESS_INTERVAL_NANOS = 100_000_000L
+        const val FILE_OFFER_TIMEOUT_MS = 60_000L
     }
 }
