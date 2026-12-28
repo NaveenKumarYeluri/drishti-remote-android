@@ -111,6 +111,7 @@ import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.StreamPreset
 import dev.drishti.remote.recording.RecordingUiState
 import dev.drishti.remote.ui.ChatTranscriptState
+import dev.drishti.remote.ui.DecodedFrame
 import dev.drishti.remote.ui.FailedFileSendUi
 import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
