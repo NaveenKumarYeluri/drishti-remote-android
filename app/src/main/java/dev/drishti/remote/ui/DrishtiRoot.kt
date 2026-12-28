@@ -39,7 +39,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.host.HostConsentUi
+import dev.drishti.remote.host.HostFileOfferUi
 import dev.drishti.remote.host.HostRuntime
 import dev.drishti.remote.ui.screens.ConnectScreen
 import dev.drishti.remote.ui.screens.HomeScreen
@@ -162,6 +164,7 @@ fun DrishtiRoot(
             }
         }
         HostConsentDialog(hostState.pendingConsent)
+        HostFileOfferDialog(hostState.pendingFileOffer)
     }
 }
 
@@ -207,6 +210,39 @@ private fun HostConsentDialog(consent: HostConsentUi?) {
         dismissButton = {
             TextButton(onClick = { HostRuntime.respondConsent(consent.id, false) }) {
                 Text("Deny")
+            }
+        },
+    )
+}
+
+@Composable
+private fun HostFileOfferDialog(offer: HostFileOfferUi?) {
+    if (offer == null) {
+        return
+    }
+    AlertDialog(
+        onDismissRequest = { HostRuntime.respondFileOffer(offer.id, false) },
+        title = { Text("Incoming file") },
+        text = {
+            Text(
+                buildString {
+                    append(offer.controllerName)
+                    append(" wants to send a file to this device.\n\n")
+                    append(offer.fileName)
+                    append("\n")
+                    append(SessionFormat.bytes(offer.fileSize))
+                    append("\n\nSave to Downloads/DrishtiRemote?")
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { HostRuntime.respondFileOffer(offer.id, true) }) {
+                Text("Accept")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { HostRuntime.respondFileOffer(offer.id, false) }) {
+                Text("Decline")
             }
         },
     )

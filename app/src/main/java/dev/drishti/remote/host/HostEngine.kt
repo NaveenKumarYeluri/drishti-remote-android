@@ -654,6 +654,7 @@ class HostEngine(
             rotateOneTimeCode()
             val display = capture?.displayInfo ?: defaultDisplayInfo()
             val sessionId = UUID.randomUUID().toString()
+            var sessionHolder: HostSession? = null
             val session = HostSession(
                 secure = secure,
                 controllerName = handshake.controllerName,
@@ -665,6 +666,26 @@ class HostEngine(
                 input = input,
                 clipboard = clipboard,
                 fileReceiver = fileReceiver,
+                onFileOffered = { request ->
+                    val activeSession = sessionHolder
+                    if (activeSession != null) {
+                        scope.launch {
+                            val accepted = HostRuntime.askFileOffer(
+                                controllerName = handshake.controllerName,
+                                request = request,
+                                timeoutMs = HostSession.FILE_OFFER_TIMEOUT_MS,
+                            )
+                            if (accepted) {
+                                activeSession.acceptIncomingFileOffer(request.transferId)
+                            } else {
+                                activeSession.declineIncomingFileOffer(
+                                    request.transferId,
+                                    "The file transfer was declined on the Android host.",
+                                )
+                            }
+                        }
+                    }
+                },
                 audioSupported = audioCapture?.isRunning == true,
                 onChat = { message ->
                     HostRuntime.appendChatMessage(
@@ -681,6 +702,7 @@ class HostEngine(
                     }
                 },
             )
+            sessionHolder = session
             val entry = ActiveSessionEntry(
                 session = session,
                 transportLabel = label,

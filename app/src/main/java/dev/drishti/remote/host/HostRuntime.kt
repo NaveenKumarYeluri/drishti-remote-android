@@ -2,6 +2,7 @@ package dev.drishti.remote.host
 
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.session.HostConsentRequest
+import dev.drishti.core.session.HostFileOfferRequest
 import dev.drishti.remote.data.HostRules
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -50,6 +51,16 @@ data class HostConsentUi(
     val expiresAtMs: Long,
 )
 
+/** Controller file offer waiting for the host user to accept or decline it. */
+data class HostFileOfferUi(
+    val id: String,
+    val transferId: UUID,
+    val controllerName: String,
+    val fileName: String,
+    val fileSize: Long,
+    val expiresAtMs: Long,
+)
+
 /** One line in a host session's ephemeral encrypted chat transcript. */
 data class HostChatMessageUi(
     val id: Long,
@@ -83,6 +94,7 @@ data class HostUiState(
     val localAddresses: List<String> = emptyList(),
     val activeSessions: List<HostActiveSessionUi> = emptyList(),
     val pendingConsent: HostConsentUi? = null,
+    val pendingFileOffer: HostFileOfferUi? = null,
     val statusMessage: String = "Hosting is stopped.",
     val errorMessage: String? = null,
     val streamSummary: String = "",
@@ -106,6 +118,9 @@ object HostRuntime {
 
     private val decisions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val consentLock = Any()
+    private val fileOfferLock = Any()
+    private var pendingFileOfferId: String? = null
+    private var fileOfferDecision: CompletableDeferred<Boolean>? = null
     private val chatLineIds = AtomicLong(0L)
 
     @Volatile
@@ -237,6 +252,7 @@ object HostRuntime {
 
     fun resetStopped(deviceId: String, hostName: String) {
         denyPendingConsent()
+        denyPendingFileOffer()
         openChatSessionId = null
         _state.update {
             HostUiState(
@@ -311,6 +327,74 @@ object HostRuntime {
         decisions.remove(id)?.complete(allow)
     }
 
+    /**
+     * Shows an incoming controller file offer and suspends until the user accepts/declines or
+     * [timeoutMs] elapses. Returns false on timeout, when hosting stops, or when another file
+     * offer is already pending. Only regular controller-to-host file offers use this prompt;
+     * clipboard copied-file batches still sync automatically.
+     */
+    suspend fun askFileOffer(
+        controllerName: String,
+        request: HostFileOfferRequest,
+        timeoutMs: Long,
+    ): Boolean {
+        val id = UUID.randomUUID().toString()
+        val deferred = CompletableDeferred<Boolean>()
+        synchronized(fileOfferLock) {
+            if (pendingFileOfferId != null) {
+                return false
+            }
+            pendingFileOfferId = id
+            fileOfferDecision = deferred
+        }
+        val expiresAt = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1L)
+        _state.update { current ->
+            if (!current.isRunning) {
+                current
+            } else {
+                current.copy(
+                    pendingFileOffer = HostFileOfferUi(
+                        id = id,
+                        transferId = request.transferId,
+                        controllerName = controllerName,
+                        fileName = request.fileName,
+                        fileSize = request.fileSize,
+                        expiresAtMs = expiresAt,
+                    ),
+                )
+            }
+        }
+        val result = try {
+            if (_state.value.isRunning && _state.value.pendingFileOffer?.id == id) {
+                withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) { deferred.await() } ?: false
+            } else {
+                false
+            }
+        } finally {
+            synchronized(fileOfferLock) {
+                if (pendingFileOfferId == id) {
+                    pendingFileOfferId = null
+                    fileOfferDecision = null
+                }
+            }
+            _state.update { current ->
+                if (current.pendingFileOffer?.id == id) {
+                    current.copy(pendingFileOffer = null)
+                } else {
+                    current
+                }
+            }
+        }
+        return result
+    }
+
+    fun respondFileOffer(id: String, accept: Boolean) {
+        val decision = synchronized(fileOfferLock) {
+            if (pendingFileOfferId == id) fileOfferDecision else null
+        }
+        decision?.complete(accept)
+    }
+
     private fun denyPendingConsent() {
         val pending = synchronized(consentLock) {
             val entries = decisions.entries.toList()
@@ -320,6 +404,19 @@ object HostRuntime {
         pending.forEach { (_, deferred) -> deferred.complete(false) }
         _state.update { current ->
             if (current.pendingConsent != null) current.copy(pendingConsent = null) else current
+        }
+    }
+
+    private fun denyPendingFileOffer() {
+        val decision = synchronized(fileOfferLock) {
+            val current = fileOfferDecision
+            pendingFileOfferId = null
+            fileOfferDecision = null
+            current
+        }
+        decision?.complete(false)
+        _state.update { current ->
+            if (current.pendingFileOffer != null) current.copy(pendingFileOffer = null) else current
         }
     }
 }

@@ -182,6 +182,11 @@ class AndroidHostService : Service() {
         notificationJob = serviceScope.launch {
             HostRuntime.state.collect { state ->
                 val text = when {
+                    state.pendingFileOffer != null && state.isRunning -> {
+                        val offer = state.pendingFileOffer
+                        "Incoming file from ${offer.controllerName} \u2014 open Drishti Remote to accept"
+                    }
+
                     state.pendingConsent != null && state.isRunning -> {
                         val consent = state.pendingConsent
                         "Connection request from ${consent.controllerName} \u2014 open Drishti Remote to approve"
