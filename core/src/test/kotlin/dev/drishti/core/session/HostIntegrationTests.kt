@@ -8,6 +8,9 @@ import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.FileTransferRules
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.transfer.FileTransferEngine
+import dev.drishti.core.transfer.FileTransferEvent
+import dev.drishti.core.transfer.FileTransferOutcome
+import dev.drishti.core.transfer.FileTransferProgress
 import dev.drishti.core.transfer.LocalFileReceiveTargets
 import dev.drishti.core.transfer.LocalFileSource
 import dev.drishti.core.transport.HostTcpServer
@@ -18,6 +21,8 @@ import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -27,6 +32,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -626,6 +632,130 @@ class HostIntegrationTests {
                 )
                 collector.cancel()
                 collectorScope.cancel()
+                session.disconnect()
+                withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
+            } finally {
+                viewOnlyFixture.close()
+            }
+        } finally {
+            receiveDir.deleteRecursively()
+            sourceDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hostSendsFileToControllerWithResumeDeclineCancelAndViewOnly(): Unit = runBlocking {
+        val receiveDir = Files.createTempDirectory("drishti-host-send-receive").toFile()
+        val sourceDir = Files.createTempDirectory("drishti-host-send-source").toFile()
+        try {
+            val fixture = startHost(
+                clipboardText = null,
+                fileReceiver = HostFileReceiveSink { _, _, _ -> null },
+            )
+            try {
+                val result = connect(fixture)
+                assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+                val session = assertNotNull(result.session)
+                val hostSession = withTimeout(5_000) { fixture.hostSession.await() }
+                assertTrue(session.info.supportsFileTransfer)
+
+                val targets = LocalFileReceiveTargets(receiveDir)
+                val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val engine = FileTransferEngine.forSession(
+                    session = session,
+                    createReceiveTarget = { name, resumeKey, expectedSize ->
+                        targets.create(name, resumeKey, expectedSize)
+                    },
+                    inspectResumeOffset = { resumeKey, expectedSize ->
+                        targets.inspectResumeOffset(resumeKey, expectedSize)
+                    },
+                    scope = engineScope,
+                    offerTimeoutMs = 5_000,
+                    responseTimeoutMs = 5_000,
+                )
+                val autoResponder = engineScope.launch {
+                    engine.events.collect { event ->
+                        if (event is FileTransferEvent.Offered) {
+                            if (event.offer.fileName == "decline.bin") {
+                                engine.declineOffer(event.offer.transferId)
+                            } else {
+                                engine.acceptOffer(event.offer.transferId)
+                            }
+                        }
+                    }
+                }
+                try {
+                    val payload = ByteArray(160 * 1024) { index -> ((index * 13) % 251).toByte() }
+                    val resumeKey = FileTransferRules.computeResumeKey(payload.inputStream())
+                    val partialDir = File(receiveDir, FileTransferRules.PARTIAL_DIRECTORY_NAME)
+                    partialDir.mkdirs()
+                    val partial = File(partialDir, "$resumeKey.part")
+                    partial.writeBytes(payload.copyOfRange(0, 64 * 1024))
+                    val file = File(sourceDir, "photo.jpg").apply { writeBytes(payload) }
+                    val progress = CopyOnWriteArrayList<FileTransferProgress>()
+                    val outcome = hostSession.sendFile(LocalFileSource(file)) { progress += it }
+                    assertTrue(outcome.success, outcome.errorMessage)
+                    assertEquals("photo.jpg", outcome.savedFileName)
+                    assertTrue(outcome.resumed)
+                    assertContentEquals(payload, File(receiveDir, "photo.jpg").readBytes())
+                    assertFalse(partial.exists())
+                    assertTrue(progress.any { it.preparing })
+                    assertTrue(progress.any { !it.preparing && it.bytesTransferred == payload.size.toLong() })
+
+                    val declinedFile = File(sourceDir, "decline.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+                    val declinedOutcome = hostSession.sendFile(LocalFileSource(declinedFile))
+                    assertFalse(declinedOutcome.success)
+                    assertTrue(
+                        declinedOutcome.errorMessage?.contains("declined", ignoreCase = true) == true,
+                        "Unexpected error: ${declinedOutcome.errorMessage}",
+                    )
+                    assertFalse(File(receiveDir, "decline.bin").exists())
+
+                    val cancelPayload = ByteArray(512 * 1024) { index -> ((index * 7) % 251).toByte() }
+                    val cancelFile = File(sourceDir, "cancel.bin").apply { writeBytes(cancelPayload) }
+                    val jobRef = AtomicReference<Job?>()
+                    val cancelRequested = AtomicBoolean(false)
+                    var cancelOutcome: FileTransferOutcome? = null
+                    val cancelJob = launch(Dispatchers.IO) {
+                        cancelOutcome = hostSession.sendFile(LocalFileSource(cancelFile)) { update ->
+                            if (!update.preparing && update.bytesTransferred > 0L) {
+                                val job = jobRef.get()
+                                if (job != null) job.cancel() else cancelRequested.set(true)
+                            }
+                        }
+                    }
+                    jobRef.set(cancelJob)
+                    if (cancelRequested.get()) {
+                        cancelJob.cancel()
+                    }
+                    cancelJob.join()
+                    assertTrue(cancelOutcome?.canceled == true, "Expected canceled outcome: $cancelOutcome")
+                    assertFalse(File(receiveDir, "cancel.bin").exists())
+                } finally {
+                    autoResponder.cancel()
+                    engine.close()
+                    engineScope.cancel()
+                }
+
+                session.disconnect()
+                withTimeout(5_000) { fixture.hostEnd.await() }
+            } finally {
+                fixture.close()
+            }
+
+            val viewOnlyFixture = startHost(
+                clipboardText = null,
+                fileReceiver = HostFileReceiveSink { _, _, _ -> null },
+            )
+            try {
+                val result = connect(viewOnlyFixture, viewOnly = true)
+                assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+                val hostSession = withTimeout(5_000) { viewOnlyFixture.hostSession.await() }
+                val blocked = File(sourceDir, "blocked.txt").apply { writeText("x") }
+                val outcome = hostSession.sendFile(LocalFileSource(blocked))
+                assertFalse(outcome.success)
+                assertEquals("File transfer is disabled in view-only sessions.", outcome.errorMessage)
+                val session = assertNotNull(result.session)
                 session.disconnect()
                 withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
             } finally {

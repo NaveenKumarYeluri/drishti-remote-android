@@ -9,21 +9,33 @@ import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.FileChunkPacket
 import dev.drishti.core.protocol.FileTransferRules
 import dev.drishti.core.protocol.SessionPacket
+import dev.drishti.core.transfer.FileTransferCanceledException
+import dev.drishti.core.transfer.FileTransferDirection
+import dev.drishti.core.transfer.FileTransferOutcome
+import dev.drishti.core.transfer.FileTransferProgress
+import dev.drishti.core.transfer.FileTransferSource
 import dev.drishti.core.transfer.FileTransferTarget
 import dev.drishti.core.transport.TransportKind
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Stream settings requested by the active controller via `set_stream`. */
 data class HostStreamConfig(
@@ -94,10 +106,11 @@ data class HostSessionEnd(val reason: String, val durationMs: Long)
 
 /**
  * Host-side encrypted session after [HostHandshake] approval: handles the controller `hello`,
- * sends `session_info`, serves control/input traffic, forwards outbound JPEG video frames and
- * receives controller file transfers when a [HostFileReceiveSink] is configured. Plain-text and
- * PNG image host clipboard sync is supported when not view-only; copied-file clipboard batches,
- * host-initiated file sends and host audio are not offered by the Android host yet.
+ * sends `session_info`, serves control/input traffic, forwards outbound JPEG video frames,
+ * receives controller file transfers when a [HostFileReceiveSink] is configured and sends local
+ * files to the controller via [sendFile]. Plain-text and PNG image host clipboard sync is supported
+ * when not view-only; copied-file clipboard batches and host audio are not offered by the Android
+ * host yet.
  */
 class HostSession(
     private val secure: SecureSession,
@@ -123,6 +136,9 @@ class HostSession(
     private var clipboardAppliedAtNanos: Long = 0L
 
     private var incomingFile: IncomingFile? = null
+
+    private val outgoingLock = Any()
+    private var outgoingFile: OutgoingFile? = null
 
     private val _streamConfig = MutableStateFlow(HostStreamConfig())
     val streamConfig: StateFlow<HostStreamConfig> = _streamConfig.asStateFlow()
@@ -241,6 +257,221 @@ class HostSession(
         )
     }
 
+    /**
+     * Sends one local file to the connected controller through the standard `host_file_*` flow
+     * (`host_file_start` -> `host_file_accept` -> chunks -> `host_file_complete` ->
+     * `host_file_done`). Only one outgoing transfer is allowed at a time. Cancelling the calling
+     * coroutine sends `host_file_cancel` and returns a canceled [FileTransferOutcome].
+     */
+    suspend fun sendFile(
+        source: FileTransferSource,
+        onProgress: ((FileTransferProgress) -> Unit)? = null,
+    ): FileTransferOutcome {
+        if (viewOnly) {
+            return FileTransferOutcome.fail("File transfer is disabled in view-only sessions.")
+        }
+        if (closed.get()) {
+            return FileTransferOutcome.fail("The session is not connected.")
+        }
+        val safeName = FileTransferRules.sanitizeFileName(source.fileName)
+        if (safeName.isEmpty()) {
+            return FileTransferOutcome.fail("The file name is not valid.")
+        }
+        val size = try {
+            source.fileSize
+        } catch (_: Exception) {
+            -1L
+        }
+        if (size < 0L) {
+            return FileTransferOutcome.fail("Could not determine the file size.")
+        }
+        if (size > FileTransferRules.MAX_FILE_SIZE) {
+            return FileTransferOutcome.fail("Files larger than 2 GB are not supported.")
+        }
+        val state = OutgoingFile(UUID.randomUUID(), safeName, size)
+        val busy = synchronized(outgoingLock) {
+            if (outgoingFile != null) {
+                true
+            } else {
+                outgoingFile = state
+                false
+            }
+        }
+        if (busy) {
+            return FileTransferOutcome.fail("Another file transfer is already in progress.")
+        }
+        var started = false
+        val job = currentCoroutineContext()[Job]
+        try {
+            currentCoroutineContext().ensureActive()
+            reportOutgoingPreparing(state, 0L, onProgress)
+            val resumeKey = try {
+                source.computeResumeKeyWithProgress(
+                    onProgress = { hashed, _ -> reportOutgoingPreparing(state, hashed, onProgress) },
+                    isCanceled = {
+                        state.errorMessage != null || closed.get() || job?.isActive != true
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: FileTransferCanceledException) {
+                throw CancellationException("The transfer was canceled.")
+            } catch (_: Exception) {
+                return FileTransferOutcome.fail("Could not read the file.")
+            }
+            currentCoroutineContext().ensureActive()
+            try {
+                sendControl(
+                    ControlMessage(
+                        type = ControlTypes.HOST_FILE_START,
+                        transferId = state.id.toString(),
+                        fileName = state.fileName,
+                        fileSize = state.size,
+                        resumeKey = resumeKey,
+                    ),
+                )
+            } catch (_: Exception) {
+                return FileTransferOutcome.fail("The connection was lost.")
+            }
+            started = true
+
+            val accept = withTimeoutOrNull(RESPONSE_TIMEOUT_MS) { state.accepted.await() }
+                ?: return failOutgoingFile(state, "The remote PC did not respond to the file offer.", sendCancel = true)
+            if (accept.error != null) {
+                return FileTransferOutcome.fail(accept.error)
+            }
+            val displayName = accept.fileName?.takeIf { it.isNotBlank() } ?: state.fileName
+            state.acceptedName = displayName
+            val resumeOffset = accept.resumeOffset
+            if (resumeOffset < 0L || resumeOffset > state.size) {
+                return failOutgoingFile(state, "The remote PC sent an invalid resume position.", sendCancel = true)
+            }
+            state.resumed = resumeOffset > 0L
+
+            val startProgress = FileTransferProgress(
+                transferId = state.id,
+                direction = FileTransferDirection.Send,
+                fileName = displayName,
+                bytesTransferred = resumeOffset,
+                totalBytes = state.size,
+                resumed = state.resumed,
+            )
+            onProgress?.invoke(startProgress)
+
+            val input = try {
+                source.open()
+            } catch (_: Exception) {
+                return failOutgoingFile(state, "Could not read the file.", sendCancel = true)
+            }
+            var offset = resumeOffset
+            var lastReportNanos = System.nanoTime()
+            input.use { stream ->
+                if (resumeOffset > 0L) {
+                    try {
+                        skipFully(stream, resumeOffset)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        return failOutgoingFile(state, "Could not read the file.", sendCancel = true)
+                    }
+                }
+                val buffer = ByteArray(FileTransferRules.CHUNK_SIZE)
+                while (offset < state.size) {
+                    currentCoroutineContext().ensureActive()
+                    state.errorMessage?.let { error ->
+                        return FileTransferOutcome.fail(error)
+                    }
+                    val toRead = minOf(buffer.size.toLong(), state.size - offset).toInt()
+                    val read = try {
+                        stream.read(buffer, 0, toRead)
+                    } catch (_: Exception) {
+                        return failOutgoingFile(state, "Could not read the file.", sendCancel = true)
+                    }
+                    if (read <= 0) {
+                        return failOutgoingFile(state, "The file changed during the transfer.", sendCancel = true)
+                    }
+                    try {
+                        secure.sendFileChunk(
+                            FileChunkPacket(
+                                transferId = state.id,
+                                offset = offset,
+                                data = buffer.copyOf(read),
+                            ),
+                        )
+                    } catch (_: Exception) {
+                        return FileTransferOutcome.fail("The connection was lost.")
+                    }
+                    offset += read
+                    val now = System.nanoTime()
+                    if (offset >= state.size || now - lastReportNanos >= PROGRESS_INTERVAL_NANOS) {
+                        lastReportNanos = now
+                        onProgress?.invoke(
+                            FileTransferProgress(
+                                transferId = state.id,
+                                direction = FileTransferDirection.Send,
+                                fileName = displayName,
+                                bytesTransferred = offset,
+                                totalBytes = state.size,
+                                resumed = state.resumed,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            state.errorMessage?.let { error ->
+                return FileTransferOutcome.fail(error)
+            }
+            currentCoroutineContext().ensureActive()
+            try {
+                sendControl(
+                    ControlMessage(
+                        type = ControlTypes.HOST_FILE_COMPLETE,
+                        transferId = state.id.toString(),
+                        fileSize = state.size,
+                    ),
+                )
+            } catch (_: Exception) {
+                return FileTransferOutcome.fail("The connection was lost.")
+            }
+
+            val done = withTimeoutOrNull(RESPONSE_TIMEOUT_MS) { state.finished.await() }
+                ?: return failOutgoingFile(state, "The remote PC did not confirm the transfer.", sendCancel = true)
+            if (done.error != null) {
+                return FileTransferOutcome.fail(done.error)
+            }
+            val savedName = done.fileName?.takeIf { it.isNotBlank() } ?: displayName
+            onProgress?.invoke(
+                FileTransferProgress(
+                    transferId = state.id,
+                    direction = FileTransferDirection.Send,
+                    fileName = savedName,
+                    bytesTransferred = state.size,
+                    totalBytes = state.size,
+                    resumed = state.resumed,
+                ),
+            )
+            return FileTransferOutcome.ok(savedName, resumed = state.resumed)
+        } catch (e: CancellationException) {
+            val message = state.errorMessage
+            if (message != null) {
+                return FileTransferOutcome.fail(message)
+            }
+            if (started && !closed.get()) {
+                withContext(NonCancellable) {
+                    sendHostFileCancel(state.id)
+                }
+            }
+            return FileTransferOutcome.canceled()
+        } finally {
+            synchronized(outgoingLock) {
+                if (outgoingFile === state) {
+                    outgoingFile = null
+                }
+            }
+        }
+    }
+
     /** Aborts the session immediately. */
     fun abort() {
         if (closed.compareAndSet(false, true)) {
@@ -357,6 +588,12 @@ class HostSession(
 
             ControlTypes.FILE_CANCEL -> handleFileCancel(message)
 
+            ControlTypes.HOST_FILE_ACCEPT,
+            ControlTypes.HOST_FILE_REJECT,
+            ControlTypes.HOST_FILE_DONE,
+            ControlTypes.HOST_FILE_ERROR,
+            -> handleHostFileResponse(message)
+
             ControlTypes.DISCONNECT -> {
                 try {
                     secure.closeGracefully("disconnect")
@@ -379,6 +616,156 @@ class HostSession(
         val stream: OutputStream,
         var received: Long,
     )
+
+    private class OutgoingFile(
+        val id: UUID,
+        val fileName: String,
+        val size: Long,
+    ) {
+        val accepted = CompletableDeferred<OutgoingAccepted>()
+        val finished = CompletableDeferred<OutgoingFinished>()
+
+        @Volatile
+        var errorMessage: String? = null
+
+        @Volatile
+        var acceptedName: String? = null
+
+        @Volatile
+        var resumed: Boolean = false
+
+        @Volatile
+        var lastPreparingBytes: Long = -1L
+    }
+
+    private data class OutgoingAccepted(
+        val fileName: String?,
+        val error: String?,
+        val resumeOffset: Long,
+    )
+
+    private data class OutgoingFinished(val fileName: String?, val error: String?)
+
+    private fun reportOutgoingPreparing(
+        state: OutgoingFile,
+        hashedBytes: Long,
+        onProgress: ((FileTransferProgress) -> Unit)?,
+    ) {
+        val total = state.size.coerceAtLeast(0L)
+        val hashed = hashedBytes.coerceIn(0L, total)
+        if (state.lastPreparingBytes == hashed) {
+            return
+        }
+        state.lastPreparingBytes = hashed
+        onProgress?.invoke(
+            FileTransferProgress(
+                transferId = state.id,
+                direction = FileTransferDirection.Send,
+                fileName = state.fileName,
+                bytesTransferred = hashed,
+                totalBytes = total,
+                preparing = true,
+            ),
+        )
+    }
+
+    private fun handleHostFileResponse(message: ControlMessage) {
+        val transferId = parseTransferId(message.transferId) ?: return
+        val state = synchronized(outgoingLock) {
+            outgoingFile?.takeIf { it.id == transferId }
+        } ?: return
+        when (message.type) {
+            ControlTypes.HOST_FILE_ACCEPT -> {
+                state.accepted.complete(
+                    OutgoingAccepted(
+                        fileName = message.fileName,
+                        error = null,
+                        resumeOffset = message.resumeOffset ?: 0L,
+                    ),
+                )
+            }
+
+            ControlTypes.HOST_FILE_REJECT -> {
+                val error = message.message?.takeIf { it.isNotBlank() }
+                    ?: "The remote PC declined the file."
+                state.errorMessage = error
+                state.accepted.complete(OutgoingAccepted(null, error, 0L))
+                state.finished.complete(OutgoingFinished(null, error))
+            }
+
+            ControlTypes.HOST_FILE_DONE -> {
+                state.finished.complete(OutgoingFinished(message.fileName, null))
+            }
+
+            ControlTypes.HOST_FILE_ERROR -> {
+                val error = message.message?.takeIf { it.isNotBlank() }
+                    ?: "The remote PC could not receive the file."
+                state.errorMessage = error
+                state.accepted.complete(OutgoingAccepted(null, error, 0L))
+                state.finished.complete(OutgoingFinished(null, error))
+            }
+        }
+    }
+
+    private suspend fun failOutgoingFile(
+        state: OutgoingFile,
+        message: String,
+        sendCancel: Boolean,
+    ): FileTransferOutcome {
+        if (sendCancel && !closed.get()) {
+            sendHostFileCancel(state.id)
+        }
+        return FileTransferOutcome.fail(message)
+    }
+
+    private suspend fun sendHostFileCancel(transferId: UUID) {
+        try {
+            withTimeoutOrNull(2_000L) {
+                sendControl(
+                    ControlMessage(
+                        type = ControlTypes.HOST_FILE_CANCEL,
+                        transferId = transferId.toString(),
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort; the session may already be closed.
+        }
+    }
+
+    private fun failOutgoingOnClose() {
+        val state = synchronized(outgoingLock) { outgoingFile } ?: return
+        val error = "The connection was lost."
+        if (state.errorMessage == null) {
+            state.errorMessage = error
+        }
+        state.accepted.complete(OutgoingAccepted(null, error, 0L))
+        state.finished.complete(OutgoingFinished(null, error))
+    }
+
+    private suspend fun skipFully(stream: InputStream, bytes: Long) {
+        var remaining = bytes
+        val buffer = ByteArray(FileTransferRules.CHUNK_SIZE)
+        while (remaining > 0L) {
+            currentCoroutineContext().ensureActive()
+            val skipped = try {
+                stream.skip(remaining)
+            } catch (_: Exception) {
+                0L
+            }
+            if (skipped > 0L) {
+                remaining -= skipped
+                continue
+            }
+            val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read <= 0) {
+                throw IOException("The file ended before the resume position.")
+            }
+            remaining -= read
+        }
+    }
 
     private data class ClipboardSnapshot(
         val signature: String,
@@ -719,6 +1106,7 @@ class HostSession(
 
     private fun finish(reason: String): HostSessionEnd {
         cleanupIncomingFile(preservePartial = true)
+        failOutgoingOnClose()
         if (closed.compareAndSet(false, true)) {
             try {
                 secure.dispose()
@@ -733,5 +1121,7 @@ class HostSession(
     companion object {
         const val MAX_CLIPBOARD_CHARS = 1024 * 1024
         private const val CLIPBOARD_POLL_MS = 700L
+        private const val RESPONSE_TIMEOUT_MS = 30_000L
+        private const val PROGRESS_INTERVAL_NANOS = 100_000_000L
     }
 }
