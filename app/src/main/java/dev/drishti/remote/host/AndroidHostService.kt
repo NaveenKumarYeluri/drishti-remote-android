@@ -77,6 +77,18 @@ class AndroidHostService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_PAUSE_RESUME_FILE -> {
+                engine?.toggleFileSendPause()
+                return START_NOT_STICKY
+            }
+            ACTION_RETRY_FILE -> {
+                engine?.retryFileSend()
+                return START_NOT_STICKY
+            }
+            ACTION_DISMISS_FAILED_FILE -> {
+                engine?.dismissFailedFileSend()
+                return START_NOT_STICKY
+            }
             ACTION_SEND_CHAT -> {
                 val activeEngine = engine
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
@@ -332,6 +344,9 @@ class AndroidHostService : Service() {
         const val ACTION_STOP = "dev.drishti.remote.action.HOST_STOP"
         const val ACTION_SEND_FILE = "dev.drishti.remote.action.HOST_SEND_FILE"
         const val ACTION_CANCEL_FILE = "dev.drishti.remote.action.HOST_CANCEL_FILE"
+        const val ACTION_PAUSE_RESUME_FILE = "dev.drishti.remote.action.HOST_PAUSE_RESUME_FILE"
+        const val ACTION_RETRY_FILE = "dev.drishti.remote.action.HOST_RETRY_FILE"
+        const val ACTION_DISMISS_FAILED_FILE = "dev.drishti.remote.action.HOST_DISMISS_FAILED_FILE"
         const val ACTION_SEND_CHAT = "dev.drishti.remote.action.HOST_SEND_CHAT"
         const val EXTRA_RESULT_CODE = "host_result_code"
         const val EXTRA_RESULT_DATA = "host_result_data"
@@ -410,6 +425,45 @@ class AndroidHostService : Service() {
                     action = ACTION_CANCEL_FILE
                 }
                 context.startService(intent)
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Pauses or resumes the active outgoing host file transfer. */
+        fun toggleFileSendPause(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, AndroidHostService::class.java).apply {
+                        action = ACTION_PAUSE_RESUME_FILE
+                    },
+                )
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Retries the most recent failed/canceled outgoing host file transfer. */
+        fun retryFileSend(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, AndroidHostService::class.java).apply {
+                        action = ACTION_RETRY_FILE
+                    },
+                )
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Dismisses the failed host file-send retry card. */
+        fun dismissFailedFileSend(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, AndroidHostService::class.java).apply {
+                        action = ACTION_DISMISS_FAILED_FILE
+                    },
+                )
             } catch (_: Exception) {
                 // Best effort.
             }

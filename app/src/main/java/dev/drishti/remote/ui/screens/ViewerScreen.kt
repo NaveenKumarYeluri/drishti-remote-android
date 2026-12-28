@@ -106,6 +106,7 @@ import dev.drishti.remote.data.StreamDefaults
 import dev.drishti.remote.data.StreamPreset
 import dev.drishti.remote.recording.RecordingUiState
 import dev.drishti.remote.ui.ChatTranscriptState
+import dev.drishti.remote.ui.FailedFileSendUi
 import dev.drishti.remote.ui.SessionUiState
 import dev.drishti.remote.ui.SessionViewModel
 import dev.drishti.remote.ui.SettingsViewModel
@@ -156,6 +157,7 @@ fun ViewerScreen(
     }
     val clipboardSync = remember { ClipboardSyncState() }
     val activeTransfers by sessionViewModel.activeTransfers.collectAsStateWithLifecycle()
+    val failedSend by sessionViewModel.failedSend.collectAsStateWithLifecycle()
     val pendingOffer by sessionViewModel.pendingOffer.collectAsStateWithLifecycle()
     val recordingState by sessionViewModel.recordingState.collectAsStateWithLifecycle()
     val audioState by sessionViewModel.audioState.collectAsStateWithLifecycle()
@@ -612,12 +614,16 @@ fun ViewerScreen(
                         )
                     },
                     activeTransfers = activeTransfers,
+                    failedSend = failedSend,
                     pendingOffer = pendingOffer,
                     onAcceptOffer = { transferId -> acceptOfferWithPermissions(transferId) },
                     onDeclineOffer = sessionViewModel::declineTransferOffer,
                     onSendFiles = { launchFilePicker() },
                     onCancelSend = sessionViewModel::cancelSendTransfer,
                     onCancelReceive = sessionViewModel::cancelReceiveTransfer,
+                    onTogglePauseSend = sessionViewModel::toggleSendPause,
+                    onRetryFailedSend = sessionViewModel::retryFailedSend,
+                    onDismissFailedSend = sessionViewModel::dismissFailedSend,
                     chat = chat,
                     chatError = chatError,
                     onSendChat = sessionViewModel::sendChat,
@@ -702,12 +708,16 @@ private fun ConnectedOverlay(
     onApplyPreset: (StreamPreset) -> Unit,
     onRightClick: () -> Unit,
     activeTransfers: List<FileTransferProgress>,
+    failedSend: FailedFileSendUi?,
     pendingOffer: FileTransferOffer?,
     onAcceptOffer: (UUID) -> Unit,
     onDeclineOffer: (UUID) -> Unit,
     onSendFiles: () -> Unit,
     onCancelSend: () -> Unit,
     onCancelReceive: () -> Unit,
+    onTogglePauseSend: () -> Unit,
+    onRetryFailedSend: () -> Unit,
+    onDismissFailedSend: () -> Unit,
     chat: ChatTranscriptState,
     chatError: String?,
     onSendChat: (String) -> Unit,
@@ -841,16 +851,31 @@ private fun ConnectedOverlay(
             }
         }
 
-        if (activeTransfers.isNotEmpty()) {
-            TransferProgressCard(
-                transfers = activeTransfers,
-                onCancelSend = onCancelSend,
-                onCancelReceive = onCancelReceive,
+        if (activeTransfers.isNotEmpty() || failedSend != null) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 64.dp)
                     .consumeTouches(),
-            )
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (activeTransfers.isNotEmpty()) {
+                    TransferProgressCard(
+                        transfers = activeTransfers,
+                        onCancelSend = onCancelSend,
+                        onCancelReceive = onCancelReceive,
+                        onTogglePauseSend = onTogglePauseSend,
+                    )
+                }
+                if (failedSend != null) {
+                    FailedSendCard(
+                        failed = failedSend,
+                        onRetry = onRetryFailedSend,
+                        onDismiss = onDismissFailedSend,
+                    )
+                }
+            }
         }
 
         if (!hasFrame) {
@@ -986,6 +1011,7 @@ private fun TransferProgressCard(
     transfers: List<FileTransferProgress>,
     onCancelSend: () -> Unit,
     onCancelReceive: () -> Unit,
+    onTogglePauseSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -1002,6 +1028,7 @@ private fun TransferProgressCard(
             transfers.forEach { transfer ->
                 val sending = transfer.direction == FileTransferDirection.Send
                 val verb = when {
+                    transfer.paused -> "Paused"
                     transfer.preparing -> "Preparing"
                     transfer.finalizing -> "Finishing"
                     transfer.resumed -> "Resuming"
@@ -1029,6 +1056,20 @@ private fun TransferProgressCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (sending && !transfer.preparing && !transfer.finalizing) {
+                            TextButton(
+                                onClick = onTogglePauseSend,
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (transfer.paused) {
+                                        "Resume sending ${transfer.fileName}"
+                                    } else {
+                                        "Pause sending ${transfer.fileName}"
+                                    }
+                                },
+                            ) {
+                                Text(if (transfer.paused) "Resume" else "Pause")
+                            }
+                        }
                         TextButton(
                             onClick = {
                                 if (sending) onCancelSend() else onCancelReceive()
@@ -1050,6 +1091,49 @@ private fun TransferProgressCard(
                         progress = { transfer.percent / 100f },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FailedSendCard(
+    failed: FailedFileSendUi,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.widthIn(max = 420.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "File not sent: ${failed.fileName}",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = failed.message,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onRetry) {
+                    Text("Retry")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Dismiss")
                 }
             }
         }

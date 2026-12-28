@@ -119,6 +119,15 @@ class HostEngine(
 
     private val fileSendLock = Any()
     private var fileSendJob: Job? = null
+    private var activeFileSendSession: HostSession? = null
+    private var lastFailedFileSend: PendingFileRetry? = null
+
+    private data class PendingFileRetry(
+        val sessionId: String,
+        val controllerName: String,
+        val fileName: String,
+        val uri: Uri,
+    )
 
     val isRunning: Boolean
         get() = running
@@ -152,6 +161,7 @@ class HostEngine(
             return
         }
         val source = ContentUriFileSource(appContext, uri)
+        activeFileSendSession = entry.session
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val selfJob = currentCoroutineContext()[Job]
             try {
@@ -161,9 +171,11 @@ class HostEngine(
                 } catch (_: Exception) {
                     fallbackName
                 }
+                lastFailedFileSend = null
                 updateHostState {
                     it.copy(
                         fileSendNotice = null,
+                        failedFileSend = null,
                         activeFileSend = HostFileSendUi(
                             sessionId = sessionId,
                             controllerName = entry.session.controllerName,
@@ -190,6 +202,7 @@ class HostEngine(
                                     totalBytes = progress.totalBytes,
                                     preparing = progress.preparing,
                                     resumed = progress.resumed,
+                                    paused = false,
                                 ),
                             )
                         }
@@ -211,15 +224,40 @@ class HostEngine(
                     else -> "Could not send $fileName: " +
                         (outcome.errorMessage ?: "The connection was lost.")
                 }
+                if (!outcome.success) {
+                    lastFailedFileSend = PendingFileRetry(
+                        sessionId = sessionId,
+                        controllerName = entry.session.controllerName,
+                        fileName = fileName,
+                        uri = uri,
+                    )
+                }
                 AppLog.info(
                     "Host",
                     "Outgoing file transfer ended (success=${outcome.success}, canceled=${outcome.canceled}, resumed=${outcome.resumed}).",
                 )
-                updateHostState { it.copy(activeFileSend = null, fileSendNotice = notice) }
+                updateHostState { state ->
+                    state.copy(
+                        activeFileSend = null,
+                        fileSendNotice = notice,
+                        failedFileSend = if (outcome.success) {
+                            null
+                        } else {
+                            HostFailedFileSendUi(
+                                sessionId = sessionId,
+                                controllerName = entry.session.controllerName,
+                                fileName = fileName,
+                                message = outcome.errorMessage?.takeIf { it.isNotBlank() }
+                                    ?: if (outcome.canceled) "Transfer canceled." else "The file was not sent.",
+                            )
+                        },
+                    )
+                }
             } finally {
                 synchronized(fileSendLock) {
                     if (fileSendJob === selfJob) {
                         fileSendJob = null
+                        activeFileSendSession = null
                     }
                 }
             }
@@ -239,6 +277,57 @@ class HostEngine(
     fun cancelFileSend() {
         val job = synchronized(fileSendLock) { fileSendJob }
         job?.cancel()
+    }
+
+    /** Pauses or resumes the active outgoing host file transfer between chunks. */
+    fun toggleFileSendPause() {
+        val session = synchronized(fileSendLock) { activeFileSendSession } ?: return
+        val active = HostRuntime.state.value.activeFileSend ?: return
+        if (active.paused) {
+            session.resumeOutgoingFile()
+            updateHostState { state ->
+                val current = state.activeFileSend
+                if (current == null || current.sessionId != active.sessionId) {
+                    state
+                } else {
+                    state.copy(activeFileSend = current.copy(paused = false))
+                }
+            }
+        } else {
+            if (!session.pauseOutgoingFile()) {
+                return
+            }
+            updateHostState { state ->
+                val current = state.activeFileSend
+                if (current == null || current.sessionId != active.sessionId) {
+                    state
+                } else {
+                    state.copy(activeFileSend = current.copy(paused = true))
+                }
+            }
+        }
+    }
+
+    /** Retries the most recent failed/canceled host-to-controller file send. */
+    fun retryFileSend() {
+        val retry = lastFailedFileSend ?: return
+        if (sessions[retry.sessionId] == null) {
+            lastFailedFileSend = null
+            updateHostState {
+                it.copy(
+                    failedFileSend = null,
+                    fileSendNotice = "The controller session is no longer active.",
+                )
+            }
+            return
+        }
+        sendFile(retry.sessionId, retry.uri)
+    }
+
+    /** Dismisses the failed/canceled host file-send retry card. */
+    fun dismissFailedFileSend() {
+        lastFailedFileSend = null
+        updateHostState { it.copy(failedFileSend = null) }
     }
 
     /**
@@ -905,8 +994,10 @@ class HostEngine(
         val sendJob = synchronized(fileSendLock) {
             val active = fileSendJob
             fileSendJob = null
+            activeFileSendSession = null
             active
         }
+        lastFailedFileSend = null
         sendJob?.cancel()
         relayJob?.cancel()
         relayJob = null

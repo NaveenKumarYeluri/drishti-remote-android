@@ -32,6 +32,7 @@ data class HostFileSendUi(
     val totalBytes: Long,
     val preparing: Boolean = false,
     val resumed: Boolean = false,
+    val paused: Boolean = false,
 ) {
     val percent: Int
         get() = if (totalBytes <= 0L) {
@@ -40,6 +41,14 @@ data class HostFileSendUi(
             ((sentBytes.coerceAtLeast(0L) * 100L) / totalBytes).coerceIn(0L, 100L).toInt()
         }
 }
+
+/** Failed or canceled host-to-controller file send retained for quick retry. */
+data class HostFailedFileSendUi(
+    val sessionId: String,
+    val controllerName: String,
+    val fileName: String,
+    val message: String,
+)
 
 /** Pending controller consent prompt shown while the host is waiting for Allow/Deny. */
 data class HostConsentUi(
@@ -99,6 +108,7 @@ data class HostUiState(
     val errorMessage: String? = null,
     val streamSummary: String = "",
     val activeFileSend: HostFileSendUi? = null,
+    val failedFileSend: HostFailedFileSendUi? = null,
     val fileSendNotice: String? = null,
     val audioSharing: Boolean = false,
     val chatThreads: Map<String, HostChatThreadUi> = emptyMap(),

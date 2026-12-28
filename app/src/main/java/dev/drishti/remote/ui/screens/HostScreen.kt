@@ -57,6 +57,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.remote.data.HostRules
+import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.host.AndroidHostService
 import dev.drishti.remote.host.HostAccessibilityService
 import dev.drishti.remote.host.HostChatThreadUi
@@ -330,26 +331,71 @@ fun HostScreen(
                             if (activeSend != null) {
                                 val progressText = when {
                                     activeSend.totalBytes <= 0L ->
-                                        if (activeSend.preparing) {
+                                        if (activeSend.paused) {
+                                            "Paused ${activeSend.fileName}"
+                                        } else if (activeSend.preparing) {
                                             "Preparing ${activeSend.fileName}\u2026"
                                         } else {
                                             "Sending ${activeSend.fileName}\u2026"
                                         }
 
                                     activeSend.preparing ->
-                                        "Preparing ${activeSend.fileName}\u2026 ${activeSend.percent}%"
+                                        "Preparing ${activeSend.fileName}\u2026 ${activeSend.percent}% \u2022 " +
+                                            "${SessionFormat.bytes(activeSend.sentBytes)} / " +
+                                            SessionFormat.bytes(activeSend.totalBytes)
 
                                     else -> buildString {
-                                        append("Sending ${activeSend.fileName} \u2022 ${activeSend.percent}%")
-                                        if (activeSend.resumed) append(" \u2022 resumed")
+                                        append(if (activeSend.paused) "Paused" else if (activeSend.resumed) "Resuming" else "Sending")
+                                        append(" ${activeSend.fileName} \u2022 ${activeSend.percent}% \u2022 ")
+                                        append(SessionFormat.bytes(activeSend.sentBytes))
+                                        append(" / ")
+                                        append(SessionFormat.bytes(activeSend.totalBytes))
                                     }
                                 }
                                 InfoRow(label = "SENDING FILE", value = progressText)
-                                OutlinedButton(
-                                    onClick = { AndroidHostService.cancelFileSend(context) },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text("Cancel file send")
+                                    if (!activeSend.preparing) {
+                                        OutlinedButton(
+                                            onClick = { AndroidHostService.toggleFileSendPause(context) },
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text(if (activeSend.paused) "Resume" else "Pause")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { AndroidHostService.cancelFileSend(context) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            }
+                            val failedSend = hostState.failedFileSend
+                            if (failedSend != null) {
+                                Text(
+                                    text = "File not sent: ${failedSend.fileName}\n${failedSend.message}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = { AndroidHostService.retryFileSend(context) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { AndroidHostService.dismissFailedFileSend(context) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Dismiss")
+                                    }
                                 }
                             }
                             val sendNotice = hostState.fileSendNotice

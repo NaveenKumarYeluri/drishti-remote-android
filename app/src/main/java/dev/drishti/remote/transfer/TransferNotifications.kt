@@ -17,6 +17,7 @@ import dev.drishti.core.transfer.FileTransferDirection
 import dev.drishti.core.transfer.FileTransferProgress
 import dev.drishti.remote.MainActivity
 import dev.drishti.remote.R
+import dev.drishti.remote.data.SessionFormat
 
 /** Ongoing progress notification for active file transfers, with a Cancel action. */
 object TransferNotifications {
@@ -42,6 +43,7 @@ object TransferNotifications {
 
         val primary = active.first()
         val title = when {
+            primary.paused -> "Sending paused"
             primary.preparing -> "Preparing to send"
             primary.finalizing -> "Finishing download"
             primary.direction == FileTransferDirection.Send -> "Sending to PC"
@@ -71,10 +73,12 @@ object TransferNotifications {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val progressBytes = "${SessionFormat.bytes(primary.bytesTransferred)} / " +
+            SessionFormat.bytes(primary.totalBytes)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_transfer)
             .setContentTitle(title)
-            .setContentText("${primary.percent}%  \u2022  $detail")
+            .setContentText("${primary.percent}%  \u2022  $progressBytes  \u2022  $detail")
             .setProgress(100, primary.percent, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

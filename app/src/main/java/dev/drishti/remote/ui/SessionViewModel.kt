@@ -133,6 +133,12 @@ data class ConnectRequest(
         "ConnectRequest(route=$route, target=$targetText, authMode=$authMode, viewOnly=$viewOnly)"
 }
 
+/** Failed or canceled outgoing file send retained so the user can retry it quickly. */
+data class FailedFileSendUi(
+    val fileName: String,
+    val message: String,
+)
+
 /** The latest decoded video frame, kept off the main thread and conflated to the newest one. */
 data class DecodedFrame(
     val image: ImageBitmap,
@@ -237,6 +243,9 @@ class SessionViewModel(
     private val _activeTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
     val activeTransfers: StateFlow<List<FileTransferProgress>> = _activeTransfers.asStateFlow()
 
+    private val _failedSend = MutableStateFlow<FailedFileSendUi?>(null)
+    val failedSend: StateFlow<FailedFileSendUi?> = _failedSend.asStateFlow()
+
     private val _pendingOffer = MutableStateFlow<FileTransferOffer?>(null)
     val pendingOffer: StateFlow<FileTransferOffer?> = _pendingOffer.asStateFlow()
 
@@ -263,6 +272,7 @@ class SessionViewModel(
     private var transferCollectorJob: Job? = null
     private var sendQueueJob: Job? = null
     private var sendQueueChannel: Channel<SendQueueItem>? = null
+    private var lastFailedSendItem: SendQueueItem.Single? = null
     private var active: ActiveConnection? = null
     private var streamStats = StreamStats()
     private var lastRequest: ConnectRequest? = null
@@ -483,12 +493,33 @@ class SessionViewModel(
         if (uris.isEmpty()) {
             return
         }
+        lastFailedSendItem = null
+        _failedSend.value = null
         uris.forEach { uri -> channel.trySend(SendQueueItem.Single(ContentUriFileSource(appContext, uri))) }
     }
 
     /** Cancels the active outgoing file send; queued files continue afterwards. */
     fun cancelSendTransfer() {
         transferEngine?.cancelSend()
+    }
+
+    /** Pauses or resumes the active outgoing file send. */
+    fun toggleSendPause() {
+        transferEngine?.toggleSendPause()
+    }
+
+    /** Retries the last failed/canceled outgoing file send (resuming a staged partial when available). */
+    fun retryFailedSend() {
+        val item = lastFailedSendItem ?: return
+        val channel = sendQueueChannel ?: return
+        lastFailedSendItem = null
+        _failedSend.value = null
+        channel.trySend(item)
+    }
+
+    fun dismissFailedSend() {
+        lastFailedSendItem = null
+        _failedSend.value = null
     }
 
     /** Cancels the active incoming file transfer and deletes its partial download. */
@@ -606,8 +637,17 @@ class SessionViewModel(
                             _transferMessages.tryEmit("Preparing ${source.fileName}\u2026")
                         }
                         val outcome = engine.send(source)
-                        if (!outcome.success && !outcome.canceled) {
-                            outcome.errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                        if (outcome.success) {
+                            if (lastFailedSendItem === item) {
+                                lastFailedSendItem = null
+                            }
+                            _failedSend.value = null
+                        } else {
+                            val message = outcome.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: if (outcome.canceled) "Transfer canceled." else "The file was not sent."
+                            lastFailedSendItem = item
+                            _failedSend.value = FailedFileSendUi(source.fileName, message)
+                            if (!outcome.canceled) {
                                 _transferMessages.tryEmit(message)
                             }
                         }
@@ -676,6 +716,8 @@ class SessionViewModel(
         transferScope = null
         _activeTransfers.value = emptyList()
         _pendingOffer.value = null
+        _failedSend.value = null
+        lastFailedSendItem = null
         TransferNotifications.update(appContext, emptyList())
     }
 
@@ -729,6 +771,8 @@ class SessionViewModel(
         _remoteClipboard.value = null
         _remoteClipboardImage.value = null
         _remoteClipboardFiles.value = null
+        _failedSend.value = null
+        lastFailedSendItem = null
         chatOpen = false
         _chat.value = ChatTranscriptState()
         _chatError.value = null
