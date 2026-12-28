@@ -141,6 +141,78 @@ class P2PNegotiatorTests {
         }
     }
 
+    private class FakeP2PEndpoint(
+        private val inner: MemoryTransport,
+        override val relayHost: String,
+        override val udpReflectorPort: Int?,
+        override val supportsP2P: Boolean,
+    ) : Transport by inner, P2PRelayEndpoint {
+        override val kind: TransportKind = TransportKind.Relay
+    }
+
+    @Test
+    fun hostUpgradeHelperUpgradesLoopbackEndpointToDirectUdp(): Unit = runBlocking {
+        withTimeout(15_000) {
+            val reflector = TestUdpReflector()
+            val (clientRelay, hostRelay) = tcpPair()
+            val hostEndpoint = FakeP2PEndpoint(
+                inner = hostRelay,
+                relayHost = "127.0.0.1",
+                udpReflectorPort = reflector.port,
+                supportsP2P = true,
+            )
+            try {
+                coroutineScope {
+                    val clientResult = async(Dispatchers.IO) {
+                        P2PNegotiator.tryUpgradeAsync(
+                            relay = clientRelay,
+                            isHost = false,
+                            relayHost = "127.0.0.1",
+                            udpReflectorPort = reflector.port,
+                            timeoutMs = 2500,
+                        )
+                    }
+                    val hostResult = async(Dispatchers.IO) {
+                        upgradeHostRelayToP2P(hostEndpoint, timeoutMs = 2500)
+                    }
+                    val client = clientResult.await()
+                    val host = hostResult.await()
+                    assertTrue(client.upgraded, "Controller should upgrade to UDP")
+                    assertTrue(host.upgraded, "Host should upgrade to UDP")
+                    assertEquals(TransportKind.DirectUdp, host.transport.kind)
+                    client.transport.sendText("host-p2p")
+                    val frame = assertIs<TransportFrame.Text>(withTimeout(3_000) { host.transport.receive() })
+                    assertEquals("host-p2p", frame.value)
+                    client.transport.close()
+                    host.transport.close()
+                }
+            } finally {
+                clientRelay.close()
+                hostRelay.close()
+                reflector.close()
+            }
+        }
+    }
+
+    @Test
+    fun hostUpgradeHelperLeavesLegacyRelayTransportUnchanged(): Unit = runBlocking {
+        val (client, server) = tcpPair()
+        try {
+            val endpoint = FakeP2PEndpoint(
+                inner = server,
+                relayHost = "127.0.0.1",
+                udpReflectorPort = null,
+                supportsP2P = false,
+            )
+            val result = upgradeHostRelayToP2P(endpoint)
+            assertFalse(result.upgraded)
+            assertTrue(result.transport === endpoint)
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
     private class TestUdpReflector : Closeable {
         private val socket = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         val port: Int get() = socket.localPort

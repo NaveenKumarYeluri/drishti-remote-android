@@ -38,6 +38,36 @@ internal data class P2PNegotiationResult(
     val transport: Transport,
 )
 
+/** Result of the host-side relay -> direct UDP upgrade helper. */
+data class HostP2PResult(
+    val upgraded: Boolean,
+    val transport: Transport,
+)
+
+/**
+ * Host-side relay -> direct UDP upgrade helper for the Android host engine. Checks the relay
+ * transport's [P2PRelayEndpoint] capability and runs the same hole-punch negotiation as the
+ * controller, falling back to the unchanged relay transport when P2P is unavailable or fails.
+ */
+suspend fun upgradeHostRelayToP2P(
+    relay: Transport,
+    timeoutMs: Long = 3000L,
+): HostP2PResult {
+    val endpoint = relay as? P2PRelayEndpoint ?: return HostP2PResult(false, relay)
+    val port = endpoint.udpReflectorPort
+    if (!endpoint.supportsP2P || port == null || port !in 1..65535) {
+        return HostP2PResult(false, relay)
+    }
+    val result = P2PNegotiator.tryUpgradeAsync(
+        relay = relay,
+        isHost = true,
+        relayHost = endpoint.relayHost,
+        udpReflectorPort = port,
+        timeoutMs = timeoutMs,
+    )
+    return HostP2PResult(result.upgraded, result.transport)
+}
+
 /**
  * Attempts to upgrade a paired relay session to a direct UDP path using relay-mediated candidate
  * exchange and simultaneous hole punching. Mirrors the Windows P2PNegotiator protocol and falls

@@ -39,6 +39,8 @@ import okio.ByteString.Companion.toByteString
 class RelayHostConnection private constructor(
     private val webSocket: WebSocket,
     val deviceId: String,
+    val enableP2P: Boolean,
+    val relayHost: String,
 ) : AutoCloseable {
     companion object {
         const val DEFAULT_CONNECT_TIMEOUT_MS = 20_000L
@@ -87,8 +89,14 @@ class RelayHostConnection private constructor(
             version: String = "0.1.0",
             client: OkHttpClient = defaultClient,
             connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
+            enableP2P: Boolean = true,
         ): RelayHostConnection {
             val hostUrl = buildHostUrl(relayUrl)
+            val relayHost = try {
+                URI(hostUrl).host
+            } catch (_: Exception) {
+                null
+            } ?: ""
             val listener = HostListener()
             val webSocket = client.newWebSocket(
                 Request.Builder().url(hostUrl.toHttpUrl()).build(),
@@ -97,7 +105,12 @@ class RelayHostConnection private constructor(
             var connection: RelayHostConnection? = null
             try {
                 val opened = withTimeout(connectTimeoutMs) { listener.opened.await() }
-                connection = RelayHostConnection(opened, deviceId.trim())
+                connection = RelayHostConnection(
+                    webSocket = opened,
+                    deviceId = deviceId.trim(),
+                    enableP2P = enableP2P,
+                    relayHost = relayHost,
+                )
                 listener.connection = connection
                 val register = SignalMessageCodec.serialize(
                     SignalMessage(
@@ -106,6 +119,7 @@ class RelayHostConnection private constructor(
                         name = name.trim().ifEmpty { "Android device" }.take(64),
                         platform = platform,
                         version = version,
+                        supportsP2P = if (enableP2P) true else null,
                     ),
                 )
                 if (!opened.send(register)) {
@@ -200,10 +214,15 @@ class RelayHostConnection private constructor(
             return
         }
         val sessionHex = UuidWire.toHex32(sessionId)
+        val udpPort = message.udpPort?.takeIf { it in 1..65535 }
+        val useP2P = enableP2P && message.p2p == true && udpPort != null && relayHost.isNotBlank()
         val transport = RelayHostSessionTransport(
             connection = this,
             sessionId = sessionId,
             controllerName = message.controllerName?.trim().orEmpty().ifEmpty { "Controller" },
+            supportsP2P = useP2P,
+            udpReflectorPort = if (useP2P) udpPort else null,
+            relayHost = if (useP2P) relayHost else "",
         )
         sessions[sessionHex] = transport
         if (!incomingChannel.trySend(transport).isSuccess) {
@@ -378,7 +397,10 @@ class RelayHostSessionTransport internal constructor(
     private val connection: RelayHostConnection,
     val sessionId: UUID,
     val controllerName: String,
-) : Transport {
+    override val supportsP2P: Boolean = false,
+    override val udpReflectorPort: Int? = null,
+    override val relayHost: String = "",
+) : Transport, P2PRelayEndpoint {
     internal val sessionHex: String = UuidWire.toHex32(sessionId)
     private val incoming = Channel<TransportFrame>(Channel.UNLIMITED)
     private val closed = AtomicBoolean(false)
