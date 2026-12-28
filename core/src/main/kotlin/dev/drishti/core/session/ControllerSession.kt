@@ -135,6 +135,9 @@ class ControllerSession private constructor(
     private val _controlMessages = MutableSharedFlow<ControlMessage>(extraBufferCapacity = 64)
     val controlMessages: SharedFlow<ControlMessage> = _controlMessages.asSharedFlow()
 
+    private val _displays = MutableStateFlow(info.displays)
+    val displays: StateFlow<List<DisplayInfo>> = _displays.asStateFlow()
+
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
@@ -320,6 +323,16 @@ class ControllerSession private constructor(
                                         ChatMessage(normalized.message, System.currentTimeMillis()),
                                     )
                                 }
+                            }
+                            ControlTypes.SESSION_INFO -> {
+                                val raw = message.displays
+                                if (!raw.isNullOrEmpty()) {
+                                    val normalized = normalizeDisplays(raw)
+                                    if (_displays.value != normalized) {
+                                        _displays.value = normalized
+                                    }
+                                }
+                                _controlMessages.tryEmit(message)
                             }
                             else -> {
                                 if (isFileTransferControlType(message.type)) {

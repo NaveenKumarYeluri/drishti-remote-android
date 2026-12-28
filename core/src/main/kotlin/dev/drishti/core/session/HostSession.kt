@@ -167,6 +167,9 @@ class HostSession(
     private val _streamConfig = MutableStateFlow(HostStreamConfig())
     val streamConfig: StateFlow<HostStreamConfig> = _streamConfig.asStateFlow()
 
+    @Volatile
+    private var currentDisplays: List<DisplayInfo> = displays
+
     private val _selectedDisplay = MutableStateFlow(displays.firstOrNull()?.index ?: 0)
     val selectedDisplay: StateFlow<Int> = _selectedDisplay.asStateFlow()
 
@@ -191,20 +194,7 @@ class HostSession(
                 return@coroutineScope finish("protocol_error")
             }
             val controllerVersion = hello.version
-            sendControl(
-                ControlMessage(
-                    type = ControlTypes.SESSION_INFO,
-                    hostName = hostName,
-                    platform = platform,
-                    version = version,
-                    protocolVersion = HostHandshake.PROTOCOL_VERSION,
-                    displays = displays,
-                    viewOnly = viewOnly,
-                    supportsClipboard = !viewOnly,
-                    supportsFileTransfer = !viewOnly && fileReceiver != null,
-                    supportsAudio = audioSupported,
-                ),
-            )
+            sendSessionInfo()
             if (controllerVersion != null) {
                 // Controller version is informational only; protocol compatibility is negotiated
                 // by the handshake version.
@@ -285,6 +275,42 @@ class HostSession(
         }
         secure.sendControl(
             ControlMessage(type = ControlTypes.NOTICE, message = message, level = level),
+        )
+    }
+
+    /**
+     * Replaces the advertised display layout (for example after Android screen rotation or a
+     * Windows monitor change) and re-sends `session_info` so controllers refresh display choices.
+     */
+    suspend fun updateDisplays(newDisplays: List<DisplayInfo>) {
+        if (closed.get() || newDisplays.isEmpty()) {
+            return
+        }
+        val normalized = newDisplays.mapIndexed { index, display -> display.copy(index = index) }
+        if (normalized == currentDisplays) {
+            return
+        }
+        currentDisplays = normalized
+        if (normalized.none { it.index == _selectedDisplay.value }) {
+            _selectedDisplay.value = normalized.first().index
+        }
+        sendSessionInfo()
+    }
+
+    private suspend fun sendSessionInfo() {
+        sendControl(
+            ControlMessage(
+                type = ControlTypes.SESSION_INFO,
+                hostName = hostName,
+                platform = platform,
+                version = version,
+                protocolVersion = HostHandshake.PROTOCOL_VERSION,
+                displays = currentDisplays,
+                viewOnly = viewOnly,
+                supportsClipboard = !viewOnly,
+                supportsFileTransfer = !viewOnly && fileReceiver != null,
+                supportsAudio = audioSupported,
+            ),
         )
     }
 
@@ -578,7 +604,7 @@ class HostSession(
 
             ControlTypes.SELECT_DISPLAY -> {
                 val requested = message.display
-                if (requested != null && displays.any { it.index == requested }) {
+                if (requested != null && currentDisplays.any { it.index == requested }) {
                     _selectedDisplay.value = requested
                 }
             }

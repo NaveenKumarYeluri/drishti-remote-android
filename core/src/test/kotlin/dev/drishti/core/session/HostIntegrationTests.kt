@@ -976,6 +976,41 @@ class HostIntegrationTests {
     }
 
     @Test
+    fun hostReannouncesUpdatedDisplayLayout(): Unit = runBlocking {
+        val fixture = startHost(clipboardText = null)
+        try {
+            val result = connect(fixture)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            val hostSession = withTimeout(5_000) { fixture.hostSession.await() }
+            assertEquals(displays, session.displays.value)
+            val updated = listOf(
+                DisplayInfo(
+                    index = 0,
+                    name = "Android screen",
+                    x = 0,
+                    y = 0,
+                    width = 720,
+                    height = 1280,
+                    primary = true,
+                ),
+            )
+            hostSession.updateDisplays(updated)
+            withTimeout(5_000) {
+                while (session.displays.value != updated) {
+                    delay(20)
+                }
+            }
+            assertEquals(720, session.displays.value.single().width)
+            assertEquals(1280, session.displays.value.single().height)
+            session.disconnect()
+            withTimeout(5_000) { fixture.hostEnd.await() }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun hostAudioStreamsChunksAndWorksInViewOnly(): Unit = runBlocking {
         val chunk = ByteArray(AudioRules.CHUNK_BYTES) { index -> ((index * 5) % 251).toByte() }
         val fixture = startHost(clipboardText = null, audioSupported = true)
