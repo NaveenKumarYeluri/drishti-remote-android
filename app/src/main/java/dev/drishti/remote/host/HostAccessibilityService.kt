@@ -170,7 +170,7 @@ class HostAccessibilityService : AccessibilityService() {
 
     private fun applyTextEdit(edit: HostTextEdit, focus: AccessibilityNodeInfo?): Boolean {
         return when (edit) {
-            HostTextEdit.SelectAll -> nodeAction(focus, AccessibilityNodeInfo.ACTION_SELECT_ALL)
+            HostTextEdit.SelectAll -> selectAllFocusedText(focus)
             HostTextEdit.Copy -> nodeAction(focus, AccessibilityNodeInfo.ACTION_COPY)
             HostTextEdit.Cut -> nodeAction(focus, AccessibilityNodeInfo.ACTION_CUT)
             HostTextEdit.Paste -> nodeAction(focus, AccessibilityNodeInfo.ACTION_PASTE)
@@ -180,20 +180,20 @@ class HostAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun selectAllFocusedText(focus: AccessibilityNodeInfo?): Boolean {
+        val node = focus ?: return false
+        if (!node.isEditable) {
+            return false
+        }
+        val length = node.text?.length ?: 0
+        if (length <= 0) {
+            return false
+        }
+        return setNodeSelection(node, 0, length)
+    }
+
     private fun applyEnterKey(focus: AccessibilityNodeInfo?): Boolean {
         if (focus != null && focus.isEditable) {
-            val handledByIme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    focus.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
-                } catch (_: Exception) {
-                    false
-                }
-            } else {
-                false
-            }
-            if (handledByIme) {
-                return true
-            }
             return applyTextCursorEdit(HostTextEdit.Enter, focus)
         }
         val target = focusedAnyNode() ?: return false

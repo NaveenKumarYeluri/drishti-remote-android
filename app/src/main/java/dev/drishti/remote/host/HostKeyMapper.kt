@@ -61,6 +61,7 @@ object HostKeyMapper {
     private const val VK_PRIOR = 0x21
     private const val VK_NEXT = 0x22
     private const val VK_END = 0x23
+    private const val VK_HOME = 0x24
     private const val VK_SNAPSHOT = 0x2C
     private const val VK_DELETE = 0x2E
     private const val VK_APPS = 0x5D
@@ -166,7 +167,7 @@ object HostKeyMapper {
             VK_APPS -> return HostKeyAction.Global(HostGlobalKey.Recents)
             VK_SLEEP -> return HostKeyAction.Global(HostGlobalKey.LockScreen)
             VK_SNAPSHOT -> return HostKeyAction.Global(HostGlobalKey.Screenshot)
-            VirtualKeys.VK_HOME -> {
+            VK_HOME -> {
                 return if (editableFocused) {
                     HostKeyAction.Edit(HostTextEdit.Home)
                 } else {
