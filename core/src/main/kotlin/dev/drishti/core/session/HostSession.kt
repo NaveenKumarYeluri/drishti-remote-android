@@ -279,6 +279,36 @@ class HostSession(
     }
 
     /**
+     * Sends an encrypted chat message to the connected controller. Chat remains available in
+     * view-only sessions because it does not control the controller.
+     */
+    suspend fun sendChat(text: String): dev.drishti.core.protocol.ChatSendResult {
+        val normalized = ChatRules.normalize(text)
+        if (!normalized.isValid) {
+            return dev.drishti.core.protocol.ChatSendResult.fail(
+                normalized.error ?: "Enter a message to send.",
+            )
+        }
+        if (closed.get()) {
+            return dev.drishti.core.protocol.ChatSendResult.fail("The session is not connected.")
+        }
+        return try {
+            sendControl(
+                ControlMessage(
+                    type = ControlTypes.CHAT,
+                    chatText = normalized.message,
+                    timestampMs = System.currentTimeMillis(),
+                ),
+            )
+            dev.drishti.core.protocol.ChatSendResult.ok()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            dev.drishti.core.protocol.ChatSendResult.fail("The connection to the controller was lost.")
+        }
+    }
+
+    /**
      * Replaces the advertised display layout (for example after Android screen rotation or a
      * Windows monitor change) and re-sends `session_info` so controllers refresh display choices.
      */

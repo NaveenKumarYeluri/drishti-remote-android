@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -292,6 +293,12 @@ class HostIntegrationTests {
             assertTrue(fixture.input.events.any { it == "key:13:true:false" })
             assertTrue(fixture.input.events.any { it == "text:hello" })
             assertEquals(listOf("hi   host".trim()), fixture.chats.toList())
+            assertFalse(hostSession.sendChat("   ").success)
+            val replyReceived = async { withTimeout(5_000) { session.chatMessages.first() } }
+            delay(50)
+            val replyResult = hostSession.sendChat("  host reply\r\nline2 ")
+            assertTrue(replyResult.success)
+            assertEquals("host reply\nline2", replyReceived.await().text)
 
             val controls = CopyOnWriteArrayList<ControlMessage>()
             val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
