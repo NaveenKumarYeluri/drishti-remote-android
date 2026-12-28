@@ -16,6 +16,7 @@ import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
+import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.session.ControllerCloseReasons
 import dev.drishti.core.session.ControllerConnectStage
@@ -452,7 +453,7 @@ class SessionViewModel(
     /** Switches the host to another display from the negotiated session info. */
     fun selectDisplay(index: Int) {
         val session = active?.session ?: return
-        if (session.info.displays.none { it.index == index }) {
+        if (session.displays.value.none { it.index == index }) {
             return
         }
         _selectedDisplay.value = index
@@ -994,6 +995,9 @@ class SessionViewModel(
             val audioCollector = launch {
                 session.audioChunks.collect { pcm -> audioController.onAudio(pcm) }
             }
+            val displaysCollector = launch {
+                session.displays.collect { displays -> applyDisplaysUpdate(session, displays) }
+            }
             val decoder = launch {
                 for (frame in pendingFrames) {
                     val image = decodeFrame(frame) ?: continue
@@ -1027,9 +1031,29 @@ class SessionViewModel(
                 clipboardImageCollector.cancel()
                 chatCollector.cancel()
                 audioCollector.cancel()
+                displaysCollector.cancel()
                 decoder.cancel()
                 statsTicker.cancel()
             }
+        }
+    }
+
+    private fun applyDisplaysUpdate(session: ControllerSession, displays: List<DisplayInfo>) {
+        val current = active ?: return
+        if (current.session !== session || current.info.displays == displays) {
+            return
+        }
+        val updatedInfo = current.info.copy(displays = displays)
+        active = current.copy(info = updatedInfo)
+        _uiState.update { state ->
+            when (state) {
+                is SessionUiState.Connected -> state.copy(info = state.info.copy(displays = displays))
+                is SessionUiState.Closed -> state.copy(info = state.info.copy(displays = displays))
+                else -> state
+            }
+        }
+        if (displays.none { it.index == _selectedDisplay.value }) {
+            _selectedDisplay.value = displays.firstOrNull()?.index ?: 0
         }
     }
 

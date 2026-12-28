@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.VideoFramePacket
@@ -31,20 +32,30 @@ import kotlinx.coroutines.launch
 
 /**
  * Captures this device's screen through MediaProjection into JPEG [VideoFramePacket]s. The
- * virtual display is capped at [MAX_CAPTURE_DIMENSION] on its longest side for phone-friendly
- * bandwidth; [HostStreamConfig] quality/FPS/scale/paused requests are applied while encoding.
- * Frames are conflated so slow encoding drops old images instead of building a backlog.
+ * virtual display's longest side is capped at [maxCaptureDimension] (configurable 1280/1920/2560,
+ * default 1920); [HostStreamConfig] quality/FPS/scale/paused requests are applied while encoding.
+ * Rotation / display-size changes resize the virtual display, swap the ImageReader and notify
+ * [onDisplayChanged] so controllers can refresh their display list. Frames are conflated so slow
+ * encoding drops old images instead of building a backlog.
  */
 class HostScreenCapture(
     private val context: Context,
     private val resultCode: Int,
     private val resultData: Intent,
+    private val maxCaptureDimension: Int = DEFAULT_CAPTURE_DIMENSION,
     private val onFrame: suspend (VideoFramePacket) -> Unit,
     private val onStopped: () -> Unit,
+    private val onDisplayChanged: (DisplayInfo) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val lock = Any()
-    val displayInfo: DisplayInfo = computeDisplayInfo(appContext)
+
+    @Volatile
+    var displayInfo: DisplayInfo = computeDisplayInfo(appContext, maxCaptureDimension)
+        private set
+
+    private val normalizedMaxDimension: Int =
+        maxCaptureDimension.coerceIn(MIN_CAPTURE_DIMENSION, MAX_CAPTURE_DIMENSION_VALUE)
 
     @Volatile
     private var config: HostStreamConfig = HostStreamConfig()
@@ -57,6 +68,9 @@ class HostScreenCapture(
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var handlerThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+    private var displayManager: DisplayManager? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
     private var frameChannel: Channel<Bitmap>? = null
     private var encoderJob: Job? = null
     private var frameId: Int = 0
@@ -116,8 +130,11 @@ class HostScreenCapture(
             val thread = HandlerThread("drishti-host-capture").apply { start() }
             handlerThread = thread
             val captureHandler = Handler(thread.looper)
-            val width = displayInfo.width
-            val height = displayInfo.height
+            this.captureHandler = captureHandler
+            val currentInfo = computeDisplayInfo(appContext, normalizedMaxDimension)
+            displayInfo = currentInfo
+            val width = currentInfo.width
+            val height = currentInfo.height
             val reader = try {
                 ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             } catch (_: Exception) {
@@ -127,39 +144,7 @@ class HostScreenCapture(
             imageReader = reader
             val channel = Channel<Bitmap>(Channel.CONFLATED)
             frameChannel = channel
-            reader.setOnImageAvailableListener(
-                object : ImageReader.OnImageAvailableListener {
-                    override fun onImageAvailable(imageReader: ImageReader) {
-                        val image: Image = try {
-                            imageReader.acquireLatestImage()
-                        } catch (_: Exception) {
-                            null
-                        } ?: return
-                        try {
-                            if (!stopped && !config.paused) {
-                                val bitmap = try {
-                                    imageToBitmap(image, width, height)
-                                } catch (_: Exception) {
-                                    null
-                                }
-                                if (bitmap != null) {
-                                    val sent = channel.trySend(bitmap)
-                                    if (!sent.isSuccess) {
-                                        bitmap.recycle()
-                                    }
-                                }
-                            }
-                        } finally {
-                            try {
-                                image.close()
-                            } catch (_: Exception) {
-                                // ignored
-                            }
-                        }
-                    }
-                },
-                captureHandler,
-            )
+            attachReaderListener(reader, width, height, channel, captureHandler)
 
             val virtual = try {
                 mediaProjection.createVirtualDisplay(
@@ -180,12 +165,143 @@ class HostScreenCapture(
                 return false
             }
             virtualDisplay = virtual
+            registerDisplayListener(mainHandler)
             frameId = 0
             lastEncodedAtMs = 0L
             encoderJob = scope.launch(Dispatchers.Default) {
                 encodeLoop(channel)
             }
             return true
+        }
+    }
+
+    private fun attachReaderListener(
+        reader: ImageReader,
+        width: Int,
+        height: Int,
+        channel: Channel<Bitmap>,
+        handler: Handler,
+    ) {
+        reader.setOnImageAvailableListener(
+            object : ImageReader.OnImageAvailableListener {
+                override fun onImageAvailable(imageReader: ImageReader) {
+                    val image: Image = try {
+                        imageReader.acquireLatestImage()
+                    } catch (_: Exception) {
+                        null
+                    } ?: return
+                    try {
+                        if (!stopped && !config.paused) {
+                            val bitmap = try {
+                                imageToBitmap(image, width, height)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (bitmap != null) {
+                                val sent = channel.trySend(bitmap)
+                                if (!sent.isSuccess) {
+                                    bitmap.recycle()
+                                }
+                            }
+                        }
+                    } finally {
+                        try {
+                            image.close()
+                        } catch (_: Exception) {
+                            // ignored
+                        }
+                    }
+                }
+            },
+            handler,
+        )
+    }
+
+    private fun registerDisplayListener(mainHandler: Handler) {
+        val manager = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+
+            override fun onDisplayRemoved(displayId: Int) = Unit
+
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != Display.DEFAULT_DISPLAY) {
+                    return
+                }
+                captureHandler?.post { handleDisplayLayoutChange() }
+            }
+        }
+        try {
+            manager.registerDisplayListener(listener, mainHandler)
+            displayManager = manager
+            displayListener = listener
+        } catch (_: Exception) {
+            // Rotation tracking is best effort; initial capture still works.
+        }
+    }
+
+    private fun unregisterDisplayListener() {
+        val manager = displayManager
+        val listener = displayListener
+        displayManager = null
+        displayListener = null
+        if (manager != null && listener != null) {
+            try {
+                manager.unregisterDisplayListener(listener)
+            } catch (_: Exception) {
+                // ignored
+            }
+        }
+    }
+
+    private fun handleDisplayLayoutChange() {
+        val updated = computeDisplayInfo(appContext, normalizedMaxDimension)
+        synchronized(lock) {
+            if (stopped) {
+                return
+            }
+            if (updated.width == displayInfo.width && updated.height == displayInfo.height) {
+                return
+            }
+            val display = virtualDisplay ?: return
+            val handler = captureHandler ?: return
+            val channel = frameChannel ?: return
+            val reader = try {
+                ImageReader.newInstance(updated.width, updated.height, PixelFormat.RGBA_8888, 2)
+            } catch (_: Exception) {
+                return
+            }
+            attachReaderListener(reader, updated.width, updated.height, channel, handler)
+            try {
+                display.resize(
+                    updated.width,
+                    updated.height,
+                    appContext.resources.displayMetrics.densityDpi,
+                )
+                display.setSurface(reader.surface)
+            } catch (_: Exception) {
+                try {
+                    reader.setOnImageAvailableListener(null, null)
+                    reader.close()
+                } catch (_: Exception) {
+                    // ignored
+                }
+                return
+            }
+            val oldReader = imageReader
+            imageReader = reader
+            displayInfo = updated
+            try {
+                oldReader?.setOnImageAvailableListener(null, null)
+                oldReader?.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+        }
+        try {
+            onDisplayChanged(updated)
+        } catch (_: Exception) {
+            // Listener failures must not stop screen capture.
         }
     }
 
@@ -289,9 +405,11 @@ class HostScreenCapture(
             frameChannel = null
             thread = handlerThread
             handlerThread = null
+            captureHandler = null
             encoderJob?.cancel()
             encoderJob = null
         }
+        unregisterDisplayListener()
         try {
             channel?.close()
         } catch (_: Exception) {
@@ -356,11 +474,13 @@ class HostScreenCapture(
         }
         val thread = handlerThread
         handlerThread = null
+        captureHandler = null
         try {
             thread?.quitSafely()
         } catch (_: Exception) {
             // ignored
         }
+        unregisterDisplayListener()
         val activeProjection = projection
         projection = null
         val callback = projectionCallback
@@ -400,9 +520,15 @@ class HostScreenCapture(
     }
 
     companion object {
-        const val MAX_CAPTURE_DIMENSION = 1280
+        const val DEFAULT_CAPTURE_DIMENSION = 1920
+        private const val MIN_CAPTURE_DIMENSION = 640
+        private const val MAX_CAPTURE_DIMENSION_VALUE = 3840
 
-        fun computeDisplayInfo(context: Context): DisplayInfo {
+        fun computeDisplayInfo(
+            context: Context,
+            maxDimensionLimit: Int = DEFAULT_CAPTURE_DIMENSION,
+        ): DisplayInfo {
+            val cap = maxDimensionLimit.coerceIn(MIN_CAPTURE_DIMENSION, MAX_CAPTURE_DIMENSION_VALUE)
             val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val rawWidth: Int
             val rawHeight: Int
@@ -420,11 +546,7 @@ class HostScreenCapture(
             val safeWidth = rawWidth.coerceAtLeast(2)
             val safeHeight = rawHeight.coerceAtLeast(2)
             val maxDimension = max(safeWidth, safeHeight)
-            val scale = if (maxDimension > MAX_CAPTURE_DIMENSION) {
-                MAX_CAPTURE_DIMENSION.toDouble() / maxDimension
-            } else {
-                1.0
-            }
+            val scale = if (maxDimension > cap) cap.toDouble() / maxDimension else 1.0
             val width = even(max(2, (safeWidth * scale).roundToInt()))
             val height = even(max(2, (safeHeight * scale).roundToInt()))
             return DisplayInfo(

@@ -279,6 +279,13 @@ class SettingsViewModel(
         }
     }
 
+    fun setHostCaptureMaxDimension(value: Int) {
+        viewModelScope.launch {
+            store.setHostCaptureMaxDimension(value)
+            AppLog.info("Host", "Host capture resolution updated.")
+        }
+    }
+
     fun setDeviceFavorite(id: String, favorite: Boolean) {
         viewModelScope.launch { store.setDeviceFavorite(id, favorite) }
     }

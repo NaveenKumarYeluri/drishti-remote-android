@@ -97,6 +97,9 @@ class AndroidHostService : Service() {
         val unattendedVerifier = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_VERIFIER))
         val shareAudio = intent.getBooleanExtra(EXTRA_SHARE_AUDIO, false)
         val enableP2P = intent.getBooleanExtra(EXTRA_ENABLE_P2P, true)
+        val captureMaxDimension = HostRules.normalizeCaptureMaxDimension(
+            intent.getIntExtra(EXTRA_CAPTURE_MAX_DIMENSION, HostRules.DEFAULT_CAPTURE_MAX_DIMENSION),
+        )
         HostRuntime.markStarting(deviceId, hostName, port, relayUrl)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -135,6 +138,7 @@ class AndroidHostService : Service() {
                 unattendedVerifier = unattendedVerifier,
                 shareAudio = shareAudio,
                 enableP2P = enableP2P,
+                captureMaxDimension = captureMaxDimension,
             ),
             onHostStopped = { stopHosting() },
         )
@@ -318,6 +322,7 @@ class AndroidHostService : Service() {
         const val EXTRA_UNATTENDED_VERIFIER = "host_unattended_verifier"
         const val EXTRA_SHARE_AUDIO = "host_share_audio"
         const val EXTRA_ENABLE_P2P = "host_enable_p2p"
+        const val EXTRA_CAPTURE_MAX_DIMENSION = "host_capture_max_dimension"
         const val EXTRA_SESSION_ID = "host_session_id"
         const val EXTRA_FILE_URI = "host_file_uri"
         private const val CHANNEL_ID = "host_mode"
@@ -335,6 +340,7 @@ class AndroidHostService : Service() {
             unattendedVerifier: String = "",
             shareAudio: Boolean = false,
             enableP2P: Boolean = true,
+            captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
         ) {
             val intent = Intent(context, AndroidHostService::class.java).apply {
                 action = ACTION_START
@@ -348,6 +354,7 @@ class AndroidHostService : Service() {
                 putExtra(EXTRA_UNATTENDED_VERIFIER, unattendedVerifier)
                 putExtra(EXTRA_SHARE_AUDIO, shareAudio)
                 putExtra(EXTRA_ENABLE_P2P, enableP2P)
+                putExtra(EXTRA_CAPTURE_MAX_DIMENSION, HostRules.normalizeCaptureMaxDimension(captureMaxDimension))
             }
             ContextCompat.startForegroundService(context, intent)
         }

@@ -129,6 +129,18 @@ class SettingsStoreTests {
     }
 
     @Test
+    fun hostCaptureMaxDimensionDefaultsTo1920AndPersists(): Unit = runTest {
+        val store = store()
+        assertEquals(1920, store.settings.firstValue().hostCaptureMaxDimension)
+        store.setHostCaptureMaxDimension(1280)
+        assertEquals(1280, store.settings.firstValue().hostCaptureMaxDimension)
+        store.setHostCaptureMaxDimension(2560)
+        assertEquals(2560, store.settings.firstValue().hostCaptureMaxDimension)
+        store.setHostCaptureMaxDimension(9999)
+        assertEquals(2560, store.settings.firstValue().hostCaptureMaxDimension)
+    }
+
+    @Test
     fun hostEnableP2PDefaultsOnAndPersists(): Unit = runTest {
         val store = store()
         assertTrue(store.settings.firstValue().hostEnableP2P)

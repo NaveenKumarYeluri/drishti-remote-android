@@ -14,13 +14,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -67,6 +70,7 @@ private data class HostStartRequest(
     val unattendedVerifier: String,
     val shareAudio: Boolean,
     val enableP2P: Boolean,
+    val captureMaxDimension: Int,
 )
 
 @Composable
@@ -132,6 +136,7 @@ fun HostScreen(
                 unattendedVerifier = request.unattendedVerifier,
                 shareAudio = request.shareAudio,
                 enableP2P = request.enableP2P,
+                captureMaxDimension = request.captureMaxDimension,
             )
         }
     }
@@ -444,6 +449,7 @@ fun HostScreen(
                                 unattendedVerifier = settings.hostUnattendedVerifier,
                                 shareAudio = settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
                                 enableP2P = settings.hostEnableP2P,
+                                captureMaxDimension = HostRules.normalizeCaptureMaxDimension(settings.hostCaptureMaxDimension),
                             )
                             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                 as? MediaProjectionManager
@@ -702,6 +708,28 @@ private fun HostSettingsCard(
             description = "Try a direct peer-to-peer UDP path when the self-hosted relay supports it, falling back to the relay if hole punching fails (IPv4 only). Changes apply the next time hosting starts.",
             checked = settings.hostEnableP2P,
             onCheckedChange = { enabled -> settingsViewModel.setHostEnableP2P(enabled) },
+        )
+        Text(
+            text = "Capture resolution",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HostRules.CAPTURE_MAX_DIMENSION_OPTIONS.forEach { option ->
+                FilterChip(
+                    selected = settings.hostCaptureMaxDimension == option,
+                    onClick = { settingsViewModel.setHostCaptureMaxDimension(option) },
+                    label = { Text("${option} px") },
+                )
+            }
+        }
+        Text(
+            text = "Longest side of the shared screen (default ${HostRules.DEFAULT_CAPTURE_MAX_DIMENSION} px). Rotation is handled automatically; changes apply the next time hosting starts.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!errorMessage.isNullOrBlank()) {
             Text(

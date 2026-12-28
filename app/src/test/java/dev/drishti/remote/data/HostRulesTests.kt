@@ -36,6 +36,11 @@ class HostRulesTests {
         assertEquals("ws://192.168.1.5:47800", HostRules.normalizeRelayUrl("ws://192.168.1.5:47800/ws/control"))
         assertNull(HostRules.normalizeRelayUrl("ftp://relay.example.com"))
         assertNotNull(HostRules.relayUrlError("not a url"))
+        assertEquals(1920, HostRules.DEFAULT_CAPTURE_MAX_DIMENSION)
+        assertEquals(1920, HostRules.normalizeCaptureMaxDimension(null))
+        assertEquals(1280, HostRules.normalizeCaptureMaxDimension(1024))
+        assertEquals(1920, HostRules.normalizeCaptureMaxDimension(1800))
+        assertEquals(2560, HostRules.normalizeCaptureMaxDimension(3000))
     }
 
     @Test

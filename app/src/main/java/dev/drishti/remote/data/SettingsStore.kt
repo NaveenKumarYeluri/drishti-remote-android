@@ -149,6 +149,12 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         update { current -> current.copy(hostEnableP2P = enabled) }
     }
 
+    suspend fun setHostCaptureMaxDimension(value: Int) {
+        update { current ->
+            current.copy(hostCaptureMaxDimension = HostRules.normalizeCaptureMaxDimension(value))
+        }
+    }
+
     suspend fun ensureHostDeviceId(): String {
         val existing = settings.first().hostDeviceId
         if (HostRules.isValidDeviceId(existing)) {
@@ -204,6 +210,7 @@ private object Keys {
     val HOST_UNATTENDED_VERIFIER = stringPreferencesKey("host.unattendedVerifier")
     val HOST_SHARE_AUDIO = booleanPreferencesKey("host.shareAudio")
     val HOST_ENABLE_P2P = booleanPreferencesKey("host.enableP2P")
+    val HOST_CAPTURE_MAX_DIMENSION = intPreferencesKey("host.captureMaxDimension")
 }
 
 private fun Preferences.toAppSettings(): AppSettings {
@@ -243,6 +250,9 @@ private fun Preferences.toAppSettings(): AppSettings {
         hostUnattendedVerifier = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_VERIFIER]),
         hostShareAudio = this[Keys.HOST_SHARE_AUDIO] ?: false,
         hostEnableP2P = this[Keys.HOST_ENABLE_P2P] ?: true,
+        hostCaptureMaxDimension = HostRules.normalizeCaptureMaxDimension(
+            this[Keys.HOST_CAPTURE_MAX_DIMENSION],
+        ),
     )
 }
 
@@ -286,6 +296,9 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.HOST_UNATTENDED_VERIFIER] = HostUnattended.sanitizeStored(settings.hostUnattendedVerifier)
     this[Keys.HOST_SHARE_AUDIO] = settings.hostShareAudio
     this[Keys.HOST_ENABLE_P2P] = settings.hostEnableP2P
+    this[Keys.HOST_CAPTURE_MAX_DIMENSION] = HostRules.normalizeCaptureMaxDimension(
+        settings.hostCaptureMaxDimension,
+    )
 }
 
 internal fun normalizeControllerName(raw: String?): String {

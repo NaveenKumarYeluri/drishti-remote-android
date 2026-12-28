@@ -312,6 +312,8 @@ data class AppSettings(
     val hostShareAudio: Boolean = false,
     /** Opt-out: allow relay sessions to upgrade to direct UDP hole punching when available. */
     val hostEnableP2P: Boolean = true,
+    /** Longest-side capture cap while hosting (1280/1920/2560). */
+    val hostCaptureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
 ) {
     companion object {
         const val DEFAULT_CONTROLLER_NAME = "Android"

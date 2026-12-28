@@ -14,6 +14,16 @@ object HostRules {
     const val MAX_HOST_NAME_LENGTH = 64
     const val MAX_RELAY_URL_LENGTH = 512
 
+    /** Longest-side capture caps offered in the Host tab (pixels). */
+    val CAPTURE_MAX_DIMENSION_OPTIONS = listOf(1280, 1920, 2560)
+    const val DEFAULT_CAPTURE_MAX_DIMENSION = 1920
+
+    fun normalizeCaptureMaxDimension(value: Int?): Int {
+        val raw = value ?: DEFAULT_CAPTURE_MAX_DIMENSION
+        return CAPTURE_MAX_DIMENSION_OPTIONS.minByOrNull { kotlin.math.abs(it - raw) }
+            ?: DEFAULT_CAPTURE_MAX_DIMENSION
+    }
+
     private val random = SecureRandom()
 
     fun generateDeviceId(): String =

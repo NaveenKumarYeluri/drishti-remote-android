@@ -70,6 +70,7 @@ class HostEngine(
         val unattendedVerifier: String = "",
         val shareAudio: Boolean = false,
         val enableP2P: Boolean = true,
+        val captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
     )
 
     private data class ActiveSessionEntry(
@@ -284,8 +285,10 @@ class HostEngine(
             context = appContext,
             resultCode = config.resultCode,
             resultData = config.resultData,
+            maxCaptureDimension = HostRules.normalizeCaptureMaxDimension(config.captureMaxDimension),
             onFrame = { frame -> broadcastFrame(frame) },
             onStopped = { onCaptureStopped() },
+            onDisplayChanged = { display -> scope.launch { broadcastDisplays(listOf(display)) } },
         )
         capture = newCapture
         if (!newCapture.start(scope)) {
@@ -751,6 +754,22 @@ class HostEngine(
         }
     }
 
+    private suspend fun broadcastDisplays(displays: List<DisplayInfo>) {
+        val active = sessions.values.map { it.session }
+        if (active.isEmpty()) {
+            return
+        }
+        for (session in active) {
+            try {
+                session.updateDisplays(displays)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A closed session must not affect display updates for other controllers.
+            }
+        }
+    }
+
     private fun publishActiveSessions() {
         val ui = sessions.entries
             .map { (id, entry) ->
@@ -887,7 +906,10 @@ class HostEngine(
             if (stream.paused) " (paused)" else ""
 
     private fun defaultDisplayInfo(): DisplayInfo {
-        val info = HostScreenCapture.computeDisplayInfo(appContext)
+        val info = HostScreenCapture.computeDisplayInfo(
+            appContext,
+            HostRules.normalizeCaptureMaxDimension(config.captureMaxDimension),
+        )
         return info
     }
 
