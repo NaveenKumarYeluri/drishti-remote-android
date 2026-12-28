@@ -335,7 +335,8 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     batches (≤8 files, ≤16 MiB each, ≤32 MiB total; files → image → text)** — Android 10+ blocks
     background clipboard reads so host polling works only while the app is foreground (image and
     file reads cached by clip timestamp/URI); host receives controller file transfers (regular
-    files and clipboard batches) into `Downloads/DrishtiRemote`
+    files prompt Accept/Decline in the global Android dialog for up to 60 s; clipboard batches
+    auto-accept) into `Downloads/DrishtiRemote`
     when `fileReceiver` is configured and not view-only (`supportsFileTransfer=true` except
     view-only, resumable partials in app-private `filesDir/transfer-partials`, 2 GiB cap, unique
     final names via MediaStore on Android 10+ or legacy Downloads after storage permission on
@@ -344,8 +345,10 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     regular files to the connected controller from the Host tab
     (**Send file to <controller>** SAF picker -> `host_file_start` with SHA-256 `resumeKey` ->
     `host_file_accept {fileName, resumeOffset}` -> chunks -> `host_file_complete` ->
-    `host_file_done`/`host_file_error`, progress + cancel, 2 GiB cap, one active send at a time,
-    hidden and blocked in view-only), and host clipboard copied files are sent as a
+    `host_file_done`/`host_file_error`, progress with bytes/total, Pause/Resume, Cancel and Retry,
+    2 GiB cap, one active send at a time, hidden and blocked in view-only); host chat replies
+    (`HostSession.sendChat`, HostScreen Chat dialog, ephemeral HostRuntime transcript/unread);
+    controller background continuity via `ControllerSessionHolder` reattach; and host clipboard copied files are sent as a
     `host_file_start` clipboard batch with `clipboardGroup`/`clipboardLast` automatically while
     the host clipboard poller sees a change (or on `clipboard_get`); host system audio sharing is
     opt-in off by default (Android 10+ only, needs `RECORD_AUDIO`, advertised via
@@ -532,7 +535,8 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   quality/FPS/scale/paused from controller presets, tap/swipe/drag/right-long-press/wheel/
   Back/Home/Recents/text input, chat status line, controller -> host file transfers
   (`file_start`/`file_accept` with resume offset/chunks/`file_done`, resumable partials, unique
-  names, 2 GiB limit, cancel, view-only `file_start` rejection, Android 8-9 storage permission,
+  names, 2 GiB limit, cancel, Host tab Accept/Decline prompt for regular files, view-only
+  `file_start` rejection, Android 8-9 storage permission,
   Android 16 MediaStore save into `Downloads/DrishtiRemote`), host -> controller file sends
   (Host tab **Send file to <controller>**, SAF picker, progress/cancel, resume, decline, 2 GiB
   cap, view-only hidden/blocked), copied-file clipboard batches both directions (copy files on

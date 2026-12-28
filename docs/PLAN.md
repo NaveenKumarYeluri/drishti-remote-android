@@ -525,6 +525,23 @@ and control this device (attended one-time code + approval; no new protocol vers
   quality/FPS/paused, disconnect/session end, capture stop from system UI, notification Stop,
   and host settings persistence.
 
+## Milestone 27 - Android host chat, file-offer prompt and transfer UX (implementation complete; manual QA pending)
+
+- **Host chat**: core `HostSession.sendChat` (`d29c05a`), `HostRuntime` ephemeral per-session chat
+  threads/unread/notices, `HostEngine.sendChat`, `AndroidHostService.ACTION_SEND_CHAT`,
+  `HostScreen` Chat button/dialog and notification text (`1fa5a46`, test fix `4589b31`).
+- **Incoming file prompt**: `HostSession.onFileOffered`/`acceptIncomingFileOffer`/
+  `declineIncomingFileOffer` (`9891a78`) plus global Accept/Decline dialog and notification text
+  (`e1165fa`); clipboard batches still auto-sync.
+- **Transfer UX**: core pause/resume (`370a893`), 75 s offer response timeout (`aac6829`), app
+  Pause/Resume, Retry, byte progress in viewer/host/notifications (`d501ad5`), unknown-size content
+  URI spooling (`ContentUriFileSource`).
+- **Background continuity**: `ControllerSessionHolder`/reattach in `SessionViewModel` (`b7852f2`)
+  keeps live controller sessions across Activity recreation; Windows viewer adds quick Reconnect.
+- Limits: manual real-device QA pending for host chat/offer dialog/pause/retry, APK transfer,
+  and background behavior (Android OS may still stop background work when the process is killed;
+  the host requires keeping the screen/capture alive per Android version policy).
+
 ## Milestone 26 - IPv6 UDP and multi-port P2P candidates (implementation complete; manual QA pending)
 
 - **Core** (`bfa4e83`, green CI run `52244089407`): `UdpReflection` adds 38-byte `DRA6` IPv6

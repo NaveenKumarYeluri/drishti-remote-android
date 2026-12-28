@@ -142,7 +142,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   controller -> host file transfer (`HostFileReceiveSink` creates `FileTransferTarget`s;
   `file_start`/`file_accept {fileName, resumeOffset}`/kind 4 `FileChunk`/`file_complete`/
   `file_done`/`file_error`, resumable partials via `FileTransferRules`, clipboard batch UUID and
-  8-file/16 MiB/32 MiB limits, view-only rejection), host -> controller file sending
+  8-file/16 MiB/32 MiB limits, view-only rejection; regular offers can be declined via
+  `file_error`; Android host prompts Accept/Decline for regular offers while clipboard batches
+  auto-accept), host -> controller file sending
   (`sendFile(source, clipboardGroup?, clipboardLast?, onProgress)`: `host_file_start`/
   `host_file_accept`/chunks/`host_file_complete`/`host_file_done`/`host_file_error`,
   `host_file_cancel`, preparing progress suppressed for clipboard batches, one active outgoing
@@ -159,7 +161,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   `RelayHostSessionTransport` per session.
 - App `host/`: `AndroidHostService` is a foreground `mediaProjection` service with a Stop
   notification action; `HostEngine` owns the rotating 5-minute OTP (also rotated after approval),
-  direct/LAN/relay listeners, consent prompts (`HostRuntime`, 60 s), active session map and frame
+  direct/LAN/relay listeners, consent prompts (`HostRuntime`, 60 s), incoming file-offer prompts
+  (`HostRuntime.askFileOffer` + `HostSession.onFileOffered`, 60 s, Accept/Decline), per-session
+  chat threads (`HostRuntime` in-memory transcript/unread + `HostSession.sendChat`), active session map, frame
   broadcast; `HostScreenCapture` captures MediaProjection frames with a configurable longest side
   (1280/1920/2560, default 1920), registers a `DisplayManager` listener, resizes the VirtualDisplay
   and swaps the ImageReader on rotation/display-size changes, and reports the new `DisplayInfo`

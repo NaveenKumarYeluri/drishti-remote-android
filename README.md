@@ -9,7 +9,7 @@
 phone or tablet to a Windows or Linux PC and view its screen, control mouse and keyboard, sync
 the clipboard, and transfer files, with end-to-end encryption.
 
-> **Status:** Android remote desktop now works in **both directions** (Milestones 1-26
+> **Status:** Android remote desktop now works in **both directions** (Milestones 1-27
 > implemented or in polish, covered by JVM tests plus CI build/lint/R8 checks): controller sessions mirror
 > the latest Windows controller-visible features through Direct P2P UDP hole punching (`86ccdf2`)
 > plus IPv4/IPv6 multi-port P2P candidates, release polish (cancellable resume-hash progress with an in-memory key cache, cancellable
@@ -41,11 +41,13 @@ the clipboard, and transfer files, with end-to-end encryption.
   controller `clipboard_get`/`clipboard_set`/binary text and image packets plus 700 ms host
   clipboard polling with echo suppression; image and file reads cached by clip timestamp/URI; works while
   the Android app is foreground — Android 10+ blocks background clipboard reads), incoming
-  controller file transfers (including clipboard file batches, applied to the Android clipboard
-  after the final file) saved to `Downloads/DrishtiRemote` (resumable, 2 GiB cap, unique
-  names, view-only blocked; Android 8-9 asks for storage permission in the Host tab), **Send
-  file** per active controller from the Host tab (SAF picker, progress/cancel, resumable 2 GiB
-  cap, hidden and blocked for view-only sessions), optional **Share system audio** for the host
+  controller file transfers prompt **Accept/Decline** for regular files (clipboard file batches
+  still apply automatically after the final file) and save to `Downloads/DrishtiRemote` (resumable,
+  2 GiB cap, unique names, view-only blocked; Android 8-9 asks for storage permission in the Host
+  tab), **Send file** per active controller from the Host tab (SAF picker, progress with bytes/total,
+  Pause/Resume, Cancel and Retry, resumable 2 GiB cap, hidden and blocked for view-only sessions),
+  encrypted in-session **host chat** with unread badge, ephemeral transcript and reply box, and
+  long response timeouts (75 s) so remote users have time to Accept/Decline file offers, optional **Share system audio** for the host
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
   capture as 48 kHz stereo PCM to controllers, works in view-only, never recorded or logged),
   Direct P2P (relay sessions upgrade to encrypted IPv4/IPv6 UDP hole punching with multiple candidate ports per address family when the relay advertises
@@ -90,7 +92,10 @@ the clipboard, and transfer files, with end-to-end encryption.
   navigation bar/rail for phones and tablets, TalkBack labels, and compact layouts.
 - **Viewer and input** - live JPEG stream, view-only mode, direct-touch and trackpad gestures,
   keyboard/IME text and sticky modifiers, multi-monitor switching with live display-list refresh
-  when the host re-announces its layout, quality presets, connection
+  when the host re-announces its layout, quality presets, file transfer with byte progress,
+  Pause/Resume, Cancel and Retry after failures (including unknown-size content providers spooled
+  to a temporary cache copy), encrypted chat with unread count, and a process-wide controller
+  session holder that keeps the connection alive across Activity recreation/backgrounding.
   quality labels and copyable diagnostics. The viewer keeps the Android status bar (clock,
   battery, connectivity) visible with light icons on the black background and hides only the
   navigation bar.
