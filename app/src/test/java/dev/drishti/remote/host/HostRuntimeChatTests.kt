@@ -15,7 +15,8 @@ class HostRuntimeChatTests {
         try {
             HostRuntime.appendChatMessage("s1", "Controller", fromController = true, text = "hello")
             var state = HostRuntime.state.value
-            var thread = assertNotNull(state.chatThreads["s1"])
+            var thread = state.chatThreads["s1"]
+            assertNotNull(thread)
             assertEquals(1, thread!!.lines.size)
             assertTrue(thread.lines[0].fromController)
             assertEquals(1, thread.unread)
@@ -24,7 +25,7 @@ class HostRuntimeChatTests {
 
             HostRuntime.appendChatMessage("s1", "Controller", fromController = false, text = "reply")
             state = HostRuntime.state.value
-            thread = assertNotNull(state.chatThreads["s1"])
+            thread = state.chatThreads["s1"]
             assertEquals(2, thread!!.lines.size)
             assertFalse(thread.lines[1].fromController)
             assertEquals(1, thread.unread)
@@ -60,7 +61,8 @@ class HostRuntimeChatTests {
             repeat(ChatRules.MAX_HISTORY_ENTRIES + 5) { index ->
                 HostRuntime.appendChatMessage("s2", "Controller", fromController = true, text = "line $index")
             }
-            val thread = assertNotNull(HostRuntime.state.value.chatThreads["s2"])
+            val thread = HostRuntime.state.value.chatThreads["s2"]
+            assertNotNull(thread)
             assertEquals(ChatRules.MAX_HISTORY_ENTRIES, thread!!.lines.size)
             assertEquals("line 5", thread.lines.first().text)
             assertEquals("line 204", thread.lines.last().text)
