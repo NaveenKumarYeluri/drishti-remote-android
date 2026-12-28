@@ -5,6 +5,7 @@ import dev.drishti.core.crypto.SecureChannel
 import dev.drishti.core.crypto.SecureChannelException
 import dev.drishti.core.crypto.Srp
 import dev.drishti.core.crypto.SrpHostSession
+import dev.drishti.core.crypto.SrpVerifier
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.transport.Transport
@@ -51,8 +52,9 @@ data class HostHandshakeResult(
 
 /**
  * Host side of the SRP-6a handshake carried over the pre-session text channel. Supports attended
- * sessions with a one-time code and an approval callback; unattended passwords are rejected with
- * `unattended_disabled` on the Android host.
+ * sessions with a one-time code plus an approval callback, and optional unattended password
+ * sessions backed by a stored [SrpVerifier] (password connections skip the approval prompt and
+ * fail with `unattended_disabled` when no verifier is configured).
  */
 object HostHandshake {
     const val PROTOCOL_VERSION = 1
@@ -65,11 +67,12 @@ object HostHandshake {
         transport: Transport,
         oneTimeCode: String,
         approve: suspend (HostConsentRequest) -> Boolean,
+        unattendedVerifier: SrpVerifier? = null,
         handshakeTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS,
         approvalTimeoutMs: Long = DEFAULT_APPROVAL_TIMEOUT_MS,
     ): HostHandshakeResult {
         val normalizedCode = OneTimeCode.normalize(oneTimeCode)
-        if (normalizedCode.isEmpty()) {
+        if (normalizedCode.isEmpty() && unattendedVerifier == null) {
             closeQuietly(transport)
             return HostHandshakeResult.fail(HandshakeErrors.CONNECTIONS_DISABLED, "Hosting is not accepting connections.")
         }
@@ -96,18 +99,47 @@ object HostHandshake {
                     "The controller uses an incompatible protocol version.",
                 )
             }
-            if (hello.authMode != ControlTypes.AUTH_CODE) {
-                val code = if (hello.authMode == ControlTypes.AUTH_PASSWORD) {
-                    HandshakeErrors.UNATTENDED_DISABLED
-                } else {
-                    HandshakeErrors.INVALID_REQUEST
-                }
-                sendWireError(transport, code, HandshakeErrors.toUserMessage(code))
-                return HostHandshakeResult.fail(code).copy(controllerName = hello.controllerName)
+            val isPassword = hello.authMode == ControlTypes.AUTH_PASSWORD
+            if (hello.authMode != ControlTypes.AUTH_CODE && !isPassword) {
+                sendWireError(transport, HandshakeErrors.INVALID_REQUEST, HandshakeErrors.toUserMessage(HandshakeErrors.INVALID_REQUEST))
+                return HostHandshakeResult.fail(HandshakeErrors.INVALID_REQUEST).copy(controllerName = hello.controllerName)
+            }
+            if (isPassword && unattendedVerifier == null) {
+                sendWireError(
+                    transport,
+                    HandshakeErrors.UNATTENDED_DISABLED,
+                    HandshakeErrors.toUserMessage(HandshakeErrors.UNATTENDED_DISABLED),
+                )
+                return HostHandshakeResult.fail(HandshakeErrors.UNATTENDED_DISABLED)
+                    .copy(controllerName = hello.controllerName)
             }
 
-            val verifier = Srp.createVerifier(Srp.DEFAULT_IDENTITY, normalizedCode)
-            val srp = SrpHostSession(verifier)
+            val requiresApproval = !isPassword
+            val verifier = if (isPassword) {
+                unattendedVerifier!!
+            } else {
+                if (normalizedCode.isEmpty()) {
+                    sendWireError(
+                        transport,
+                        HandshakeErrors.CONNECTIONS_DISABLED,
+                        HandshakeErrors.toUserMessage(HandshakeErrors.CONNECTIONS_DISABLED),
+                    )
+                    return HostHandshakeResult.fail(HandshakeErrors.CONNECTIONS_DISABLED)
+                        .copy(controllerName = hello.controllerName)
+                }
+                Srp.createVerifier(Srp.DEFAULT_IDENTITY, normalizedCode)
+            }
+            val srp = try {
+                SrpHostSession(verifier)
+            } catch (_: Exception) {
+                sendWireError(
+                    transport,
+                    HandshakeErrors.CONNECTIONS_DISABLED,
+                    "Host credentials are invalid.",
+                )
+                return HostHandshakeResult.fail(HandshakeErrors.CONNECTIONS_DISABLED)
+                    .copy(controllerName = hello.controllerName)
+            }
             transport.sendText(
                 buildJsonObject {
                     put("t", "challenge")
@@ -139,27 +171,29 @@ object HostHandshake {
             val active = SecureSession(transport, hostChannel)
             session = active
 
-            val consent = HostConsentRequest(
-                controllerName = hello.controllerName,
-                viewOnly = hello.viewOnly,
-                authMode = hello.authMode,
-                transportKind = transport.kind,
-            )
-            val decision: Boolean? = try {
-                withTimeoutOrNull(approvalTimeoutMs) { approve(consent) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                false
-            }
-            if (decision != true) {
-                val reason = if (decision == null) HandshakeErrors.APPROVAL_TIMEOUT else HandshakeErrors.REJECTED
-                try {
-                    active.sendControl(ControlMessage(type = ControlTypes.REJECTED, reason = reason))
+            if (requiresApproval) {
+                val consent = HostConsentRequest(
+                    controllerName = hello.controllerName,
+                    viewOnly = hello.viewOnly,
+                    authMode = hello.authMode,
+                    transportKind = transport.kind,
+                )
+                val decision: Boolean? = try {
+                    withTimeoutOrNull(approvalTimeoutMs) { approve(consent) }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
-                    // Best effort rejection; the transport closes below.
+                    false
                 }
-                return HostHandshakeResult.fail(reason).copy(controllerName = hello.controllerName)
+                if (decision != true) {
+                    val reason = if (decision == null) HandshakeErrors.APPROVAL_TIMEOUT else HandshakeErrors.REJECTED
+                    try {
+                        active.sendControl(ControlMessage(type = ControlTypes.REJECTED, reason = reason))
+                    } catch (_: Exception) {
+                        // Best effort rejection; the transport closes below.
+                    }
+                    return HostHandshakeResult.fail(reason).copy(controllerName = hello.controllerName)
+                }
             }
 
             val response = ControlMessage(type = ControlTypes.ACCEPTED, viewOnly = hello.viewOnly)

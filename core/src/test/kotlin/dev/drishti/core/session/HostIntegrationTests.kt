@@ -1,5 +1,7 @@
 package dev.drishti.core.session
 
+import dev.drishti.core.crypto.Srp
+import dev.drishti.core.crypto.SrpVerifier
 import dev.drishti.core.protocol.ControlMessage
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.core.protocol.DisplayInfo
@@ -104,6 +106,7 @@ class HostIntegrationTests {
         approve: suspend (HostConsentRequest) -> Boolean = { true },
         clipboardText: String? = "host initial",
         clipboardImagePng: ByteArray? = null,
+        unattendedVerifier: SrpVerifier? = null,
     ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
@@ -121,6 +124,7 @@ class HostIntegrationTests {
                     consentRequests += request
                     approve(request)
                 },
+                unattendedVerifier = unattendedVerifier,
             )
             hostHandshake.complete(result)
             if (result.success) {
@@ -152,13 +156,18 @@ class HostIntegrationTests {
         )
     }
 
-    private suspend fun connect(fixture: HostFixture, viewOnly: Boolean = false): ControllerSessionResult {
+    private suspend fun connect(
+        fixture: HostFixture,
+        viewOnly: Boolean = false,
+        secret: String = code,
+        authMode: String = ControlTypes.AUTH_CODE,
+    ): ControllerSessionResult {
         val transport = TcpTransport.connect("127.0.0.1", fixture.server.localPort)
         return withTimeout(8_000) {
             ControllerSession.connect(
                 transport = transport,
-                secret = code,
-                authMode = ControlTypes.AUTH_CODE,
+                secret = secret,
+                authMode = authMode,
                 controllerName = "Pixel",
                 viewOnly = viewOnly,
                 platform = "android",
@@ -519,6 +528,43 @@ class HostIntegrationTests {
             assertEquals("Pixel", hostResult.controllerName)
         } finally {
             declinedFixture.close()
+        }
+    }
+
+    @Test
+    fun unattendedPasswordConnectsWithoutConsentAndWrongPasswordFails(): Unit = runBlocking {
+        val verifier = Srp.createVerifier(Srp.DEFAULT_IDENTITY, "password123")
+        val fixture = startHost(unattendedVerifier = verifier)
+        try {
+            val result = connect(
+                fixture,
+                secret = "password123",
+                authMode = ControlTypes.AUTH_PASSWORD,
+            )
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            assertTrue(fixture.consentRequests.isEmpty())
+            val hostResult = withTimeout(5_000) { fixture.hostHandshake.await() }
+            assertTrue(hostResult.success)
+            assertEquals(ControlTypes.AUTH_PASSWORD, hostResult.authMode)
+            assertEquals("Pixel", hostResult.controllerName)
+
+            val wrongTransport = TcpTransport.connect("127.0.0.1", fixture.server.localPort)
+            val wrong = withTimeout(8_000) {
+                ControllerSession.connect(
+                    transport = wrongTransport,
+                    secret = "wrong-password",
+                    authMode = ControlTypes.AUTH_PASSWORD,
+                    controllerName = "Pixel",
+                )
+            }
+            assertFalse(wrong.success)
+            assertEquals(HandshakeErrors.AUTH_FAILED, wrong.errorCode)
+
+            session.disconnect()
+            withTimeout(5_000) { fixture.hostEnd.await() }
+        } finally {
+            fixture.close()
         }
     }
 
