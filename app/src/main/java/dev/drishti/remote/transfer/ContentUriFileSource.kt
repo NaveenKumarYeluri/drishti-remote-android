@@ -9,6 +9,8 @@ import dev.drishti.core.transfer.FileTransferCanceledException
 import dev.drishti.core.transfer.FileTransferHash
 import dev.drishti.core.transfer.FileTransferSource
 import dev.drishti.core.transfer.ResumeKeyCache
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 
@@ -24,7 +26,40 @@ class ContentUriFileSource(
     private val uri: Uri,
     private val resumeKeyCache: ResumeKeyCache = defaultResumeKeyCache,
 ) : FileTransferSource {
-    private val resolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val resolver = appContext.contentResolver
+
+    /**
+     * Some content providers (for example certain file-manager/cloud READMEs or APK pickers)
+     * report an unknown size. The protocol needs the exact byte count before `file_start`, so
+     * fall back to a temporary cache copy when metadata is missing.
+     */
+    private val spooledFile: File? by lazy {
+        if (querySize() >= 0L) {
+            null
+        } else {
+            try {
+                val directory = File(appContext.cacheDir, "send-spool").apply { mkdirs() }
+                val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+                directory.listFiles()?.forEach { stale ->
+                    if (stale.isFile && stale.lastModified() < cutoff) {
+                        try {
+                            stale.delete()
+                        } catch (_: Exception) {
+                            // Best effort cleanup.
+                        }
+                    }
+                }
+                val target = File(directory, "upload-${System.nanoTime()}.tmp")
+                openRaw().use { input ->
+                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                }
+                target
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     override val fileName: String by lazy {
         queryName()
@@ -32,11 +67,19 @@ class ContentUriFileSource(
             ?: "file"
     }
 
-    override val fileSize: Long by lazy { querySize() }
+    override val fileSize: Long by lazy { spooledFile?.length() ?: querySize() }
 
     private val lastModifiedMs: Long by lazy { queryLastModified() }
 
-    override fun open(): InputStream =
+    override fun open(): InputStream {
+        val spooled = spooledFile
+        if (spooled != null && spooled.isFile) {
+            return spooled.inputStream()
+        }
+        return openRaw()
+    }
+
+    private fun openRaw(): InputStream =
         resolver.openInputStream(uri) ?: throw IOException("Could not open the selected file.")
 
     override fun computeResumeKeyWithProgress(
