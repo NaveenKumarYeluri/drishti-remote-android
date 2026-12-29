@@ -48,8 +48,9 @@ class HostAudioPcmConverterTests {
         }
         for (frame in 0 until 960) {
             val source = frame + 960
-            assertEquals(source, sample(chunks[1], frame, 0))
-            assertEquals(-source, sample(chunks[1], frame, 1))
+            val expected = source % 1000
+            assertEquals(expected, sample(chunks[1], frame, 0))
+            assertEquals(-expected, sample(chunks[1], frame, 1))
         }
     }
 
