@@ -80,6 +80,7 @@ class HostRuntimeChatTests {
     @Test
     fun fileOfferPromptAutoAcceptAppliesOnlyToAcceptedSession() = runBlocking {
         HostRuntime.markStarting("123456789", "Test phone", 47821, "")
+        HostRuntime.update { it.copy(isRunning = true, isStarting = false) }
         try {
             val request = HostFileOfferRequest(
                 transferId = UUID.randomUUID(),
