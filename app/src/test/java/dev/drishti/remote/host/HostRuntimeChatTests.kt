@@ -1,6 +1,12 @@
 package dev.drishti.remote.host
 
 import dev.drishti.core.protocol.ChatRules
+import dev.drishti.core.session.HostFileOfferRequest
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -69,5 +75,39 @@ class HostRuntimeChatTests {
         } finally {
             HostRuntime.resetStopped("123456789", "Test phone")
         }
+    }
+
+    @Test
+    fun fileOfferPromptAutoAcceptAppliesOnlyToAcceptedSession() = runBlocking {
+        HostRuntime.markStarting("123456789", "Test phone", 47821, "")
+        try {
+            val request = HostFileOfferRequest(
+                transferId = UUID.randomUUID(),
+                fileName = "photo.jpg",
+                fileSize = 1024L,
+                expiresAtMs = System.currentTimeMillis() + 5_000L,
+            )
+            var accepted = false
+            val askJob = launch(Dispatchers.Default) {
+                accepted = HostRuntime.askFileOffer("session-1", "Controller", request, 5_000L)
+            }
+            var offer = HostRuntime.state.value.pendingFileOffer
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (offer == null && System.currentTimeMillis() < deadline) {
+                delay(10L)
+                offer = HostRuntime.state.value.pendingFileOffer
+            }
+            assertNotNull(offer)
+            assertFalse(HostRuntime.isFileOfferAutoAccepted("session-1"))
+
+            HostRuntime.respondFileOffer(offer!!.id, accept = true, autoAcceptForSession = true)
+            askJob.join()
+            assertTrue(accepted)
+            assertTrue(HostRuntime.isFileOfferAutoAccepted("session-1"))
+            assertFalse(HostRuntime.isFileOfferAutoAccepted("session-2"))
+        } finally {
+            HostRuntime.resetStopped("123456789", "Test phone")
+        }
+        assertFalse(HostRuntime.isFileOfferAutoAccepted("session-1"))
     }
 }
