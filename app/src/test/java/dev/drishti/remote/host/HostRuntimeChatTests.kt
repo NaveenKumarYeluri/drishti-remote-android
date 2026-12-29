@@ -78,6 +78,36 @@ class HostRuntimeChatTests {
     }
 
     @Test
+    fun clearSessionFileStateRemovesOnlyEndedSessionUi() {
+        HostRuntime.markStarting("123456789", "Test phone", 47821, "")
+        HostRuntime.update {
+            it.copy(
+                isRunning = true,
+                isStarting = false,
+                activeFileSend = HostFileSendUi("s1", "Controller", "a.bin", 10L, 100L),
+                activeFileReceive = HostFileReceiveUi("s2", "Controller", "b.bin", 5L, 50L),
+                failedFileSend = HostFailedFileSendUi("s1", "Controller", "c.bin", "canceled"),
+                fileSendNotice = "File sent: d.bin",
+            )
+        }
+        try {
+            HostRuntime.clearSessionFileState("s1", clearNotice = true)
+            var state = HostRuntime.state.value
+            assertNull(state.activeFileSend)
+            assertNull(state.failedFileSend)
+            assertNull(state.fileSendNotice)
+            assertNotNull(state.activeFileReceive)
+            assertEquals("s2", state.activeFileReceive?.sessionId)
+
+            HostRuntime.clearSessionFileState("s2", clearNotice = false)
+            state = HostRuntime.state.value
+            assertNull(state.activeFileReceive)
+        } finally {
+            HostRuntime.resetStopped("123456789", "Test phone")
+        }
+    }
+
+    @Test
     fun fileOfferPromptAutoAcceptAppliesOnlyToAcceptedSession() = runBlocking {
         HostRuntime.markStarting("123456789", "Test phone", 47821, "")
         HostRuntime.update { it.copy(isRunning = true, isStarting = false) }

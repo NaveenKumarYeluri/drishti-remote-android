@@ -592,7 +592,9 @@ class HostSession(
                     offset += read
                     val now = System.nanoTime()
                     if (state.clipboardGroup == null &&
-                        (offset >= state.size || now - lastReportNanos >= PROGRESS_INTERVAL_NANOS)
+                        (offset >= state.size ||
+                            state.paused ||
+                            now - lastReportNanos >= PROGRESS_INTERVAL_NANOS)
                     ) {
                         lastReportNanos = now
                         onProgress?.invoke(

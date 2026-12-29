@@ -119,9 +119,13 @@ class HostEngine(
     private var relayConnection: RelayHostConnection? = null
 
     private val fileSendLock = Any()
+    private val sessionFileUiLock = Any()
     private var fileSendJob: Job? = null
     private var activeFileSendSession: HostSession? = null
     private var lastFailedFileSend: PendingFileRetry? = null
+
+    @Volatile
+    private var lastFileSendNoticeSessionId: String? = null
 
     @Volatile
     private var suppressFailedFileSend: Boolean = false
@@ -232,34 +236,40 @@ class HostEngine(
                 }
                 val suppressed = suppressFailedFileSend
                 suppressFailedFileSend = false
-                if (!outcome.success && !suppressed) {
-                    lastFailedFileSend = PendingFileRetry(
-                        sessionId = sessionId,
-                        controllerName = entry.session.controllerName,
-                        fileName = fileName,
-                        uri = uri,
+                synchronized(sessionFileUiLock) {
+                    val sessionStillActive = sessions[sessionId] != null
+                    if (!outcome.success && !suppressed && sessionStillActive) {
+                        lastFailedFileSend = PendingFileRetry(
+                            sessionId = sessionId,
+                            controllerName = entry.session.controllerName,
+                            fileName = fileName,
+                            uri = uri,
+                        )
+                    } else if (lastFailedFileSend?.sessionId == sessionId) {
+                        lastFailedFileSend = null
+                    }
+                    lastFileSendNoticeSessionId = if (sessionStillActive) sessionId else null
+                    AppLog.info(
+                        "Host",
+                        "Outgoing file transfer ended (success=${outcome.success}, canceled=${outcome.canceled}, resumed=${outcome.resumed}).",
                     )
-                }
-                AppLog.info(
-                    "Host",
-                    "Outgoing file transfer ended (success=${outcome.success}, canceled=${outcome.canceled}, resumed=${outcome.resumed}).",
-                )
-                updateHostState { state ->
-                    state.copy(
-                        activeFileSend = null,
-                        fileSendNotice = if (suppressed) null else notice,
-                        failedFileSend = if (outcome.success || suppressed) {
-                            null
-                        } else {
-                            HostFailedFileSendUi(
-                                sessionId = sessionId,
-                                controllerName = entry.session.controllerName,
-                                fileName = fileName,
-                                message = outcome.errorMessage?.takeIf { it.isNotBlank() }
-                                    ?: if (canceled) "Transfer canceled." else "The file was not sent.",
-                            )
-                        },
-                    )
+                    updateHostState { state ->
+                        state.copy(
+                            activeFileSend = null,
+                            fileSendNotice = if (suppressed || !sessionStillActive) null else notice,
+                            failedFileSend = if (outcome.success || suppressed || !sessionStillActive) {
+                                null
+                            } else {
+                                HostFailedFileSendUi(
+                                    sessionId = sessionId,
+                                    controllerName = entry.session.controllerName,
+                                    fileName = fileName,
+                                    message = outcome.errorMessage?.takeIf { it.isNotBlank() }
+                                        ?: if (canceled) "Transfer canceled." else "The file was not sent.",
+                                )
+                            },
+                        )
+                    }
                 }
             } finally {
                 synchronized(fileSendLock) {
@@ -482,7 +492,11 @@ class HostEngine(
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun startAudioCapture(screenCapture: HostScreenCapture) {
-        val projection = screenCapture.activeProjection ?: return
+        val projection = screenCapture.activeProjection
+        if (projection == null) {
+            AppLog.warn("Host", "Could not start host system audio sharing: no active projection.")
+            return
+        }
         val channel = Channel<ByteArray>(
             capacity = AUDIO_QUEUE_CAPACITY,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -493,14 +507,26 @@ class HostEngine(
                 broadcastAudio(pcm)
             }
         }
-        val capture = HostAudioCapture(appContext, projection) { pcm -> channel.trySend(pcm) }
+        val capture = HostAudioCapture(
+            context = appContext,
+            projection = projection,
+            onChunk = { pcm -> channel.trySend(pcm) },
+            onFailure = { reason ->
+                AppLog.warn("Host", "Host system audio capture stopped: $reason")
+                HostRuntime.update { state ->
+                    if (state.isRunning) state.copy(audioSharing = false) else state
+                }
+            },
+        )
         val started = try {
             capture.start()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.warn("Host", "Host audio capture start failed (${e.javaClass.simpleName}).")
             false
         }
         if (!started) {
-            AppLog.warn("Host", "Could not start host system audio sharing.")
+            val detail = capture.lastError?.takeIf { it.isNotBlank() } ?: "unknown error"
+            AppLog.warn("Host", "Could not start host system audio sharing: $detail.")
             try {
                 capture.stop()
             } catch (_: Exception) {
@@ -893,12 +919,15 @@ class HostEngine(
                 if (activeFileReceiveSession === sessionHolder) {
                     activeFileReceiveSession = null
                 }
-                HostRuntime.update { state ->
-                    if (state.activeFileReceive?.sessionId == sessionId) {
-                        state.copy(activeFileReceive = null)
-                    } else {
-                        state
+                synchronized(sessionFileUiLock) {
+                    if (lastFailedFileSend?.sessionId == sessionId) {
+                        lastFailedFileSend = null
                     }
+                    val clearNotice = lastFileSendNoticeSessionId == sessionId
+                    if (clearNotice) {
+                        lastFileSendNoticeSessionId = null
+                    }
+                    HostRuntime.clearSessionFileState(sessionId, clearNotice)
                 }
                 HostRuntime.removeChatThread(sessionId)
                 publishActiveSessions()

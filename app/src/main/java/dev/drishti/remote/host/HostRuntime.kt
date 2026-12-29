@@ -282,6 +282,26 @@ object HostRuntime {
         }
     }
 
+    /** Clears stale per-session file-transfer UI when a controller session ends. */
+    fun clearSessionFileState(sessionId: String, clearNotice: Boolean = true) {
+        _state.update { state ->
+            var updated = state
+            if (updated.activeFileReceive?.sessionId == sessionId) {
+                updated = updated.copy(activeFileReceive = null)
+            }
+            if (updated.activeFileSend?.sessionId == sessionId) {
+                updated = updated.copy(activeFileSend = null)
+            }
+            if (updated.failedFileSend?.sessionId == sessionId) {
+                updated = updated.copy(failedFileSend = null)
+            }
+            if (clearNotice) {
+                updated = updated.copy(fileSendNotice = null)
+            }
+            updated
+        }
+    }
+
     fun resetStopped(deviceId: String, hostName: String) {
         denyPendingConsent()
         denyPendingFileOffer()

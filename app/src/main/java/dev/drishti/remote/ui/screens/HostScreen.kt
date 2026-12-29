@@ -290,6 +290,12 @@ fun HostScreen(
                         }
                         if (hostState.audioSharing) {
                             InfoRow(label = "Audio", value = "Sharing system audio")
+                        } else if (settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            Text(
+                                text = "System audio sharing is not active for this hosting run. Allow audio capture and restart hosting to share system audio.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                         if (hostState.activeSessions.isNotEmpty()) {
                             Text(
