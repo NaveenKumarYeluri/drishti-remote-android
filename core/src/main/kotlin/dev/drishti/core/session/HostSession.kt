@@ -179,6 +179,9 @@ class HostSession(
     private val outgoingLock = Any()
     private var outgoingFile: OutgoingFile? = null
 
+    @Volatile
+    private var outgoingCancelPending: Boolean = false
+
     private val _streamConfig = MutableStateFlow(HostStreamConfig())
     val streamConfig: StateFlow<HostStreamConfig> = _streamConfig.asStateFlow()
 
@@ -217,46 +220,68 @@ class HostSession(
             if (!viewOnly) {
                 clipboardFileJob = launch {
                     for (files in clipboardFileQueue) {
-                        sendClipboardFileBatch(files)
+                        try {
+                            sendClipboardFileBatch(files)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Clipboard file sync is best effort; a bad provider entry must not end the session.
+                        }
                     }
                 }
                 // Snapshot the current clipboard so polling only pushes changes made after connect;
                 // the controller asks for the initial value with clipboard_get.
                 readLocalClipboardSnapshot()?.let { clipboardSignature = it.signature }
-                clipboardJob = launch { clipboardLoop() }
+                clipboardJob = launch {
+                    try {
+                        clipboardLoop()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Background clipboard polling must not end the remote session.
+                    }
+                }
             }
 
             loop@ while (!closed.get()) {
                 val packet = secure.receive() ?: break@loop
-                when (packet) {
-                    is SessionPacket.Control -> {
-                        val ended = handleControl(packet.message)
-                        if (ended != null) {
-                            reason = ended
-                            break@loop
+                try {
+                    when (packet) {
+                        is SessionPacket.Control -> {
+                            val ended = handleControl(packet.message)
+                            if (ended != null) {
+                                reason = ended
+                                break@loop
+                            }
                         }
-                    }
 
-                    is SessionPacket.ClipboardText -> {
-                        if (!viewOnly) {
-                            applyClipboardFromController(packet.text)
+                        is SessionPacket.ClipboardText -> {
+                            if (!viewOnly) {
+                                applyClipboardFromController(packet.text)
+                            }
                         }
-                    }
 
-                    is SessionPacket.ClipboardImage -> {
-                        if (!viewOnly) {
-                            applyClipboardImageFromController(packet.png)
+                        is SessionPacket.ClipboardImage -> {
+                            if (!viewOnly) {
+                                applyClipboardImageFromController(packet.png)
+                            }
                         }
-                    }
 
-                    is SessionPacket.FileChunk -> {
-                        if (!viewOnly) {
-                            handleFileChunk(packet.chunk)
+                        is SessionPacket.FileChunk -> {
+                            if (!viewOnly) {
+                                handleFileChunk(packet.chunk)
+                            }
                         }
-                    }
 
-                    is SessionPacket.Video -> Unit
-                    is SessionPacket.Audio -> Unit
+                        is SessionPacket.Video -> Unit
+                        is SessionPacket.Audio -> Unit
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A single malformed control or platform input failure must not end the session.
                 }
             }
         } catch (e: CancellationException) {
@@ -394,7 +419,24 @@ class HostSession(
         ) {
             return FileTransferOutcome.fail("The clipboard file group is not valid.")
         }
-        val safeName = FileTransferRules.sanitizeFileName(source.fileName)
+        val pendingCancel = synchronized(outgoingLock) {
+            if (outgoingCancelPending) {
+                outgoingCancelPending = false
+                true
+            } else {
+                false
+            }
+        }
+        if (pendingCancel) {
+            return FileTransferOutcome.fail(CANCELED_MESSAGE)
+        }
+        val safeName = FileTransferRules.sanitizeFileName(
+            try {
+                source.fileName
+            } catch (_: Exception) {
+                return FileTransferOutcome.fail("Could not read the file.")
+            },
+        )
         if (safeName.isEmpty()) {
             return FileTransferOutcome.fail("The file name is not valid.")
         }
@@ -451,6 +493,7 @@ class HostSession(
                 return FileTransferOutcome.fail("Could not read the file.")
             }
             currentCoroutineContext().ensureActive()
+            state.errorMessage?.let { error -> return finishOutgoingError(state, error) }
             try {
                 sendControl(
                     ControlMessage(
@@ -467,11 +510,13 @@ class HostSession(
                 return FileTransferOutcome.fail("The connection was lost.")
             }
             started = true
+            state.started = true
+            state.errorMessage?.let { error -> return finishOutgoingError(state, error) }
 
             val accept = withTimeoutOrNull(ACCEPT_TIMEOUT_MS) { state.accepted.await() }
                 ?: return failOutgoingFile(state, "The remote PC did not respond to the file offer.", sendCancel = true)
             if (accept.error != null) {
-                return FileTransferOutcome.fail(accept.error)
+                return finishOutgoingError(state, accept.error)
             }
             val displayName = accept.fileName?.takeIf { it.isNotBlank() } ?: state.fileName
             state.acceptedName = displayName
@@ -515,12 +560,12 @@ class HostSession(
                 while (offset < state.size) {
                     currentCoroutineContext().ensureActive()
                     state.errorMessage?.let { error ->
-                        return FileTransferOutcome.fail(error)
+                        return finishOutgoingError(state, error)
                     }
                     while (state.paused) {
                         currentCoroutineContext().ensureActive()
                         state.errorMessage?.let { error ->
-                            return FileTransferOutcome.fail(error)
+                            return finishOutgoingError(state, error)
                         }
                         withTimeoutOrNull(200L) { state.resumeSignal.receive() }
                     }
@@ -566,7 +611,7 @@ class HostSession(
             }
 
             state.errorMessage?.let { error ->
-                return FileTransferOutcome.fail(error)
+                return finishOutgoingError(state, error)
             }
             currentCoroutineContext().ensureActive()
             try {
@@ -584,7 +629,7 @@ class HostSession(
             val done = withTimeoutOrNull(RESPONSE_TIMEOUT_MS) { state.finished.await() }
                 ?: return failOutgoingFile(state, "The remote PC did not confirm the transfer.", sendCancel = true)
             if (done.error != null) {
-                return FileTransferOutcome.fail(done.error)
+                return finishOutgoingError(state, done.error)
             }
             val savedName = done.fileName?.takeIf { it.isNotBlank() } ?: displayName
             if (state.clipboardGroup == null) {
@@ -638,6 +683,35 @@ class HostSession(
     /** True while the active outgoing host file transfer is paused. */
     fun isOutgoingFilePaused(): Boolean =
         synchronized(outgoingLock) { outgoingFile }?.paused ?: false
+
+    /**
+     * Marks the active outgoing host file transfer as canceled and wakes any waiting send loop.
+     * Returns the transfer id when the remote side may need an explicit `host_file_cancel`.
+     */
+    fun requestCancelOutgoingFile(): UUID? {
+        val state = synchronized(outgoingLock) { outgoingFile }
+        if (state == null) {
+            outgoingCancelPending = true
+            return null
+        }
+        val message = CANCELED_MESSAGE
+        state.errorMessage = message
+        state.paused = false
+        state.accepted.complete(OutgoingAccepted(null, message, 0L))
+        state.finished.complete(OutgoingFinished(null, message))
+        state.resumeSignal.trySend(Unit)
+        return state.id
+    }
+
+    /** Clears a cancel requested before the next send coroutine opened its transfer state. */
+    fun clearPendingOutgoingCancel() {
+        outgoingCancelPending = false
+    }
+
+    /** Sends `host_file_cancel` for [transferId] outside a canceled send coroutine. */
+    suspend fun notifyOutgoingFileCancel(transferId: UUID) {
+        sendHostFileCancel(transferId)
+    }
 
     /** Aborts the session immediately. */
     fun abort() {
@@ -828,6 +902,9 @@ class HostSession(
         @Volatile
         var paused: Boolean = false
 
+        @Volatile
+        var started: Boolean = false
+
         val resumeSignal = Channel<Unit>(Channel.CONFLATED)
     }
 
@@ -910,6 +987,16 @@ class HostSession(
         sendCancel: Boolean,
     ): FileTransferOutcome {
         if (sendCancel && !closed.get()) {
+            sendHostFileCancel(state.id)
+        }
+        return FileTransferOutcome.fail(message)
+    }
+
+    private suspend fun finishOutgoingError(
+        state: OutgoingFile,
+        message: String,
+    ): FileTransferOutcome {
+        if (message == CANCELED_MESSAGE && state.started && !closed.get()) {
             sendHostFileCancel(state.id)
         }
         return FileTransferOutcome.fail(message)
@@ -1602,6 +1689,7 @@ class HostSession(
 
     companion object {
         const val MAX_CLIPBOARD_CHARS = 1024 * 1024
+        const val CANCELED_MESSAGE = "Transfer canceled."
         private const val CLIPBOARD_POLL_MS = 700L
         private const val ACCEPT_TIMEOUT_MS = 75_000L
         private const val RESPONSE_TIMEOUT_MS = 30_000L

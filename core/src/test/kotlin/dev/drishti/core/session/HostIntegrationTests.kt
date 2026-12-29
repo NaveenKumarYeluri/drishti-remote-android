@@ -946,6 +946,28 @@ class HostIntegrationTests {
                     cancelJob.join()
                     assertTrue(cancelOutcome?.canceled == true, "Expected canceled outcome: $cancelOutcome")
                     assertFalse(File(receiveDir, "cancel.bin").exists())
+
+                    // Cancel via HostSession.requestCancelOutgoingFile (used by the host Cancel/Dismiss UI)
+                    // wakes the send loop, sends host_file_cancel, clears outgoing state and allows another send.
+                    val hostCancelPayload = ByteArray(2 * 1024 * 1024) { index -> ((index * 11) % 251).toByte() }
+                    val hostCancelFile = File(sourceDir, "host-cancel.bin").apply { writeBytes(hostCancelPayload) }
+                    var hostCancelOutcome: FileTransferOutcome? = null
+                    val hostCancelJob = launch(Dispatchers.IO) {
+                        hostCancelOutcome = hostSession.sendFile(LocalFileSource(hostCancelFile)) { update ->
+                            if (!update.preparing && update.bytesTransferred > 0L) {
+                                hostSession.requestCancelOutgoingFile()
+                            }
+                        }
+                    }
+                    hostCancelJob.join()
+                    assertFalse(hostCancelOutcome?.success ?: true)
+                    assertEquals(HostSession.CANCELED_MESSAGE, hostCancelOutcome?.errorMessage)
+                    assertFalse(File(receiveDir, "host-cancel.bin").exists())
+
+                    val afterCancelFile = File(sourceDir, "after-cancel.txt").apply { writeText("ok") }
+                    val afterCancelOutcome = hostSession.sendFile(LocalFileSource(afterCancelFile))
+                    assertTrue(afterCancelOutcome.success, afterCancelOutcome.errorMessage)
+                    assertContentEquals("ok".toByteArray(), File(receiveDir, "after-cancel.txt").readBytes())
                 } finally {
                     autoResponder.cancel()
                     engine.close()

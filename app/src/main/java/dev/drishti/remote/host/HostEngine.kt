@@ -124,6 +124,9 @@ class HostEngine(
     private var lastFailedFileSend: PendingFileRetry? = null
 
     @Volatile
+    private var suppressFailedFileSend: Boolean = false
+
+    @Volatile
     private var activeFileReceiveSession: HostSession? = null
 
     private data class PendingFileRetry(
@@ -154,17 +157,15 @@ class HostEngine(
             return
         }
         val busy = synchronized(fileSendLock) {
-            if (fileSendJob?.isActive == true) {
-                true
-            } else {
-                false
-            }
+            fileSendJob != null
         }
         if (busy) {
             updateHostState { it.copy(fileSendNotice = "Another file transfer is already in progress.") }
             return
         }
         val source = ContentUriFileSource(appContext, uri)
+        suppressFailedFileSend = false
+        entry.session.clearPendingOutgoingCancel()
         activeFileSendSession = entry.session
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val selfJob = currentCoroutineContext()[Job]
@@ -216,6 +217,7 @@ class HostEngine(
                 } catch (_: Exception) {
                     FileTransferOutcome.fail("Could not read the file.")
                 }
+                val canceled = outcome.canceled || outcome.errorMessage == HostSession.CANCELED_MESSAGE
                 val notice = when {
                     outcome.success -> buildString {
                         append("File sent: ")
@@ -223,12 +225,14 @@ class HostEngine(
                         if (outcome.resumed) append(" (resumed)")
                     }
 
-                    outcome.canceled -> "File transfer canceled."
+                    canceled -> "File transfer canceled."
 
                     else -> "Could not send $fileName: " +
                         (outcome.errorMessage ?: "The connection was lost.")
                 }
-                if (!outcome.success) {
+                val suppressed = suppressFailedFileSend
+                suppressFailedFileSend = false
+                if (!outcome.success && !suppressed) {
                     lastFailedFileSend = PendingFileRetry(
                         sessionId = sessionId,
                         controllerName = entry.session.controllerName,
@@ -243,8 +247,8 @@ class HostEngine(
                 updateHostState { state ->
                     state.copy(
                         activeFileSend = null,
-                        fileSendNotice = notice,
-                        failedFileSend = if (outcome.success) {
+                        fileSendNotice = if (suppressed) null else notice,
+                        failedFileSend = if (outcome.success || suppressed) {
                             null
                         } else {
                             HostFailedFileSendUi(
@@ -252,7 +256,7 @@ class HostEngine(
                                 controllerName = entry.session.controllerName,
                                 fileName = fileName,
                                 message = outcome.errorMessage?.takeIf { it.isNotBlank() }
-                                    ?: if (outcome.canceled) "Transfer canceled." else "The file was not sent.",
+                                    ?: if (canceled) "Transfer canceled." else "The file was not sent.",
                             )
                         },
                     )
@@ -267,7 +271,7 @@ class HostEngine(
             }
         }
         synchronized(fileSendLock) {
-            if (fileSendJob?.isActive == true) {
+            if (fileSendJob != null) {
                 job.cancel()
                 updateHostState { it.copy(fileSendNotice = "Another file transfer is already in progress.") }
                 return
@@ -277,10 +281,29 @@ class HostEngine(
         job.start()
     }
 
-    /** Cancels the active outgoing file transfer, if any. */
+    /**
+     * Cancels the active outgoing file transfer, if any. The session is notified explicitly and
+     * the send loop wakes from prepare/pause/accept/complete waits without relying on coroutine
+     * cancellation cleanup so a later send can start immediately after the failure is dismissed.
+     */
     fun cancelFileSend() {
-        val job = synchronized(fileSendLock) { fileSendJob }
-        job?.cancel()
+        val session = synchronized(fileSendLock) { activeFileSendSession } ?: return
+        val transferId = try {
+            session.requestCancelOutgoingFile()
+        } catch (_: Exception) {
+            null
+        }
+        if (transferId != null) {
+            scope.launch {
+                try {
+                    session.notifyOutgoingFileCancel(transferId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The session loop reports connection failures.
+                }
+            }
+        }
     }
 
     /** Pauses or resumes the active outgoing host file transfer between chunks. */
@@ -339,7 +362,12 @@ class HostEngine(
     /** Dismisses the failed/canceled host file-send retry card. */
     fun dismissFailedFileSend() {
         lastFailedFileSend = null
-        updateHostState { it.copy(failedFileSend = null) }
+        val active = synchronized(fileSendLock) { fileSendJob != null }
+        if (active) {
+            suppressFailedFileSend = true
+            cancelFileSend()
+        }
+        updateHostState { it.copy(failedFileSend = null, fileSendNotice = null) }
     }
 
     /**
@@ -857,6 +885,9 @@ class HostEngine(
             } catch (e: CancellationException) {
                 endReason = "disconnected"
                 throw e
+            } catch (e: Exception) {
+                endReason = "host_error"
+                AppLog.warn("Host", "Session failed (${e.javaClass.simpleName}).")
             } finally {
                 sessions.remove(sessionId)
                 if (activeFileReceiveSession === sessionHolder) {
@@ -884,8 +915,8 @@ class HostEngine(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            AppLog.warn("Host", "Controller connection failed during session setup.")
+        } catch (e: Exception) {
+            AppLog.warn("Host", "Controller connection failed during session setup (${e.javaClass.simpleName}).")
         }
     }
 
