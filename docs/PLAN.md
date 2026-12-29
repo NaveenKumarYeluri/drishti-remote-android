@@ -902,23 +902,39 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   duplication, 96 kHz/24 kHz resampling, partial-frame carry) and
   `HostRuntimeChatTests.clearSessionFileStateRemovesOnlyEndedSessionUi`.
 
+## Remaining milestones (planned, starting 2026-12-30)
+
+Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
+**Microphone capture is intentionally last.**
+
+1. **Stabilization, manual QA and stable release gate** — Android 16 host + Windows controller QA
+   (file cancel/dismiss/next send, paused byte parity, session cleanup after reconnect,
+   right-side pane, reconnect formatting, system audio, clipboard, view-only, real-NAT P2P,
+   lock/screen-timeout/battery behavior); Windows manual E2E (DPI/multi-monitor, LAN/direct/relay/
+   P2P, recording/playback, audio, files, chat, update install on a tagged release); Android manual
+   checklist (TalkBack, tablet/large font, audio focus, update over release, R8 smoke test); tag
+   stable release.
+2. **Networking refinements** — mid-session P2P → relay fallback, HTTP proxy support, broader
+   IPv6/NAT polish.
+3. **Windows service / unattended mode** — Windows service, session-0 capture limitations,
+   UAC elevation/secure desktop support.
+4. **Linux host + controller** — X11/Wayland capture, uinput/Portal input, shared core/UI
+   (Android host/controller already exists).
+5. **Media and performance** — compressed audio codecs (Opus), H.264/AV1 hardware encoding,
+   WebRTC transport option, recording export (Android MP4) and Android-host recording.
+6. **Security and release hardening** — external audit, SPAKE2/Noise + post-quantum exploration,
+   Windows binary/update code signing, SHA-pinned Actions, dependency review, parser/relay fuzzing.
+7. **UX and platform extras** — QR pairing, controller-to-controller sessions/multi-viewer polish,
+   custom themes/localization, window-level Avalonia UI tests, MediaStore-pending resumable
+   staging, accessibility and large-screen/font polish.
+8. **Microphone capture (final milestone)** — opt-in **Android host microphone → Windows
+   controller** (explicit consent, Android microphone foreground-service type/privacy indicator,
+   alongside or instead of system audio, viewer Mute/Unmute/volume, never recorded/logged unless
+   explicitly enabled, view-only allowed); optionally extend to Windows/controller microphone →
+   Android host (bidirectional voice audio).
+
 ## Later / ideas
 
-- Android host extensions: further device polish and future Phase 6 networking items (mid-session
-  P2P fallback, HTTP proxy). Plain-text clipboard sync is implemented in Milestone 15,
-  PNG clipboard images in Milestone 16, the unattended password verifier in Milestone 17,
-  controller->host file receiving in Milestone 18, host->controller file sending in Milestone 19,
-  copied-file clipboard batches in Milestone 20, host system audio sharing in Milestone 21, host
-  Direct P2P in Milestone 22, host session history in Milestone 23, raw key input in Milestone 24,
-  configurable capture resolution/rotation updates in Milestone 25 and IPv6/multi-port P2P in
-  Milestone 26.
-- MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
-  recording export, and Android-as-host recording once host mode exists.
-- Remaining NAT traversal refinements: mid-session relay fallback and HTTP proxy support (IPv6 and
-  multi-port candidates are implemented).
-- Microphone capture, controller-to-host audio, compressed audio codecs, and Android audio output
-  device controls (audio-focus handling is implemented in Milestone 12).
-- QR-code pairing from the host screen.
-- MediaStore-pending staging for resumable receives (avoid temporary disk doubling), MP4
-  recording export, and Android-as-host recording once host mode exists.
-- Linux host support in the Windows/Linux repo.
+Historical milestones 15–30 above are complete; remaining work is tracked in the ordered list
+above and mirrored in the Windows repo's `docs/ROADMAP.md`. Additional ideas to revisit later:
+Android audio output device controls and Android host device polish.
