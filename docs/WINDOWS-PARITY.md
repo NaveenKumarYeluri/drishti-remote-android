@@ -5,12 +5,10 @@ The Windows repository (`NaveenKumarYeluri/drishti-remote`, local sibling checko
 Windows features are already mirrored in the Android controller, what is still missing, and known
 Android bugs/limitations so the next session can pick up without re-reading the whole Windows app.
 
-Last synced: **2026-12-26**, Windows `main` at `42ed555` (local session recording `2b59a51` /
-`81a9b00`, opt-in host system audio `fa63138` / `490fa2f`, and Direct P2P UDP hole punching
-`80d9fd5` / `fd403d9` / `86ccdf2` / docs `42ed555`). Recording, host audio and Direct P2P are
-mirrored on Android (Milestone 9 in `docs/PLAN.md`; manual QA pending). Android `main` includes
-the Milestone 8 polish, Milestone 9 P2P, Milestone 10-12 controller polish and the Android host
-MVP (Milestone 13, an Android-specific extension) listed below; verify the latest CI run with
+Last synced: **2026-12-29**, Windows `main` includes retention controls, right-side viewer pane
+(chat + files/shared-file history, pin/hide), file-transfer cancel/progress hardening, reconnect
+code formatting and dismissible retry notices. Milestone 29 mirrors Android host cancel/dismiss
+cleanup and session-resilience fixes. Verify the latest CI run with
 `gh run list --limit 5`.
 
 ## How to sync again

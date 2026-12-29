@@ -149,7 +149,13 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   (`sendFile(source, clipboardGroup?, clipboardLast?, onProgress)`: `host_file_start`/
   `host_file_accept`/chunks/`host_file_complete`/`host_file_done`/`host_file_error`,
   `host_file_cancel`, preparing progress suppressed for clipboard batches, one active outgoing
-  transfer per session, view-only blocked) and outbound JPEG `VideoFramePacket`s. Host system audio
+  transfer per session, view-only blocked; `requestCancelOutgoingFile()` wakes prepare/accept/
+  pause/complete waits, sends `host_file_cancel`, and clears the outgoing slot so the next send
+  starts immediately, with a pending-cancel flag covering cancel before the offer starts) and
+  outbound JPEG `VideoFramePacket`s. Background clipboard polling and clipboard-file queue child
+  loops isolate exceptions and per-packet control handling ignores a single malformed/failed
+  packet so they cannot terminate the host session; session/setup exceptions are logged by type.
+  Host system audio
   uses `HostSession.sendAudio(pcm)` (packet kind 6, `AudioRules.isValidChunk`, ignored when
   `audioSupported` is false/closed) and is allowed in view-only sessions.
   Host relay transports implement `P2PRelayEndpoint` (`RelayHostConnection.open(enableP2P)` sends

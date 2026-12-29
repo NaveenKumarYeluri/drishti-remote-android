@@ -869,6 +869,21 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   limits/deletion, settings persistence and recording list limits; CI green run `52294746217` on
   `04ba38b`.
 
+## Milestone 29 — outgoing cancel/dismiss cleanup, transfer state and session resilience (2026-12-29)
+
+- Host `HostSession.requestCancelOutgoingFile()` wakes prepare/accept/pause/complete waits, sends
+  `host_file_cancel` (including pre-start pending cancel handling), clears `outgoingFile`, and
+  lets the next send start immediately; `HostEngine.cancelFileSend()` notifies the remote session
+  explicitly and `dismissFailedFileSend()` clears the retry card/notice without it reappearing.
+- Clipboard file-sync and clipboard polling child loops isolate exceptions so one bad provider
+  entry cannot cancel the whole Android host session; per-packet control exceptions are ignored
+  without ending the session, and host session/setup errors log only the exception type. This
+  addresses unexpected Android-host session drops (Windows logs showed host-closed sessions
+  around 9–11 minutes).
+- Tests: core `HostIntegrationTests` covers `requestCancelOutgoingFile()` cancel + next send;
+  app `HostRuntimeChatTests` covers session-scoped auto-accept on file-offer prompts. Docs
+  updated: README, `AGENTS.md`, `docs/PLAN.md`, `docs/WINDOWS-PARITY.md`.
+
 ## Later / ideas
 
 - Android host extensions: further device polish and future Phase 6 networking items (mid-session

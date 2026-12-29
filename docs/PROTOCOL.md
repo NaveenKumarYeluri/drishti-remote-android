@@ -267,7 +267,11 @@ off; `supportsAudio` is taken only from `session_info.supportsAudio ?: false`.
 - Host -> controller: `host_file_start {transferId, fileName, fileSize, resumeKey?}` -> controller
   replies `host_file_accept {transferId, fileName, resumeOffset?}` or `host_file_reject` -> chunks
   -> `host_file_complete {transferId, fileSize}` -> controller replies `host_file_done {transferId,
-  fileName, fileSize}` or `host_file_error`. Offers expire after 60 s.
+  fileName, fileSize}` or `host_file_error`. Offers expire after 60 s. A host cancel while the
+  offer is pending or the transfer is active sends `host_file_cancel`; receivers clear the
+  pending offer/incoming transfer and progress, preserve a resumable partial, and accept the next
+  offer immediately. Android host cancel/dismiss uses the same `host_file_cancel` path and never
+  leaves a stale retry card or busy transfer slot.
 - `resumeKey` is the lowercase SHA-256 hex hash of the whole file (64 hex chars). Senders compute
   it before offering; receivers validate it (`The resume key is not valid.` when malformed) and
   stage bytes under `<receive folder>/.drishti-partials/<resumeKey>.part` (Windows host) or
@@ -358,6 +362,8 @@ fails. The source address of the datagram is the host's direct TCP address.
   confirmation after `file_complete`; host file offers expire after 60 s. Active outgoing sends can
   be paused/resumed between chunks (`FileTransferProgress.paused`). Unknown-size Android
   content URIs are spooled to a temporary cache file before `file_start` so the exact size is known.
+  Cancel/dismiss sends `host_file_cancel` and clears pending/incoming state and progress on the
+  peer, so a following transfer is not rejected as busy.
 - Viewer reconnect reuses the in-memory request; if authentication fails (for example a rotated
   attended one-time code), Android asks for the current one-time code or unattended password and
   retries with it in memory only.

@@ -47,7 +47,7 @@ the clipboard, and transfer files, with end-to-end encryption.
   the final file) and save to `Downloads/DrishtiRemote` (resumable,
   2 GiB cap, unique names, view-only blocked; Android 8-9 asks for storage permission in the Host
   tab; Host tab and the foreground notification show receiving progress with Cancel receive), **Send file** per active controller from the Host tab (SAF picker, progress with bytes/total,
-  Pause/Resume, Cancel and Retry, resumable 2 GiB cap, hidden and blocked for view-only sessions),
+  Pause/Resume, Cancel, Retry and Dismiss, explicit `host_file_cancel` and state cleanup so the controller clears pending/progress and the next send starts immediately, resumable 2 GiB cap, hidden and blocked for view-only sessions),
   encrypted in-session **host chat** with unread badge, ephemeral transcript and reply box, and
   long response timeouts (75 s) so remote users have time to Accept/Decline file offers, optional **Share system audio** for the host
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
@@ -112,7 +112,11 @@ the clipboard, and transfer files, with end-to-end encryption.
   in-memory per-file key cache, a cancellable "Finishing" final-copy progress stage for large
   saves, and clipboard copied-file batches. Android hosts show incoming and outgoing transfer
   progress in the Host tab, the foreground notification, and the viewer card; regular offers can
-  be trusted for the rest of the session or auto-accepted globally on Android hosts.
+  be trusted for the rest of the session or auto-accepted globally on Android hosts. Cancel and
+  Dismiss send `host_file_cancel`, clear the retry card/notice, and release the outgoing transfer
+  slot so the next send never reports another transfer in progress. Background clipboard/file
+  errors are isolated from the session loop, and host session/setup failures are logged by
+  exception type for diagnosis.
 - **Session recording and playback** - local video-only `.drishtirec` recordings with REC
   indicator, auto-save, Settings list with a configurable latest-N limit (5, 10, 25, or custom
   1–500; older recordings stay in the folder), Play, Share, and delete with confirmation, in-app
