@@ -881,8 +881,9 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   addresses unexpected Android-host session drops (Windows logs showed host-closed sessions
   around 9–11 minutes).
 - Tests: core `HostIntegrationTests` covers `requestCancelOutgoingFile()` cancel + next send;
-  app `HostRuntimeChatTests` covers session-scoped auto-accept on file-offer prompts. Docs
-  updated: README, `AGENTS.md`, `docs/PLAN.md`, `docs/WINDOWS-PARITY.md`.
+  app `HostRuntimeChatTests` covers session-scoped auto-accept on file-offer prompts. CI run
+  `52490512409` green (core tests, debug APK, app unit tests, lint, unsigned release R8 check).
+  Docs updated: README, `AGENTS.md`, `docs/PLAN.md`, `docs/WINDOWS-PARITY.md`.
 
 ## Later / ideas
 
