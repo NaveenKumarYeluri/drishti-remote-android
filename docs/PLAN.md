@@ -885,6 +885,23 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   `52490512409` green (core tests, debug APK, app unit tests, lint, unsigned release R8 check).
   Docs updated: README, `AGENTS.md`, `docs/PLAN.md`, `docs/WINDOWS-PARITY.md`.
 
+## Milestone 30 — paused byte parity, session-scoped transfer UI and audio capture fallbacks (2026-12-29)
+
+- `HostSession` reports a progress update immediately when an outgoing send pauses so Android's
+  paused byte count matches the chunks the controller already received instead of lagging behind
+  the 100 ms progress interval.
+- `HostEngine` clears `activeFileSend`/`activeFileReceive`/`failedFileSend`/`fileSendNotice`/retry
+  state when a controller session ends (new `HostRuntime.clearSessionFileState`), so reconnecting
+  starts with clean transfer UI; chat remains intentionally ephemeral per session.
+- `HostAudioCapture` tries the device's native output sample rate and 48 kHz/44.1 kHz in
+  stereo/mono, converts/resamples to 48 kHz stereo 16-bit chunks through the pure-Kotlin
+  `HostAudioPcmConverter`, treats `isRunning` as the capture thread/live record, logs start/stop
+  failure reasons, and avoids busy-spinning on zero-length reads. `HostEngine` logs audio start
+  failure detail/state; Host tab shows a warning if **Share system audio** is enabled for a run but
+  capture is not active. Tests: `HostAudioPcmConverterTests` (48 kHz stereo passthrough, mono
+  duplication, 96 kHz/24 kHz resampling, partial-frame carry) and
+  `HostRuntimeChatTests.clearSessionFileStateRemovesOnlyEndedSessionUi`.
+
 ## Later / ideas
 
 - Android host extensions: further device polish and future Phase 6 networking items (mid-session

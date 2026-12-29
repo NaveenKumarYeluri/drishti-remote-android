@@ -149,7 +149,8 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   (`sendFile(source, clipboardGroup?, clipboardLast?, onProgress)`: `host_file_start`/
   `host_file_accept`/chunks/`host_file_complete`/`host_file_done`/`host_file_error`,
   `host_file_cancel`, preparing progress suppressed for clipboard batches, one active outgoing
-  transfer per session, view-only blocked; `requestCancelOutgoingFile()` wakes prepare/accept/
+  transfer per session, view-only blocked; immediate progress updates while paused keep sender and
+  receiver byte counts aligned; `requestCancelOutgoingFile()` wakes prepare/accept/
   pause/complete waits, sends `host_file_cancel`, and clears the outgoing slot so the next send
   starts immediately, with a pending-cancel flag covering cancel before the offer starts) and
   outbound JPEG `VideoFramePacket`s. Background clipboard polling and clipboard-file queue child
@@ -190,6 +191,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   timestamp/URI); `AndroidHostFileReceive` delegates host file receive targets to `AndroidReceiveTargets`
   (MediaStore/legacy Downloads + app-private resumable partials); `HostAudioCapture` captures
   media/game playback via `AudioPlaybackCaptureConfiguration` bound to the host MediaProjection
+  with native-rate/mono/stereo format fallbacks, converts/resamples to 48 kHz stereo PCM chunks
+  via `HostAudioPcmConverter`, and logs capture start/stop failure metadata; Host tab warns when
+  Share system audio is enabled but capture is not active.
   (Android 10+, `RECORD_AUDIO`) into 20 ms 48 kHz stereo PCM chunks, and `HostEngine` broadcasts
   them through a bounded drop-oldest channel to every active session when the opt-in
   `hostShareAudio` setting is enabled (stopped with hosting); `HostUnattended`

@@ -8,8 +8,10 @@ Android bugs/limitations so the next session can pick up without re-reading the 
 Last synced: **2026-12-29**, Windows `main` includes retention controls, right-side viewer pane
 (chat + files/shared-file history, pin/hide), file-transfer cancel/progress hardening, reconnect
 code formatting and dismissible retry notices. Milestone 29 mirrors Android host cancel/dismiss
-cleanup and session-resilience fixes. Verify the latest CI run with
-`gh run list --limit 5`.
+cleanup and session-resilience fixes; Milestone 30 fixes paused byte parity, clears stale
+session transfer UI on disconnect/reconnect, and hardens Android host system-audio capture
+(native-rate/mono fallbacks plus 48 kHz stereo conversion, failure logging and UI warning).
+Verify the latest CI run with `gh run list --limit 5`.
 
 ## How to sync again
 

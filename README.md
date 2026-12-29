@@ -47,7 +47,7 @@ the clipboard, and transfer files, with end-to-end encryption.
   the final file) and save to `Downloads/DrishtiRemote` (resumable,
   2 GiB cap, unique names, view-only blocked; Android 8-9 asks for storage permission in the Host
   tab; Host tab and the foreground notification show receiving progress with Cancel receive), **Send file** per active controller from the Host tab (SAF picker, progress with bytes/total,
-  Pause/Resume, Cancel, Retry and Dismiss, explicit `host_file_cancel` and state cleanup so the controller clears pending/progress and the next send starts immediately, resumable 2 GiB cap, hidden and blocked for view-only sessions),
+  Pause/Resume, Cancel, Retry and Dismiss, explicit `host_file_cancel` and state cleanup so the controller clears pending/progress and the next send starts immediately, progress reported at the exact sent offset when paused so both sides agree, resumable 2 GiB cap, hidden and blocked for view-only sessions; stale file-send cards/notices/retry state are cleared when the controller session ends so reconnecting starts clean like chat),
   encrypted in-session **host chat** with unread badge, ephemeral transcript and reply box, and
   long response timeouts (75 s) so remote users have time to Accept/Decline file offers, optional **Share system audio** for the host
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
@@ -114,9 +114,15 @@ the clipboard, and transfer files, with end-to-end encryption.
   progress in the Host tab, the foreground notification, and the viewer card; regular offers can
   be trusted for the rest of the session or auto-accepted globally on Android hosts. Cancel and
   Dismiss send `host_file_cancel`, clear the retry card/notice, and release the outgoing transfer
-  slot so the next send never reports another transfer in progress. Background clipboard/file
+  slot so the next send never reports another transfer in progress. Paused sends report their
+  current offset so the phone and controller show the same byte count, and file-transfer notices,
+  failed/retry cards, and progress state are cleaned up when the controller session ends (chat
+  and transfer UI are session-scoped and not carried into a reconnect). Background clipboard/file
   errors are isolated from the session loop, and host session/setup failures are logged by
-  exception type for diagnosis.
+  exception type for diagnosis. Host system audio capture tries the device's native sample rate
+  and mono/stereo formats with a 48 kHz stereo converter fallback, logs start/stop failures, and
+  warns in the Host tab when audio sharing is not active; Android 10+ and capturable media/game
+  playback are required (apps can opt out of playback capture).
 - **Session recording and playback** - local video-only `.drishtirec` recordings with REC
   indicator, auto-save, Settings list with a configurable latest-N limit (5, 10, 25, or custom
   1–500; older recordings stay in the folder), Play, Share, and delete with confirmation, in-app
