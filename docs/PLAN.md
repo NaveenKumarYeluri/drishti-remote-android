@@ -902,6 +902,12 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   duplication, 96 kHz/24 kHz resampling, partial-frame carry) and
   `HostRuntimeChatTests.clearSessionFileStateRemovesOnlyEndedSessionUi`.
 
+## Milestone 31 — stabilization QA fixes (2026-12-30)
+
+- `HostRuntime` tracks the session that produced `chatNotice` and `removeChatThread` clears the notice only for that session, preventing a stale "New chat message from ..." banner from surviving reconnect while unread counts reset. Test: `HostRuntimeChatTests.removeChatThreadClearsOnlyItsChatNotice`.
+- `HostAccessibilityService` refreshes focused `AccessibilityNodeInfo` text/selection before remote text insertion and cursor edits (including `typeText`), fixing dropped characters when a controller types quickly. Verified on an Android 16 host with rapid digit input; disconnect now logs `disconnected` via the matching Windows graceful-disconnect fix.
+- Docs updated: `AGENTS.md`, `docs/PLAN.md`.
+
 ## Remaining milestones (planned, starting 2026-12-30)
 
 Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
