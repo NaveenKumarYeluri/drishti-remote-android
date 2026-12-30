@@ -913,6 +913,10 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 - `WebSocketUrls.kt` converts `ws://`/`wss://` to `http://`/`https://` before OkHttp's `HttpUrl`/WebSocket client, fixing Android relay host registration and relay controller sessions that previously failed synchronously. Used by `RelayHostConnection.open` and `RelaySession.open`; test `HostTransportTests.relayWebSocketUrlsMapToHttpForOkHttp`.
 - Real-device Android 16 host + Windows relay QA: relay connected (`onlineHosts: 2`), relayed session upgraded to Direct P2P, and host P2P disabled cleanly fell back to Relay. Windows companion `UdpTransport.CloseAsync` drains queued frames before `bye` so Direct P2P disconnect reports `disconnected` (Windows commit `f2789dd`). Docs updated: `AGENTS.md`, `docs/PLAN.md`.
 
+## Milestone 33 — Android controller to Windows host QA (2026-12-30)
+
+- Direct TCP Android controller session to a Windows host passed: approval, remote touch/mouse (launched a Windows taskbar app), on-screen Keys text entry into Notepad (verified through clipboard), host clipboard file batch saved to Android `Downloads/DrishtiRemote`, manual phone/host clipboard round-trip via `Copy to phone` / `Send phone clipboard`, and graceful disconnect (`disconnected`). No app changes; verified on Android 16 (`0.1.0-dev.160`).
+
 ## Remaining milestones (planned, starting 2026-12-30)
 
 Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
