@@ -91,6 +91,7 @@ private data class HostStartRequest(
     val enableP2P: Boolean,
     val captureMaxDimension: Int,
     val autoAcceptFiles: Boolean,
+    val proxyUrl: String,
 )
 
 @Composable
@@ -166,6 +167,7 @@ fun HostScreen(
                 enableP2P = request.enableP2P,
                 captureMaxDimension = request.captureMaxDimension,
                 autoAcceptFiles = request.autoAcceptFiles,
+                proxyUrl = request.proxyUrl,
             )
         }
     }
@@ -579,6 +581,7 @@ fun HostScreen(
                                 enableP2P = settings.hostEnableP2P,
                                 captureMaxDimension = HostRules.normalizeCaptureMaxDimension(settings.hostCaptureMaxDimension),
                                 autoAcceptFiles = settings.hostAutoAcceptFiles,
+                                proxyUrl = settings.proxyUrl,
                             )
                             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                 as? MediaProjectionManager

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.transport.ProxyRules
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SessionFormat
@@ -83,6 +84,12 @@ fun SettingsScreen(
     var nameInput by rememberSaveable(settings.controllerName) {
         mutableStateOf(settings.controllerName)
     }
+    var proxyInput by rememberSaveable(settings.proxyUrl) {
+        mutableStateOf(settings.proxyUrl)
+    }
+    var proxyError by remember { mutableStateOf<String?>(null) }
+    var proxySaved by remember { mutableStateOf(false) }
+    val normalizedProxy = ProxyRules.normalizeProxyUrl(proxyInput)
     val updates = settings.updates
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val logState by viewModel.logState.collectAsStateWithLifecycle()
@@ -196,6 +203,55 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Save name")
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "Network", icon = Icons.Filled.Settings) {
+                OutlinedTextField(
+                    value = proxyInput,
+                    onValueChange = { value ->
+                        if (value.length <= ProxyRules.MAX_PROXY_URL_LENGTH) {
+                            proxyInput = value
+                            proxyError = null
+                            proxySaved = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("HTTP proxy URL (optional)") },
+                    supportingText = {
+                        Text(
+                            proxyError
+                                ?: "HTTP/HTTPS proxy for relay connections on this device (hosting and connecting). Leave blank to connect directly.",
+                        )
+                    },
+                    isError = proxyError != null,
+                    singleLine = true,
+                )
+                Button(
+                    onClick = {
+                        val normalized = ProxyRules.normalizeProxyUrl(proxyInput)
+                        if (normalized == null) {
+                            proxyError = ProxyRules.proxyUrlError(proxyInput)
+                        } else {
+                            viewModel.setProxyUrl(normalized)
+                            proxyInput = normalized
+                            proxyError = null
+                            proxySaved = true
+                        }
+                    },
+                    enabled = normalizedProxy != null && normalizedProxy != settings.proxyUrl,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Save proxy")
+                }
+                if (proxySaved) {
+                    Text(
+                        text = "Proxy saved.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }

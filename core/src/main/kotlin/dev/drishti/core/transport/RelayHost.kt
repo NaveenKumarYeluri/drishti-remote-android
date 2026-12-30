@@ -89,7 +89,9 @@ class RelayHostConnection private constructor(
             client: OkHttpClient = defaultClient,
             connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
             enableP2P: Boolean = true,
+            proxyUrl: String? = null,
         ): RelayHostConnection {
+            val activeClient = ProxyRules.clientWithProxy(client, proxyUrl)
             val hostUrl = buildHostUrl(relayUrl)
             val relayHost = try {
                 URI(hostUrl).host
@@ -97,7 +99,7 @@ class RelayHostConnection private constructor(
                 null
             } ?: ""
             val listener = HostListener()
-            val webSocket = client.newWebSocket(
+            val webSocket = activeClient.newWebSocket(
                 Request.Builder().url(webSocketHttpUrl(hostUrl)).build(),
                 listener,
             )

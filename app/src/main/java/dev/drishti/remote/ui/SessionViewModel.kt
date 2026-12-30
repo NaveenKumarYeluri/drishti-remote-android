@@ -839,7 +839,7 @@ class SessionViewModel(
         val initialStream = (initialSettings?.stream ?: StreamDefaults()).normalized()
 
         val transport: Transport = try {
-            openTransport(request, controllerName)
+            openTransport(request, controllerName, initialSettings?.proxyUrl.orEmpty())
         } catch (e: CancellationException) {
             _uiState.update { if (it is SessionUiState.Connecting) SessionUiState.Idle else it }
             throw e
@@ -1012,12 +1012,13 @@ class SessionViewModel(
         inputJob = null
     }
 
-    private suspend fun openTransport(request: ConnectRequest, controllerName: String): Transport =
+    private suspend fun openTransport(request: ConnectRequest, controllerName: String, proxyUrl: String): Transport =
         when (request.route) {
             ConnectionRoute.Relay -> RelaySession.open(
                 relayUrl = request.relayUrl,
                 targetId = request.deviceId.trim(),
                 controllerName = controllerName,
+                proxyUrl = proxyUrl,
             )
 
             ConnectionRoute.Direct, ConnectionRoute.Lan -> {

@@ -302,6 +302,8 @@ data class AppSettings(
     val hostName: String = "",
     /** Optional self-hosted relay base URL for hosting; blank keeps hosting LAN/direct only. */
     val hostRelayUrl: String = "",
+    /** Optional HTTP proxy URL used for relay connections (hosting and connecting); blank is direct. */
+    val proxyUrl: String = "",
     /** Direct TCP listen port while hosting. */
     val hostPort: Int = HostRules.DEFAULT_PORT,
     /** Base64 SRP salt for optional unattended host password auth; empty means disabled. */

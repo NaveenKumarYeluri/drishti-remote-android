@@ -102,7 +102,9 @@ class RelaySession private constructor(
             client: OkHttpClient = defaultClient,
             connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
             enableP2P: Boolean = true,
+            proxyUrl: String? = null,
         ): RelaySession {
+            val activeClient = ProxyRules.clientWithProxy(client, proxyUrl)
             val target = targetId.trim()
             require(target.isNotEmpty()) { "Target device ID is required." }
             val controlUrl = buildControlUrl(relayUrl)
@@ -114,7 +116,7 @@ class RelaySession private constructor(
             val name = controllerName.trim().ifEmpty { "Controller" }
             val requestId = UUID.randomUUID().toString().replace("-", "")
             val listener = ControllerListener()
-            val webSocket = client.newWebSocket(
+            val webSocket = activeClient.newWebSocket(
                 Request.Builder().url(webSocketHttpUrl(controlUrl)).build(),
                 listener,
             )

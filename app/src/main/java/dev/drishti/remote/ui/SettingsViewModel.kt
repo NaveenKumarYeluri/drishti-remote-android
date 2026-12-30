@@ -354,6 +354,10 @@ class SettingsViewModel(
         viewModelScope.launch { store.saveHostSettings(name, port, relayUrl) }
     }
 
+    fun setProxyUrl(value: String) {
+        viewModelScope.launch { store.setProxyUrl(value) }
+    }
+
     /**
      * Creates and persists only the salted SRP verifier for unattended host password auth.
      * Returns a validation error synchronously, or null when the verifier save was launched.

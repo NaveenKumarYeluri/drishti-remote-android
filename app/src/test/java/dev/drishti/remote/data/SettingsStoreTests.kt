@@ -51,6 +51,7 @@ class SettingsStoreTests {
         assertFalse(settings.updates.autoDownload)
         assertFalse(settings.updates.includePrereleases)
         assertFalse(settings.hostAutoAcceptFiles)
+        assertEquals("", settings.proxyUrl)
         assertEquals(AppSettings.DEFAULT_RECORDING_LIST_LIMIT, settings.recordingListLimit)
         assertEquals(AppSettings.DEFAULT_LOG_DELETE_DAYS, settings.logDeleteDays)
         assertEquals(AppSettings.DEFAULT_LOG_KEEP_FILES, settings.logKeepFiles)
@@ -76,6 +77,17 @@ class SettingsStoreTests {
         store.setLogRetention(14, 3)
         assertEquals(14, store.settings.firstValue().logDeleteDays)
         assertEquals(3, store.settings.firstValue().logKeepFiles)
+    }
+
+    @Test
+    fun proxyUrlPersistsNormalizedAndClearsWhenBlank(): Unit = runTest {
+        val store = store()
+        store.setProxyUrl("127.0.0.1:8080")
+        assertEquals("http://127.0.0.1:8080", store.settings.firstValue().proxyUrl)
+        store.setProxyUrl(" https://proxy.example.com:8443/ ")
+        assertEquals("https://proxy.example.com:8443", store.settings.firstValue().proxyUrl)
+        store.setProxyUrl("")
+        assertEquals("", store.settings.firstValue().proxyUrl)
     }
 
     @Test

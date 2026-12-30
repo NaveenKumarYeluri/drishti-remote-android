@@ -18,6 +18,7 @@ import dev.drishti.core.session.HostStreamConfig
 import dev.drishti.core.transfer.FileTransferOutcome
 import dev.drishti.core.transport.LanDiscoveryAnnouncer
 import dev.drishti.core.transport.HostTcpServer
+import dev.drishti.core.transport.ProxyRules
 import dev.drishti.core.transport.RelayException
 import dev.drishti.core.transport.RelayHostConnection
 import dev.drishti.core.transport.Transport
@@ -73,6 +74,7 @@ class HostEngine(
         val enableP2P: Boolean = true,
         val captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
         val autoAcceptFiles: Boolean = false,
+        val proxyUrl: String = "",
     )
 
     private data class ActiveSessionEntry(
@@ -675,6 +677,7 @@ class HostEngine(
                         platform = "android",
                         version = BuildConfig.VERSION_NAME,
                         enableP2P = config.enableP2P,
+                        proxyUrl = config.proxyUrl,
                     )
                     relayConnection = connection
                     HostRuntime.update {

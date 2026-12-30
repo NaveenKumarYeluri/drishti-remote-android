@@ -16,6 +16,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.drishti.core.transport.ProxyRules
 import dev.drishti.remote.MainActivity
 import dev.drishti.remote.R
 import dev.drishti.remote.data.HostRules
@@ -126,6 +127,7 @@ class AndroidHostService : Service() {
         )
         val port = HostRules.normalizePort(intent.getIntExtra(EXTRA_PORT, HostRules.DEFAULT_PORT))
         val relayUrl = HostRules.normalizeRelayUrl(intent.getStringExtra(EXTRA_RELAY_URL)) ?: ""
+        val proxyUrl = ProxyRules.normalizeProxyUrl(intent.getStringExtra(EXTRA_PROXY_URL)).orEmpty()
         val unattendedSalt = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_SALT))
         val unattendedVerifier = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_VERIFIER))
         val shareAudio = intent.getBooleanExtra(EXTRA_SHARE_AUDIO, false)
@@ -174,6 +176,7 @@ class AndroidHostService : Service() {
                 enableP2P = enableP2P,
                 captureMaxDimension = captureMaxDimension,
                 autoAcceptFiles = autoAcceptFiles,
+                proxyUrl = proxyUrl,
             ),
             onHostStopped = { stopHosting() },
         )
@@ -384,6 +387,7 @@ class AndroidHostService : Service() {
         const val EXTRA_HOST_NAME = "host_name"
         const val EXTRA_PORT = "host_port"
         const val EXTRA_RELAY_URL = "host_relay_url"
+        const val EXTRA_PROXY_URL = "host_proxy_url"
         const val EXTRA_UNATTENDED_SALT = "host_unattended_salt"
         const val EXTRA_UNATTENDED_VERIFIER = "host_unattended_verifier"
         const val EXTRA_SHARE_AUDIO = "host_share_audio"
@@ -410,6 +414,7 @@ class AndroidHostService : Service() {
             enableP2P: Boolean = true,
             captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
             autoAcceptFiles: Boolean = false,
+            proxyUrl: String = "",
         ) {
             val intent = Intent(context, AndroidHostService::class.java).apply {
                 action = ACTION_START
@@ -419,6 +424,7 @@ class AndroidHostService : Service() {
                 putExtra(EXTRA_HOST_NAME, hostName)
                 putExtra(EXTRA_PORT, port)
                 putExtra(EXTRA_RELAY_URL, relayUrl)
+                putExtra(EXTRA_PROXY_URL, proxyUrl)
                 putExtra(EXTRA_UNATTENDED_SALT, unattendedSalt)
                 putExtra(EXTRA_UNATTENDED_VERIFIER, unattendedVerifier)
                 putExtra(EXTRA_SHARE_AUDIO, shareAudio)
