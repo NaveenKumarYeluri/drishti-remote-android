@@ -144,6 +144,44 @@ class TcpTransportTests {
             TcpTransport.connect("127.0.0.1", 47821, connectTimeoutMs = 0)
         }
     }
+
+    @Test
+    fun connectAddressesFallsBackToReachableAddressWhenFirstFails(): Unit = runBlocking {
+        withTimeout(10_000) {
+            val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            val acceptJob = launch(Dispatchers.IO) { server.accept().close() }
+            try {
+                val client = TcpTransport.connectAddresses(
+                    addresses = listOf(
+                        InetAddress.getByName("203.0.113.1"),
+                        InetAddress.getByName("127.0.0.1"),
+                    ),
+                    port = server.localPort,
+                    connectTimeoutMs = 5_000,
+                    staggerMs = 100L,
+                )
+                client.close()
+            } finally {
+                acceptJob.join()
+                server.close()
+            }
+        }
+    }
+
+    @Test
+    fun connectHostnameLocalhostResolvesAndConnects(): Unit = runBlocking {
+        withTimeout(10_000) {
+            val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            val acceptJob = launch(Dispatchers.IO) { server.accept().close() }
+            try {
+                val client = TcpTransport.connect("localhost", server.localPort)
+                client.close()
+            } finally {
+                acceptJob.join()
+                server.close()
+            }
+        }
+    }
 }
 
 class LanDiscoveryTests {

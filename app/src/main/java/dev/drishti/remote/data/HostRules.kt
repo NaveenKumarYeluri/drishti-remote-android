@@ -84,10 +84,14 @@ object HostRules {
             null
         }
 
-    /** Local IPv4 direct-address candidates, private ranges first, formatted `ip:port`. */
+    /**
+     * Local direct-address candidates in bracket notation for IPv6, private IPv4 ranges first,
+     * then public IPv4, IPv6 unique-local and IPv6 global/other unicast. Link-local and loopback
+     * addresses are excluded.
+     */
     fun localAddresses(port: Int = DEFAULT_PORT): List<String> {
         val safePort = normalizePort(port)
-        val entries = LinkedHashSet<Pair<String, Boolean>>()
+        val entries = LinkedHashSet<Pair<String, Int>>()
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
             while (interfaces.hasMoreElements()) {
@@ -97,22 +101,37 @@ object HostRules {
                 }
                 val addresses = networkInterface.inetAddresses
                 while (addresses.hasMoreElements()) {
-                    val address = addresses.nextElement() as? Inet4Address ?: continue
-                    if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isAnyLocalAddress) {
+                    val address = addresses.nextElement()
+                    if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isAnyLocalAddress ||
+                        address.isMulticastAddress
+                    ) {
                         continue
                     }
-                    val host = address.hostAddress ?: continue
-                    entries += host to address.isSiteLocalAddress
+                    if (address is Inet4Address) {
+                        val host = address.hostAddress ?: continue
+                        entries += host to (if (address.isSiteLocalAddress) 0 else 1)
+                    } else {
+                        val host = address.hostAddress?.substringBefore('%') ?: continue
+                        if (host.isEmpty()) continue
+                        val priority = if (isUniqueLocalIpv6(address.address)) 2 else 3
+                        entries += "[$host]:$safePort" to priority
+                    }
                 }
             }
         } catch (_: Exception) {
             return emptyList()
         }
         return entries
-            .sortedWith(compareByDescending<Pair<String, Boolean>> { it.second }.thenBy { it.first })
-            .map { (host, _) -> "$host:$safePort" }
+            .map { (endpoint, priority) ->
+                if (endpoint.contains(']')) endpoint to priority else "$endpoint:$safePort" to priority
+            }
+            .sortedWith(compareBy<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .map { (endpoint, _) -> endpoint }
             .distinct()
     }
+
+    private fun isUniqueLocalIpv6(bytes: ByteArray): Boolean =
+        bytes.isNotEmpty() && (bytes[0].toInt() and 0xFE) == 0xFC
 
     fun normalizeDeviceId(raw: String?): String {
         val value = raw?.trim().orEmpty()

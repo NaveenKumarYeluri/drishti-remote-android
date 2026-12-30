@@ -4,10 +4,14 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +29,7 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
         const val DEFAULT_PORT = 47821
         const val DEFAULT_CONNECT_TIMEOUT_MS = 12_000
         const val MAX_FRAME_BYTES = 16 * 1024 * 1024
+        internal const val HAPPY_EYEBALLS_DELAY_MS = 250L
         private const val FRAME_KIND_TEXT = 1
         private const val FRAME_KIND_BINARY = 2
         private const val HEADER_SIZE = 5
@@ -44,31 +49,103 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
             require(host.isNotBlank()) { "Host is required." }
             require(port in 1..65535) { "Port must be between 1 and 65535." }
             require(connectTimeoutMs > 0) { "Connect timeout must be positive." }
+            val addresses = withContext(Dispatchers.IO) {
+                InetAddress.getAllByName(host.trim()).toList()
+            }
+            if (addresses.isEmpty()) {
+                throw IOException("Host did not resolve to an address.")
+            }
+            return connectAddresses(addresses, port, connectTimeoutMs)
+        }
+
+        /**
+         * Happy-eyeballs style TCP connect: tries IPv6/IPv4 addresses in parallel with a short
+         * stagger so a broken or filtered address family does not stall the session. Canceling the
+         * coroutine closes every in-flight socket immediately.
+         */
+        internal suspend fun connectAddresses(
+            addresses: List<InetAddress>,
+            port: Int,
+            connectTimeoutMs: Int,
+            staggerMs: Long = HAPPY_EYEBALLS_DELAY_MS,
+        ): TcpTransport {
+            require(addresses.isNotEmpty()) { "At least one address is required." }
+            require(port in 1..65535) { "Port must be between 1 and 65535." }
+            require(connectTimeoutMs > 0) { "Connect timeout must be positive." }
             return suspendCancellableCoroutine { continuation ->
-                val socket = Socket()
-                continuation.invokeOnCancellation {
-                    runCatching { socket.close() }
-                }
-                val thread = Thread({
-                    try {
-                        socket.tcpNoDelay = true
-                        socket.keepAlive = true
-                        socket.connect(InetSocketAddress(host.trim(), port), connectTimeoutMs)
-                        val transport = TcpTransport(socket)
-                        if (continuation.isActive) {
-                            continuation.resumeWith(Result.success(transport))
-                        } else {
-                            runCatching { socket.close() }
-                        }
-                    } catch (e: Throwable) {
-                        runCatching { socket.close() }
-                        if (continuation.isActive) {
-                            continuation.resumeWith(Result.failure(e))
-                        }
+                val openSockets = Collections.synchronizedList(ArrayList<Socket>())
+                val finished = AtomicBoolean(false)
+                val failedCount = AtomicInteger(0)
+                val winner = AtomicReference<Socket?>(null)
+                val lastError = AtomicReference<Throwable?>(null)
+                val attemptCount = addresses.size
+
+                fun closeOthers(keep: Socket?) {
+                    val snapshot = synchronized(openSockets) { openSockets.toList() }
+                    snapshot.forEach { socket ->
+                        if (socket !== keep) runCatching { socket.close() }
                     }
-                }, "drishti-tcp-connect")
-                thread.isDaemon = true
-                thread.start()
+                }
+
+                continuation.invokeOnCancellation {
+                    if (finished.compareAndSet(false, true)) {
+                        closeOthers(null)
+                    }
+                }
+
+                addresses.forEachIndexed { index, address ->
+                    val thread = Thread({
+                        var socket: Socket? = null
+                        try {
+                            if (index > 0 && staggerMs > 0) {
+                                Thread.sleep(index * staggerMs)
+                            }
+                            if (finished.get()) return@Thread
+                            socket = Socket()
+                            openSockets.add(socket)
+                            if (finished.get()) {
+                                openSockets.remove(socket)
+                                runCatching { socket.close() }
+                                return@Thread
+                            }
+                            socket.tcpNoDelay = true
+                            socket.keepAlive = true
+                            socket.connect(InetSocketAddress(address, port), connectTimeoutMs)
+                            if (winner.compareAndSet(null, socket)) {
+                                if (finished.compareAndSet(false, true)) {
+                                    closeOthers(socket)
+                                    val transport = TcpTransport(socket)
+                                    if (continuation.isActive) {
+                                        continuation.resumeWith(Result.success(transport))
+                                    } else {
+                                        transport.close()
+                                    }
+                                } else {
+                                    runCatching { socket.close() }
+                                }
+                            } else {
+                                openSockets.remove(socket)
+                                runCatching { socket.close() }
+                            }
+                        } catch (e: Throwable) {
+                            socket?.let { failed ->
+                                openSockets.remove(failed)
+                                runCatching { failed.close() }
+                            }
+                            lastError.set(e)
+                            if (failedCount.incrementAndGet() == attemptCount &&
+                                finished.compareAndSet(false, true)
+                            ) {
+                                val error = lastError.get() ?: IOException("Could not connect.")
+                                if (continuation.isActive) {
+                                    continuation.resumeWith(Result.failure(error))
+                                }
+                            }
+                        }
+                    }, "drishti-tcp-connect-$index")
+                    thread.isDaemon = true
+                    thread.start()
+                }
             }
         }
     }
