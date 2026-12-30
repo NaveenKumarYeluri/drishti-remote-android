@@ -908,6 +908,11 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 - `HostAccessibilityService` refreshes focused `AccessibilityNodeInfo` text/selection before remote text insertion and cursor edits (including `typeText`), fixing dropped characters when a controller types quickly. Verified on an Android 16 host with rapid digit input; disconnect now logs `disconnected` via the matching Windows graceful-disconnect fix.
 - Docs updated: `AGENTS.md`, `docs/PLAN.md`.
 
+## Milestone 32 — relay websocket scheme fix and P2P QA (2026-12-30)
+
+- `WebSocketUrls.kt` converts `ws://`/`wss://` to `http://`/`https://` before OkHttp's `HttpUrl`/WebSocket client, fixing Android relay host registration and relay controller sessions that previously failed synchronously. Used by `RelayHostConnection.open` and `RelaySession.open`; test `HostTransportTests.relayWebSocketUrlsMapToHttpForOkHttp`.
+- Real-device Android 16 host + Windows relay QA: relay connected (`onlineHosts: 2`), relayed session upgraded to Direct P2P, and host P2P disabled cleanly fell back to Relay. Windows companion `UdpTransport.CloseAsync` drains queued frames before `bye` so Direct P2P disconnect reports `disconnected` (Windows commit `f2789dd`). Docs updated: `AGENTS.md`, `docs/PLAN.md`.
+
 ## Remaining milestones (planned, starting 2026-12-30)
 
 Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
