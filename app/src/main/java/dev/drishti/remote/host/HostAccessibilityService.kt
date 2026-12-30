@@ -102,14 +102,7 @@ class HostAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) {
             return false
         }
-        val focus = try {
-            rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        } catch (_: Exception) {
-            null
-        } ?: return false
-        if (!focus.isEditable) {
-            return false
-        }
+        val focus = focusedEditableNode() ?: return false
         return try {
             val existing = focus.text?.toString().orEmpty()
             val arguments = Bundle().apply {
@@ -137,7 +130,12 @@ class HostAccessibilityService : AccessibilityService() {
     private fun focusedEditableNode(): AccessibilityNodeInfo? {
         return try {
             val focus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focus != null && focus.isEditable) focus else null
+            if (focus != null && focus.isEditable) {
+                refreshNode(focus)
+                focus
+            } else {
+                null
+            }
         } catch (_: Exception) {
             null
         }
@@ -146,10 +144,23 @@ class HostAccessibilityService : AccessibilityService() {
     private fun focusedAnyNode(): AccessibilityNodeInfo? {
         return try {
             val root = rootInActiveWindow ?: return null
-            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            if (focus != null) {
+                refreshNode(focus)
+            }
+            focus
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** Re-queries cached node properties (text/selection) so rapid edits are not applied to stale text. */
+    private fun refreshNode(node: AccessibilityNodeInfo) {
+        try {
+            node.refresh()
+        } catch (_: Exception) {
+            // Best effort; callers still validate the node.
         }
     }
 
@@ -158,6 +169,7 @@ class HostAccessibilityService : AccessibilityService() {
         if (!node.isEditable || value.isEmpty()) {
             return false
         }
+        refreshNode(node)
         val existing = node.text?.toString().orEmpty()
         val result = HostTextEditing.insert(
             text = existing,
@@ -185,6 +197,7 @@ class HostAccessibilityService : AccessibilityService() {
         if (!node.isEditable) {
             return false
         }
+        refreshNode(node)
         val length = node.text?.length ?: 0
         if (length <= 0) {
             return false
@@ -205,6 +218,7 @@ class HostAccessibilityService : AccessibilityService() {
         if (!node.isEditable) {
             return false
         }
+        refreshNode(node)
         val existing = node.text?.toString().orEmpty()
         val result = HostTextEditing.apply(
             text = existing,
