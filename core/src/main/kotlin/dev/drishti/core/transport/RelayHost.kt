@@ -21,7 +21,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -99,7 +98,7 @@ class RelayHostConnection private constructor(
             } ?: ""
             val listener = HostListener()
             val webSocket = client.newWebSocket(
-                Request.Builder().url(hostUrl.toHttpUrl()).build(),
+                Request.Builder().url(webSocketHttpUrl(hostUrl)).build(),
                 listener,
             )
             var connection: RelayHostConnection? = null

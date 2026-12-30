@@ -19,7 +19,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -116,7 +115,7 @@ class RelaySession private constructor(
             val requestId = UUID.randomUUID().toString().replace("-", "")
             val listener = ControllerListener()
             val webSocket = client.newWebSocket(
-                Request.Builder().url(controlUrl.toHttpUrl()).build(),
+                Request.Builder().url(webSocketHttpUrl(controlUrl)).build(),
                 listener,
             )
             try {

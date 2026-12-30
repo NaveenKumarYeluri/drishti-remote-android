@@ -26,6 +26,22 @@ class HostTransportTests {
     }
 
     @Test
+    fun relayWebSocketUrlsMapToHttpForOkHttp() {
+        assertEquals(
+            "http://relay.example.com:47800/ws/host",
+            webSocketHttpUrl("ws://relay.example.com:47800/ws/host").toString(),
+        )
+        assertEquals(
+            "https://relay.example.com/ws/control",
+            webSocketHttpUrl("wss://relay.example.com/ws/control").toString(),
+        )
+        assertEquals(
+            "http://relay.example.com/ws/host",
+            webSocketHttpUrl("http://relay.example.com/ws/host").toString(),
+        )
+    }
+
+    @Test
     fun relaySessionIdNormalizesHexAndGuids() {
         val uuid = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff")
         val hex = uuid.toString().replace("-", "")
