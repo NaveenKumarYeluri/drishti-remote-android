@@ -921,6 +921,7 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 - `TcpTransport.connect` now uses a 12 s `Socket.connect` timeout with cancellable socket close; `SessionViewModel.openDirectTransport` registers a default-network callback and cancels/retries an in-flight direct/LAN connect when Android switches networks (up to 2 retries). Test: `TransportTests.connectTimeoutMustBePositive`. Verified live: start direct Connect with Wi-Fi disabled, enable Wi-Fi, consent appears on the Windows host and the session connects without tapping Connect again.
 - Additional manual QA passed: hardware key events forwarded to Windows Notepad; host background keep-awake overlay kept screen awake past a 5 s screen timeout while minimized; screen lock/power stopped host screen capture; font scale 1.3 and `wm density 480` rendered pages; TalkBack bound and Drishti semantics tree available. All temporary device settings restored.
+- Release QA (2026-12-30/31): tagged and published stable `v0.1.0` (Release workflow green; APK and `.sha256` attached). Verified in-app update on device from 0.1.0-preview.2: detected 0.1.0, downloaded and verified, installed over the existing package with data preserved, relaunched as 0.1.0.
 
 ## Remaining milestones (planned, starting 2026-12-30)
 
