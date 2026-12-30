@@ -157,6 +157,9 @@ object HostRuntime {
     @Volatile
     private var openChatSessionId: String? = null
 
+    @Volatile
+    private var chatNoticeSessionId: String? = null
+
     fun update(transform: (HostUiState) -> HostUiState) {
         _state.update(transform)
     }
@@ -191,6 +194,9 @@ object HostRuntime {
                 unread = if (chatOpen) 0 else unread,
                 error = existing?.error,
             )
+            if (fromController && !chatOpen) {
+                chatNoticeSessionId = sessionId
+            }
             current.copy(
                 chatThreads = current.chatThreads + (sessionId to thread),
                 chatNotice = if (fromController && !chatOpen) {
@@ -204,6 +210,7 @@ object HostRuntime {
 
     fun openChat(sessionId: String, controllerName: String) {
         openChatSessionId = sessionId
+        chatNoticeSessionId = null
         _state.update { current ->
             val existing = current.chatThreads[sessionId]
             val thread = (existing ?: HostChatThreadUi(
@@ -245,16 +252,29 @@ object HostRuntime {
         if (openChatSessionId == sessionId) {
             openChatSessionId = null
         }
+        val clearNotice = chatNoticeSessionId == sessionId
+        if (clearNotice) {
+            chatNoticeSessionId = null
+        }
         _state.update { current ->
-            if (!current.chatThreads.containsKey(sessionId)) {
+            val threads = if (current.chatThreads.containsKey(sessionId)) {
+                current.chatThreads - sessionId
+            } else {
+                current.chatThreads
+            }
+            if (threads === current.chatThreads && (!clearNotice || current.chatNotice == null)) {
                 current
             } else {
-                current.copy(chatThreads = current.chatThreads - sessionId)
+                current.copy(
+                    chatThreads = threads,
+                    chatNotice = if (clearNotice) null else current.chatNotice,
+                )
             }
         }
     }
 
     fun clearChatNotice() {
+        chatNoticeSessionId = null
         _state.update { current ->
             if (current.chatNotice == null) current else current.copy(chatNotice = null)
         }
@@ -267,6 +287,7 @@ object HostRuntime {
         relayUrl: String,
     ) {
         openChatSessionId = null
+        chatNoticeSessionId = null
         autoAcceptFileOfferSessions.clear()
         _state.update {
             HostUiState(
@@ -306,6 +327,7 @@ object HostRuntime {
         denyPendingConsent()
         denyPendingFileOffer()
         openChatSessionId = null
+        chatNoticeSessionId = null
         autoAcceptFileOfferSessions.clear()
         _state.update {
             HostUiState(

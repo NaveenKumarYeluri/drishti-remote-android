@@ -61,6 +61,30 @@ class HostRuntimeChatTests {
     }
 
     @Test
+    fun removeChatThreadClearsOnlyItsChatNotice() {
+        HostRuntime.markStarting("123456789", "Test phone", 47821, "")
+        try {
+            HostRuntime.appendChatMessage("s1", "Controller", fromController = true, text = "hello")
+            assertEquals("New chat message from Controller", HostRuntime.state.value.chatNotice)
+
+            HostRuntime.removeChatThread("s1")
+            assertNull(HostRuntime.state.value.chatThreads["s1"])
+            assertNull(HostRuntime.state.value.chatNotice)
+            assertEquals(0, HostRuntime.state.value.unreadChatCount)
+
+            HostRuntime.appendChatMessage("s2", "Controller", fromController = true, text = "two")
+            HostRuntime.appendChatMessage("s3", "Controller", fromController = true, text = "three")
+            HostRuntime.removeChatThread("s2")
+            assertEquals("New chat message from Controller", HostRuntime.state.value.chatNotice)
+
+            HostRuntime.removeChatThread("s3")
+            assertNull(HostRuntime.state.value.chatNotice)
+        } finally {
+            HostRuntime.resetStopped("123456789", "Test phone")
+        }
+    }
+
+    @Test
     fun chatTranscriptCapsAtHistoryLimit() {
         HostRuntime.markStarting("123456789", "Test phone", 47821, "")
         try {
