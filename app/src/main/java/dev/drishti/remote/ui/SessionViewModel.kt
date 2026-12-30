@@ -3,6 +3,8 @@ package dev.drishti.remote.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -73,6 +75,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -1018,9 +1023,78 @@ class SessionViewModel(
             ConnectionRoute.Direct, ConnectionRoute.Lan -> {
                 val address = request.directAddress
                     ?: throw IllegalArgumentException("Enter a valid host address.")
-                TcpTransport.connect(address.host, address.port)
+                openDirectTransport(address)
             }
         }
+
+    /**
+     * Opens a direct TCP connection and retries automatically if Android's default network
+     * changes while the attempt is in flight (for example, the user joins the target Wi-Fi
+     * after tapping Connect on another network). A socket stuck on the old network is closed
+     * via cancellation and the new network gets a fresh attempt.
+     */
+    private suspend fun openDirectTransport(address: DirectAddress): Transport {
+        var retriesLeft = MAX_DIRECT_CONNECT_NETWORK_RETRIES
+        while (true) {
+            val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
+            if (connectivity == null) {
+                return TcpTransport.connect(address.host, address.port)
+            }
+            val initialNetwork = runCatching { connectivity.activeNetwork }.getOrNull()
+            val networkChanged = java.util.concurrent.atomic.AtomicBoolean(false)
+            var attempt: kotlinx.coroutines.Deferred<TcpTransport>? = null
+            var registered = false
+            var retry = false
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (initialNetwork == null || network != initialNetwork) {
+                        networkChanged.set(true)
+                        attempt?.cancel()
+                    }
+                }
+            }
+            val transport: TcpTransport? = supervisorScope {
+                try {
+                    registered = runCatching {
+                        connectivity.registerDefaultNetworkCallback(callback)
+                    }.isSuccess
+                    val connecting = async(Dispatchers.IO) {
+                        TcpTransport.connect(address.host, address.port)
+                    }
+                    attempt = connecting
+                    try {
+                        connecting.await()
+                    } catch (e: CancellationException) {
+                        if (networkChanged.get() && retriesLeft > 0 && currentCoroutineContext().isActive) {
+                            retry = true
+                            null
+                        } else {
+                            throw e
+                        }
+                    } catch (e: Exception) {
+                        if (networkChanged.get() && retriesLeft > 0) {
+                            retry = true
+                            null
+                        } else {
+                            throw e
+                        }
+                    }
+                } finally {
+                    attempt = null
+                    if (registered) {
+                        runCatching { connectivity.unregisterNetworkCallback(callback) }
+                    }
+                }
+            }
+            if (!retry && transport != null) {
+                return transport
+            }
+            if (!retry) {
+                throw IllegalStateException("Direct connection ended unexpectedly.")
+            }
+            retriesLeft--
+        }
+    }
 
     private suspend fun saveConnectedDevice(
         request: ConnectRequest,
@@ -1395,6 +1469,8 @@ class SessionViewModel(
     }
 
     companion object {
+        private const val MAX_DIRECT_CONNECT_NETWORK_RETRIES = 2
+
         private const val STATS_TICK_MS = 500L
         private const val MAX_DECODE_DIMENSION = 2560
         private const val MAX_CLIPBOARD_CHARS = 1024 * 1024

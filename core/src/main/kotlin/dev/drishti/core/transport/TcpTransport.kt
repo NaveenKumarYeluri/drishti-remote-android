@@ -9,6 +9,7 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,6 +23,7 @@ import kotlinx.coroutines.withContext
 class TcpTransport private constructor(private val socket: Socket) : Transport {
     companion object {
         const val DEFAULT_PORT = 47821
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 12_000
         const val MAX_FRAME_BYTES = 16 * 1024 * 1024
         private const val FRAME_KIND_TEXT = 1
         private const val FRAME_KIND_BINARY = 2
@@ -34,24 +36,38 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
             return TcpTransport(socket)
         }
 
-        suspend fun connect(host: String, port: Int = DEFAULT_PORT): TcpTransport {
+        suspend fun connect(
+            host: String,
+            port: Int = DEFAULT_PORT,
+            connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        ): TcpTransport {
             require(host.isNotBlank()) { "Host is required." }
             require(port in 1..65535) { "Port must be between 1 and 65535." }
-            return withContext(Dispatchers.IO) {
+            require(connectTimeoutMs > 0) { "Connect timeout must be positive." }
+            return suspendCancellableCoroutine { continuation ->
                 val socket = Socket()
-                try {
-                    socket.tcpNoDelay = true
-                    socket.keepAlive = true
-                    socket.connect(InetSocketAddress(host.trim(), port))
-                    TcpTransport(socket)
-                } catch (e: Exception) {
-                    try {
-                        socket.close()
-                    } catch (_: IOException) {
-                        // ignored
-                    }
-                    throw e
+                continuation.invokeOnCancellation {
+                    runCatching { socket.close() }
                 }
+                val thread = Thread({
+                    try {
+                        socket.tcpNoDelay = true
+                        socket.keepAlive = true
+                        socket.connect(InetSocketAddress(host.trim(), port), connectTimeoutMs)
+                        val transport = TcpTransport(socket)
+                        val token = continuation.tryResume(transport)
+                        if (token != null) {
+                            continuation.completeResume(token)
+                        } else {
+                            runCatching { socket.close() }
+                        }
+                    } catch (e: Throwable) {
+                        runCatching { socket.close() }
+                        continuation.tryResumeWithException(e)
+                    }
+                }, "drishti-tcp-connect")
+                thread.isDaemon = true
+                thread.start()
             }
         }
     }

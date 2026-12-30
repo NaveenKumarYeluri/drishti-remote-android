@@ -137,6 +137,13 @@ class TcpTransportTests {
             TcpTransport.connect("127.0.0.1", port)
         }
     }
+
+    @Test
+    fun connectTimeoutMustBePositive(): Unit = runBlocking {
+        assertFailsWith<IllegalArgumentException> {
+            TcpTransport.connect("127.0.0.1", 47821, connectTimeoutMs = 0)
+        }
+    }
 }
 
 class LanDiscoveryTests {
