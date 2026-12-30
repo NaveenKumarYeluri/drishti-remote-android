@@ -55,15 +55,16 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
                         socket.keepAlive = true
                         socket.connect(InetSocketAddress(host.trim(), port), connectTimeoutMs)
                         val transport = TcpTransport(socket)
-                        val token = continuation.tryResume(transport)
-                        if (token != null) {
-                            continuation.completeResume(token)
+                        if (continuation.isActive) {
+                            continuation.resumeWith(Result.success(transport))
                         } else {
                             runCatching { socket.close() }
                         }
                     } catch (e: Throwable) {
                         runCatching { socket.close() }
-                        continuation.tryResumeWithException(e)
+                        if (continuation.isActive) {
+                            continuation.resumeWith(Result.failure(e))
+                        }
                     }
                 }, "drishti-tcp-connect")
                 thread.isDaemon = true
