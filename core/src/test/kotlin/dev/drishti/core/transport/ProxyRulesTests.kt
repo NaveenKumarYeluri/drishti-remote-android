@@ -46,8 +46,9 @@ class ProxyRulesTests {
         assertEquals(base, ProxyRules.clientWithProxy(base, ""))
         val proxied = ProxyRules.clientWithProxy(base, "http://127.0.0.1:8080")
         val proxy = assertNotNull(proxied.proxy)
-        assertEquals("127.0.0.1", proxy.address().hostString)
-        assertEquals(8080, proxy.address().port)
+        val address = proxy.address() as java.net.InetSocketAddress
+        assertEquals("127.0.0.1", address.hostString)
+        assertEquals(8080, address.port)
         assertFailsWith<IllegalArgumentException> {
             ProxyRules.clientWithProxy(base, "ftp://bad")
         }
