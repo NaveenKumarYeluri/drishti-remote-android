@@ -917,6 +917,11 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 
 - Direct TCP Android controller session to a Windows host passed: approval, remote touch/mouse (launched a Windows taskbar app), on-screen Keys text entry into Notepad (verified through clipboard), host clipboard file batch saved to Android `Downloads/DrishtiRemote`, manual phone/host clipboard round-trip via `Copy to phone` / `Send phone clipboard`, and graceful disconnect (`disconnected`). No app changes; verified on Android 16 (`0.1.0-dev.160`).
 
+## Milestone 34 — network-change recovery and final device QA (2026-12-30/31)
+
+- `TcpTransport.connect` now uses a 12 s `Socket.connect` timeout with cancellable socket close; `SessionViewModel.openDirectTransport` registers a default-network callback and cancels/retries an in-flight direct/LAN connect when Android switches networks (up to 2 retries). Test: `TransportTests.connectTimeoutMustBePositive`. Verified live: start direct Connect with Wi-Fi disabled, enable Wi-Fi, consent appears on the Windows host and the session connects without tapping Connect again.
+- Additional manual QA passed: hardware key events forwarded to Windows Notepad; host background keep-awake overlay kept screen awake past a 5 s screen timeout while minimized; screen lock/power stopped host screen capture; font scale 1.3 and `wm density 480` rendered pages; TalkBack bound and Drishti semantics tree available. All temporary device settings restored.
+
 ## Remaining milestones (planned, starting 2026-12-30)
 
 Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
