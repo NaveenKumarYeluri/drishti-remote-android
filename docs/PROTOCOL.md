@@ -90,9 +90,10 @@ with the legacy single-socket `DRP1` path.
   order, drop duplicates (re-acking current state), buffer at most 512 frames/64 MiB out of order,
   and send cumulative ACKs. Senders retain unacknowledged frames (up to 512 frames/64 MiB) and on
   ~4 s without ACK progress, a send failure, or unexpected UDP close switch to the retained relay,
-  close the UDP socket, and replay from the last cumulative ACK. A graceful UDP `bye` closes the
-  session instead of failing over. The relay session stays paired for the whole session when
-  failover is enabled.
+  silently abort the UDP socket without sending `bye` (`UdpTransport.abort()`), and replay from
+  the last cumulative ACK. A received graceful UDP `bye` also triggers relay failover while the
+  retained relay remains open instead of closing the session; the encrypted disconnect control
+  ends the session. The relay session stays paired for the whole session when failover is enabled.
   datagram = header + `seq u32 BE`, `messageId u32 BE`, `fragmentIndex u16 BE`,
   `fragmentCount u16 BE` + up to 1172 payload bytes. ACK datagram = header + `ackSeq u32 BE` +
   128-bit SACK bitmap (two 64-bit words). Reliable ordered delivery uses a 128-fragment window,

@@ -929,15 +929,17 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   relay session (`PumpedRelayTransport` backed by the still-running negotiation reader). Frames use
   a 14-byte `DRF1` header with per-direction sequence numbers and cumulative ACKs; out-of-order
   frames (≤512 frames/64 MiB) are buffered, duplicates dropped, and if UDP makes no ACK progress
-  for ~4 s, fails a send, or closes unexpectedly the sender switches to the relay, closes UDP, and
-  replays unacknowledged frames from the last cumulative ACK. A graceful UDP `bye` closes the
-  session instead of failing over. `P2PNegotiator` offers version 3 with `failover: true`, keeps
-  the relay reader alive on success (`retainsRelay=true`), and legacy v1/v2 upgrades keep the old
-  direct-with-relay-closed path. Host/controller services retain the relay transport, and
-  `FailoverAwareTransport.onSwitchedToFallback` updates selected transport, active-session labels,
-  viewer state and history to Relay. Tests: `FailoverTransportTests` (primary round-trip, blackhole
-  replay/dedup both directions, immediate failover on primary close, close semantics), updated
-  `P2PSessionTests` (relay stays open until session end).
+  for ~4 s, fails a send, or closes unexpectedly the sender switches to the relay, silently aborts
+  UDP without a graceful `bye` (`UdpTransport.abort()`), and replays unacknowledged frames from the
+  last cumulative ACK. A graceful UDP `bye` from the peer also triggers relay failover while the
+  retained relay is alive instead of closing the session. `P2PNegotiator` offers version 3 with
+  `failover: true`, keeps the relay reader alive on success (`retainsRelay=true`), and legacy
+  v1/v2 upgrades keep the old direct-with-relay-closed path. Host/controller services retain the
+  relay transport, and `FailoverAwareTransport.onSwitchedToFallback` updates selected transport,
+  active-session labels, viewer state and history to Relay. Tests: `FailoverTransportTests`
+  (primary round-trip, blackhole replay/dedup both directions, immediate failover on primary close,
+  graceful UDP bye switches both sides to relay, close semantics), updated `P2PSessionTests` (relay
+  stays open until session end).
 - **HTTP proxy support:** `ProxyRules` normalizes/validates optional `http://`/`https://` proxy URLs
   (blank = direct; rejects credentials/paths/queries/fragments), `AppSettings.proxyUrl` /
   `SettingsStore` persist it, Settings → **Network** exposes the field (save/validation), and
@@ -948,7 +950,8 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   sockets); host direct-address hints include bracketed IPv6 unique-local/global addresses sorted
   after private/public IPv4 and exclude link-local/loopback. Tests: `TransportTests` fallback +
   localhost connect.
-- **Manual relay check (parity with Windows 2026-12-31):** `HostEngine` makes one relay attempt at host start and does not run a 5-second retry loop; failures/disconnects set `HostUiState.relayCanCheck=true` and status `Relay unavailable`/`Relay disconnected`. Host tab adds **Check relay** (`AndroidHostService.checkRelay` → `ACTION_CHECK_RELAY` → `HostEngine.checkRelay()`), starting a single new attempt when none is active. Test: `HostRuntimeRelayTests`. Manual on-device QA pending.
+- **Manual relay check (parity with Windows 2026-12-31, commit `1e4043e`):** `HostEngine` makes one relay attempt at host start and does not run a 5-second retry loop; failures/disconnects set `HostUiState.relayCanCheck=true` and status `Relay unavailable`/`Relay disconnected`. Host tab adds **Check relay** (`AndroidHostService.checkRelay` → `ACTION_CHECK_RELAY` → `HostEngine.checkRelay()`), starting a single new attempt when none is active. Test: `HostRuntimeRelayTests`.
+- **Live mid-session P2P→relay failover QA + fixes (2026-12-31, commits `7dbd3e2`, `d618e60`, `3f02a7a`; Android CI run `52932334037` green):** Windows host + Android 16 controller (`00116648K001802`) connected Direct P2P over NetBird, with controller relay TCP routed through `adb reverse` + local HTTP proxy. Disabling Android mobile data triggered `Direct P2P path failed; continuing over relay.` in ~4 s, host and Android UI switched to Relay, video kept streaming at ~20 fps, and Android→Windows encrypted chat arrived during the failover session. Mirrored Windows failover fix (abort UDP without `bye`, graceful `bye` triggers failover), fixed `SessionViewModel.reattachHeldSession` to restore failover listener, reconnect logic, `recordingManager.onConnected` (Record button visibility), and current transport label; viewer panels now use `imePadding()` so Chat/Keys move above the keyboard, and stream controls use FlowRow chips (no nested horizontal scroll rows) so vertical scrolling works consistently. Installed CI debug APK `0.1.0-dev.174` on A015 and verified Chat panel moves above keyboard, settings panel scrolls from multiple touch points, and Record is visible. Proxy setting cleared, `adb reverse` removed, session disconnected, temp proxy stopped after QA.
 - **Networking refinements (Milestone 35, commit `384401a`):** relay hosting also has optional HTTP proxy support (Settings → Network), happy-eyeballs IPv6/IPv4 direct TCP, IPv6 direct-address hints, and P2P failover.
 - CI run `52868324332` green (core tests, debug APK, app tests, lint, unsigned release R8 check).
 - **Live HTTP proxy QA (2026-12-31, Android 16 `00116648K001802` `0.1.0-dev.170`):** Android controller and Android host both registered/connected through an HTTP proxy (Settings → Network `http://127.0.0.1:8080`) via adb reverse; OkHttp used absolute-form `GET http://…/ws/control` / `/ws/host` → `101 Switching Protocols`. Windows host + Android controller session streamed video; Windows controller + Android host session streamed Android screen; both disconnected cleanly. Proxy settings/state cleared after testing.

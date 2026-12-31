@@ -60,9 +60,10 @@ interface Transport {
   `UdpTransport`/`FailoverTransport` or the relay (wrapped in `ReplayTransport` if early frames
   were consumed). When both peers support failover, the relay reader stays alive behind a
   `PumpedRelayTransport` and `FailoverTransport` wraps frames with `DRF1` sequence numbers and
-  cumulative ACKs; an unacknowledged/no-progress UDP path (~4 s) replays over the relay and closes
-  the failed UDP socket, while `FailoverAwareTransport.onSwitchedToFallback` updates host/controller
-  labels and history.
+  cumulative ACKs; an unacknowledged/no-progress UDP path (~4 s) replays over the relay and aborts
+  the failed UDP socket without sending `bye`; a peer's graceful UDP `bye` also triggers failover
+  rather than closing the session. `FailoverAwareTransport.onSwitchedToFallback` updates
+  host/controller labels and history, including after Activity/ViewModel reattach.
 - **LAN discovery** - separate from `Transport`: listens for host announcements on UDP 47825 and
   exposes a list of `DiscoveredDevice`s; selecting one connects a `TcpTransport` to its address.
 
@@ -139,6 +140,7 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   `AndroidHostService.checkRelay(context)` → `HostEngine.checkRelay()`, which starts a single
   attempt when no relay job is active. `HostUiState.relayCanCheck` resets on stop and while
   connecting/connected.
+- Viewer/Controller reattach: `SessionViewModel.reattachHeldSession()` restores `recordingManager.onConnected(held.info.hostName)` (Record button visibility), reads the current `session.transportKind` into the restored label/state, and re-attaches the failover listener after Activity recreation. `ConnectedOverlay` applies `.imePadding()` so Chat/Keys/stream panels move above the soft keyboard; `StreamControlsPanel` uses `FlowRow` chip/button groups instead of nested horizontal scroll rows so the vertical scroll works consistently.
 
 - Core: `HostHandshake` mirrors the host side of the existing SRP-6a wire handshake (attended
   one-time code with approval; optional unattended password using a stored `SrpVerifier` that

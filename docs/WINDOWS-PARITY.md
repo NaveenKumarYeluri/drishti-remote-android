@@ -8,7 +8,10 @@ Android bugs/limitations so the next session can pick up without re-reading the 
 Last synced: **2026-12-31**, Windows `main` includes retention controls, right-side viewer pane
 (chat + files/shared-file history, pin/hide), file-transfer cancel/progress hardening, reconnect
 code formatting and dismissible retry notices, networking refinements (HTTP proxy, P2P failover,
-IPv6 polish) and manual **Check relay** on Home/Host (no continuous relay retry loop). Milestone 29 mirrors Android host cancel/dismiss
+IPv6 polish), manual **Check relay** on Home/Host (no continuous relay retry loop), and live
+mid-session failover QA (Windows host + Android 16 controller). Android mirrors failover-close,
+reattach recording/failover-listener, `imePadding` keyboard panels and FlowRow stream-controls
+scroll fixes (`7dbd3e2`, `d618e60`, `3f02a7a`). Milestone 29 mirrors Android host cancel/dismiss
 cleanup and session-resilience fixes; Milestone 30 fixes paused byte parity, clears stale
 session transfer UI on disconnect/reconnect, and hardens Android host system-audio capture
 (native-rate/mono fallbacks plus 48 kHz stereo conversion, failure logging and UI warning).
@@ -338,7 +341,8 @@ IPv6/IPv4 direct TCP). See details below. |
     Windows/Android host and a relay advertising `udpPort`. IPv6 and multi-port candidates are
     implemented; Milestone 35 adds mid-session `DRF1` replay/dedup relay fallback (retained relay
     session), optional HTTP/HTTPS proxy for relay WebSockets, and happy-eyeballs IPv6/IPv4 direct
-    TCP. `ControllerSession.connect`
+    TCP. Live UDP-only failover QA (2026-12-31) passed with Windows host + Android 16 controller on
+    NetBird; public carrier-NAT/public-relay Drishti P2P still needs a public testbed. `ControllerSession.connect`
     and the Android host each add up to `p2pTimeoutMs` / `HOST_P2P_TIMEOUT_MS` (3 s) before falling
     back when hole punching is impossible.
 11. **Android host MVP limitations**: attended one-time-code sessions require approval; optional
