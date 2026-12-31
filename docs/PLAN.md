@@ -950,6 +950,7 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   localhost connect.
 - CI run `52868324332` green (core tests, debug APK, app tests, lint, unsigned release R8 check).
 - **Live HTTP proxy QA (2026-12-31, Android 16 `00116648K001802` `0.1.0-dev.170`):** Android controller and Android host both registered/connected through an HTTP proxy (Settings → Network `http://127.0.0.1:8080`) via adb reverse; OkHttp used absolute-form `GET http://…/ws/control` / `/ws/host` → `101 Switching Protocols`. Windows host + Android controller session streamed video; Windows controller + Android host session streamed Android screen; both disconnected cleanly. Proxy settings/state cleared after testing.
+- **Live IPv6/NAT QA over NetBird (2026-12-31):** Android 16 on cellular (Wi-Fi off, JetBird connected) + Windows on Wi-Fi/NetBird connected; Android Direct TCP sessions to Windows over NetBird IPv4 (`100.112.185.212:47821`) and bracketed IPv6 (`[fd7c:60b7:559b:87d5:dcae:8f4d:f0b6:4ed]:47821`) both streamed and disconnected cleanly. Windows Home showed bracketed NetBird/Wi-Fi IPv6 direct addresses and listened dual-stack. NetBird is an overlay, so it validates cross-network direct/IPv6 connectivity but not Drishti public-NAT UDP hole punching or point 2 UDP-only failover; app data cleared afterwards.
 
 ## Remaining milestones (planned, starting 2026-12-30)
 
