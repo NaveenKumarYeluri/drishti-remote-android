@@ -302,10 +302,11 @@ internal class FailoverTransport(
                     failNow = true
                 }
             } else if (!closed && !closing && !usingFallback) {
-                val graceful = (source as? UdpTransport)?.peerClosedGracefully == true
-                if (fallbackEnded || graceful) {
+                if (fallbackEnded) {
                     failNow = true
                 } else {
+                    // A graceful UDP bye can mean the peer switched to relay, so keep the session
+                    // alive via the fallback instead of treating it as a full close.
                     switchNow = true
                 }
             }
@@ -471,7 +472,11 @@ internal class FailoverTransport(
             return
         }
         try {
-            primary.close()
+            if (primary is UdpTransport) {
+                primary.abort()
+            } else {
+                primary.close()
+            }
         } catch (_: Exception) {
             // ignored
         }

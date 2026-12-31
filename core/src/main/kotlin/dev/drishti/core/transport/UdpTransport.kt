@@ -210,6 +210,14 @@ class UdpTransport internal constructor(
 
     override suspend fun receive(): TransportFrame? = inbound.receiveCatching().getOrNull()
 
+    /** Closes the UDP path without sending a graceful bye (used when switching to relay failover). */
+    fun abort() {
+        if (!closed.compareAndSet(false, true)) {
+            return
+        }
+        completeInbound()
+    }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) {
             return

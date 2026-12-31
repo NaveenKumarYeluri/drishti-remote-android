@@ -1,6 +1,9 @@
 package dev.drishti.core.transport
 
 import java.io.IOException
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -157,6 +160,44 @@ class FailoverTransportTests {
         } finally {
             pair.a.close()
             pair.b.close()
+        }
+    }
+
+    @Test
+    fun gracefulUdpCloseSwitchesBothSidesToFallbackInsteadOfEndingSession(): Unit = runBlocking {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val socketA = DatagramSocket(InetSocketAddress(loopback, 0))
+        val socketB = DatagramSocket(InetSocketAddress(loopback, 0))
+        val options = UdpTransportOptions(
+            initialRetransmitMs = 40,
+            maxRetransmitMs = 200,
+            keepAliveIntervalMs = 200,
+            idleTimeoutMs = 5000,
+        )
+        val udpA = UdpTransport.create(socketA, InetSocketAddress(loopback, socketB.localPort), 0x1122334455667788L, options)
+        val udpB = UdpTransport.create(socketB, InetSocketAddress(loopback, socketA.localPort), 0x1122334455667788L, options)
+        val fallbackA = TestTransport(TransportKind.Relay)
+        val fallbackB = TestTransport(TransportKind.Relay)
+        fallbackA.link(fallbackB)
+        val a = FailoverTransport(udpA, fallbackA, 2_000L)
+        val b = FailoverTransport(udpB, fallbackB, 2_000L)
+        try {
+            a.sendText("before")
+            val before = withTimeout(2_000) { b.receive() }
+            assertEquals("before", assertIs<TransportFrame.Text>(before).value)
+
+            // Simulates the peer's UDP path closing with a graceful bye during failover.
+            udpA.close()
+
+            a.sendText("after")
+            val after = withTimeout(4_000) { b.receive() }
+            assertEquals("after", assertIs<TransportFrame.Text>(after).value)
+            assertTrue(a.isUsingFallback)
+            assertTrue(b.isUsingFallback)
+            assertEquals(TransportKind.Relay, b.kind)
+        } finally {
+            a.close()
+            b.close()
         }
     }
 
