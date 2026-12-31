@@ -554,7 +554,7 @@ and control this device (attended one-time code + approval; no new protocol vers
   multi-port loopback upgrade, and IPv6 loopback upgrade.
 - **App** (`baa7583`): Host settings Direct P2P description mentions IPv4/IPv6; session labels and
   history stay **Direct P2P**.
-- **Limits / manual QA**: IPv6 requires IPv6 connectivity to the relay and on both peers; no
+- Limits / manual QA (superseded by Milestone 35, which adds mid-session relay failover and HTTP proxy): IPv6 requires IPv6 connectivity to the relay and on both peers; no
   mid-session relay fallback, no HTTP proxy. Manual cross-network IPv4/IPv6 and firewalled-NAT QA
   pending.
 
@@ -923,6 +923,33 @@ Follow-up polish after connecting Windows and Android across networks with a Net
 - Additional manual QA passed: hardware key events forwarded to Windows Notepad; host background keep-awake overlay kept screen awake past a 5 s screen timeout while minimized; screen lock/power stopped host screen capture; font scale 1.3 and `wm density 480` rendered pages; TalkBack bound and Drishti semantics tree available. All temporary device settings restored.
 - Release QA (2026-12-30/31): tagged and published stable `v0.1.0` (Release workflow green; APK and `.sha256` attached). Verified in-app update on device from 0.1.0-preview.2: detected 0.1.0, downloaded and verified, installed over the existing package with data preserved, relaunched as 0.1.0.
 
+## Milestone 35 — networking refinements (2026-12-31)
+
+- **Mid-session P2P→relay failover:** `FailoverTransport` wraps the direct UDP path and a retained
+  relay session (`PumpedRelayTransport` backed by the still-running negotiation reader). Frames use
+  a 14-byte `DRF1` header with per-direction sequence numbers and cumulative ACKs; out-of-order
+  frames (≤512 frames/64 MiB) are buffered, duplicates dropped, and if UDP makes no ACK progress
+  for ~4 s, fails a send, or closes unexpectedly the sender switches to the relay, closes UDP, and
+  replays unacknowledged frames from the last cumulative ACK. A graceful UDP `bye` closes the
+  session instead of failing over. `P2PNegotiator` offers version 3 with `failover: true`, keeps
+  the relay reader alive on success (`retainsRelay=true`), and legacy v1/v2 upgrades keep the old
+  direct-with-relay-closed path. Host/controller services retain the relay transport, and
+  `FailoverAwareTransport.onSwitchedToFallback` updates selected transport, active-session labels,
+  viewer state and history to Relay. Tests: `FailoverTransportTests` (primary round-trip, blackhole
+  replay/dedup both directions, immediate failover on primary close, close semantics), updated
+  `P2PSessionTests` (relay stays open until session end).
+- **HTTP proxy support:** `ProxyRules` normalizes/validates optional `http://`/`https://` proxy URLs
+  (blank = direct; rejects credentials/paths/queries/fragments), `AppSettings.proxyUrl` /
+  `SettingsStore` persist it, Settings → **Network** exposes the field (save/validation), and
+  `RelaySession.open` / `RelayHostConnection.open` configure OkHttp's HTTP proxy when set. Tests:
+  `ProxyRulesTests`, `SettingsStoreTests.proxyUrlPersistsNormalizedAndClearsWhenBlank`.
+- **IPv6 / NAT polish:** direct TCP connections resolve all addresses and race IPv6/IPv4 with a
+  250 ms happy-eyeballs stagger (`TcpTransport.connectAddresses`, cancellable, closes all in-flight
+  sockets); host direct-address hints include bracketed IPv6 unique-local/global addresses sorted
+  after private/public IPv4 and exclude link-local/loopback. Tests: `TransportTests` fallback +
+  localhost connect.
+- CI run `52868324332` green (core tests, debug APK, app tests, lint, unsigned release R8 check).
+
 ## Remaining milestones (planned, starting 2026-12-30)
 
 Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
@@ -937,6 +964,7 @@ Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
    stable release.
 2. **Networking refinements** — mid-session P2P → relay fallback, HTTP proxy support, broader
    IPv6/NAT polish.
+   - Status (2026-12-31): done — mid-session P2P→relay failover, HTTP proxy support for relay WebSockets, and IPv6/NAT polish (happy-eyeballs direct TCP, bracketed IPv6 direct-address hints) are implemented and tested; manual cross-NAT/public-UDP validation still needs a public relay testbed.
 3. **Windows service / unattended mode** — Windows service, session-0 capture limitations,
    UAC elevation/secure desktop support.
 4. **Linux host + controller** — X11/Wayland capture, uinput/Portal input, shared core/UI

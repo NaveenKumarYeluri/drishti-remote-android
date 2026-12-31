@@ -42,7 +42,7 @@ Verify the latest CI run with `gh run list --limit 5`.
 | Opt-in in-app updater (`aefdfab`, `e0329ac`, `497d0e3`, `bda3c12`, `7f186a3`) | Done (manual release QA pending) | Android Milestone 4: pure `UpdateVersion`/`UpdateRules`/`GitHubReleaseParser` + tests (`7fab65f`); GitHub service, SHA-256 + APK metadata/signer verification, staging cache, PackageInstaller + status receiver, `updates` notifications, WorkManager periodic/catch-up checks + auto-download (`1bf42d1`); Settings Updates card, launch scheduling/wiring, ViewModel tests (`0e08b3f`). Automatic checks now opt-in off by default like Windows. No protocol changes. |
 | Session recording (`.drishtirec`) + playback (`2b59a51`, `81a9b00`) | Done (manual QA pending) | Core `856a6f5` (run `51864458524`): exact `DRIREC01` writer/reader, `.part` staging/atomic rename, 500k-frame/4 GiB limits, unique session names, strict corruption validation and Windows error strings, JVM tests. App `4af828a` + fixes `52408a4`, `a9d3f7e`, `6e94cec`, `1ade919`, `76e6f58` (green run `51866166905`): viewer Record/Stop recording (view-only allowed), REC mm:ss indicator, Windows-matching notices/logs, auto-save on session close/dispose; Settings "Recordings" card (newest 50, Refresh, folder path, Play in-app, Share via FileProvider); full-screen Compose player mirroring Windows timing/seek/frame-index rules; JVM tests. See deviations below. |
 | Host-to-controller system audio (`fa63138`, docs `490fa2f`, Android host Milestone 21 `b409def`, `29b904b`) | Done (manual QA pending) | Controller playback: core `f463b80` `AudioRules`, packet kind 6 decode/`encodeAudio`, `supportsAudio` control/session info (default false, view-only unaffected), `ControllerSession.audioChunks` drop-oldest flow gated on advertised support + JVM tests. App `747587d`, test fix `ae981d6` (green run `51885003778`): `AudioPlayback`/`AndroidAudioPlayback` (`AudioTrack` 48 kHz stereo PCM16, 500 ms buffer, USAGE_MEDIA/MUSIC, volume clamp), `SessionAudioController` (lazy start volume 80, Mute/Unmute volume 0/80 and muted chunks dropped, one-time unavailable notice, stop/dispose lifecycle), `SessionViewModel` wiring, viewer Mute/Unmute button (supported hosts only, view-only allowed) + Toast, `SessionAudioControllerTests` with fake playback. Milestone 12 (`f165d82`, run `51927870552`) adds `AudioFocusManager`/`AndroidAudioFocusManager` (API 26 `AudioFocusRequest`, main-looper callbacks) and `SessionAudioController` focus request/abandon/duck/transient-pause-resume/permanent-loss behavior + 4 JVM tests. Android host Milestone 21 (`b409def` core, `29b904b` app): `HostSession` `audioSupported`/`sendAudio` packet kind 6, `HostAudioCapture` AudioPlaybackCapture via MediaProjection + `RECORD_AUDIO` on Android 10+, Host tab **Share system audio** opt-in (off by default), shared 32-slot drop-oldest broadcast to sessions, view-only allowed, never recorded/logged, Android 9 and older unsupported. See details/deviations below. |
-| Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Done (manual QA pending) | Milestone 9: core `c52dc36` (run `51910791768`) adds `UdpReflection` (`DRR1`/`DRA1`), reliable `UdpTransport` (`DRU1`), `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, `DRP1` probes, SHA-256 token, candidates) and `SignalMessage` P2P fields; `38996c8` (run `51912519904`) wires `RelaySession` capability parsing + `ControllerSession.connect` upgrade/fallback before SRP with tests; app `879668d` (run `51912977713`) shows Direct P2P in viewer header, ended overlay, diagnostics and session history (`SessionRecord.p2p`) while preserving relay reconnect target/URL. IPv4 only, no mid-session fallback; legacy relays/hosts stay on relay. |
+| Direct P2P UDP hole punching (`80d9fd5`, `fd403d9`, `86ccdf2`, docs `42ed555`) | Done (manual QA pending) | Milestone 9: core `c52dc36` (run `51910791768`) adds `UdpReflection` (`DRR1`/`DRA1`), reliable `UdpTransport` (`DRU1`), `P2PNegotiator` (`drishti-p2p:` offer/commit/abort, `DRP1` probes, SHA-256 token, candidates) and `SignalMessage` P2P fields; `38996c8` (run `51912519904`) wires `RelaySession` capability parsing + `ControllerSession.connect` upgrade/fallback before SRP with tests; app `879668d` (run `51912977713`) shows Direct P2P in viewer header, ended overlay, diagnostics and session history (`SessionRecord.p2p`) while preserving relay reconnect target/URL. Networking refinements (Milestone 35, `384401a`): v3 failover offers, retained relay session + `DRF1` replay/dedup mid-session relay fallback, optional HTTP proxy for relay WebSockets, happy-eyeballs IPv6/IPv4 direct TCP and IPv6 direct-address hints. Legacy relays/hosts stay on relay. |
 | Android host MVP (Android-specific extension, not a Windows controller feature) | Done (manual QA pending) | Milestone 13: core `29230e7` + fixes `88bc25d`/`8a77a6b`/`ed248ec` adds `HostHandshake`, `HostSession`, `HostTcpServer`, `LanDiscoveryAnnouncer`, `RelayHostConnection`/`RelayHostSessionTransport` with `HostIntegrationTests` + `HostTransportTests`; app `9a514c2` + fix `9cfe010` (green run `52030103689`) adds `host/` foreground service, MediaProjection capture, AccessibilityService gesture/text input, relay/direct/LAN hosting, Host tab UI/consent dialog, DataStore host settings/9-digit device ID and `HostRulesTests` (3). Milestone 15 (`abbe42c`, `9a1643a`) adds plain-text host clipboard sync both directions, and
 Milestone 16 (`254159e`, `a297086`) adds PNG image host clipboard sync both directions
 (`HostClipboardSink`, `AndroidHostClipboard`, `session_info.supportsClipboard=true` except
@@ -61,7 +61,9 @@ MediaProjection, 48 kHz stereo PCM packet kind 6, `supportsAudio` only while cap
 view-only allowed, never recorded/logged; Android 9 and older show a disabled note); Android host
 Direct P2P relay→UDP upgrade (Milestone 22: Host tab toggle **Direct P2P (UDP hole punching)** on
 by default, `register.supportsP2P`, host-side negotiation before SRP, active sessions/consent
-"Direct P2P", clean relay fallback, IPv4 only, no mid-session fallback). See details below. |
+"Direct P2P", clean relay fallback, IPv4/IPv6 multi-port candidates, retained relay and `DRF1`
+mid-session failover in Milestone 35, optional HTTP proxy for relay WebSockets, happy-eyeballs
+IPv6/IPv4 direct TCP). See details below. |
 
 ## Feature details and follow-ups
 
@@ -266,8 +268,10 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
   `51910791768` (core, `c52dc36`), `51912519904` (session upgrade, `38996c8`),
   `51912977713` (app labels/history, `879668d`) — core tests, debug APK, app unit tests, lint and
   unsigned R8 release check.
-- Limits: IPv6 and multi-port candidate gathering (2 ports per family) are implemented; no
-  mid-session relay fallback after UDP is selected and no HTTP proxy support; P2P depends on the
+- Limits: IPv6 and multi-port candidate gathering (2 ports per family) are implemented; networking
+  refinements (Milestone 35) add v3 failover offers, retained relay session + `DRF1` mid-session
+  replay/dedup fallback, optional HTTP/HTTPS proxy for relay WebSockets, and happy-eyeballs
+  IPv6/IPv4 direct TCP. P2P depends on the
   relay server exposing its UDP reflector port (`DRISHTI_UDP_PORT` / published `47800/udp`) and
   the Windows host keeping **Direct peer-to-peer** enabled. Symmetric NAT or UDP-blocked networks
   simply stay on the relay.
@@ -331,7 +335,9 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     but real carrier/office NATs, symmetric NAT, firewall prompt behavior and simultaneous
     bidirectional traffic over a mobile network still need manual testing on a phone with the
     Windows/Android host and a relay advertising `udpPort`. IPv6 and multi-port candidates are
-    implemented; mid-session fallback to relay and HTTP proxies are not. `ControllerSession.connect`
+    implemented; Milestone 35 adds mid-session `DRF1` replay/dedup relay fallback (retained relay
+    session), optional HTTP/HTTPS proxy for relay WebSockets, and happy-eyeballs IPv6/IPv4 direct
+    TCP. `ControllerSession.connect`
     and the Android host each add up to `p2pTimeoutMs` / `HOST_P2P_TIMEOUT_MS` (3 s) before falling
     back when hole punching is impossible.
 11. **Android host MVP limitations**: attended one-time-code sessions require approval; optional
@@ -366,9 +372,10 @@ by default, `register.supportsP2P`, host-side negotiation before SRP, active ses
     9 and older report unsupported); host Direct P2P relay→UDP upgrade is available with the
     Host tab **Direct P2P (UDP hole punching)** toggle on by default
     (`register.supportsP2P=true`, `incoming.p2p`/`udpPort`, host-side offer/probe/commit before
-    SRP, relay transport closed on success, active session/consent logs show "Direct P2P";
-    fallback to relay on failure; IPv4/IPv6 multi-port candidates, no mid-session fallback, no
-    HTTP proxy); host session
+    SRP, relay transport kept open on success for failover-capable peers, active session/consent
+    logs show "Direct P2P"; fallback to relay on failure; IPv4/IPv6 multi-port candidates,
+    mid-session `DRF1` relay failover (Milestone 35), and optional HTTP/HTTPS relay proxy Settings);
+    host session
     history records each established controller session into the shared local Sessions list
     (Milestone 23: Host session rows with controller name, route/P2P, view-only, auth mode,
     duration, outcome; Connect recent list shows controller sessions only); controller

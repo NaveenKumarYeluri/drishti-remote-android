@@ -53,7 +53,7 @@ the clipboard, and transfer files, with end-to-end encryption.
   (off by default; Android 10+, requires audio capture permission; streams media/game playback
   capture as 48 kHz stereo PCM to controllers, works in view-only, never recorded or logged),
   Direct P2P (relay sessions upgrade to encrypted IPv4/IPv6 UDP hole punching with multiple candidate ports per address family when the relay advertises
-  it; Host tab toggle on by default; clean relay fallback), host session history (each accepted
+  it; Host tab toggle on by default; clean relay fallback; the relay session stays on standby so a later UDP failure continues over the relay with replay/dedup and updates labels/history to Relay), host session history (each accepted
   controller session is recorded in the local Sessions list with controller name, route,
   view-only, auth mode, duration and outcome), and an ongoing foreground-service
   notification; view-only controllers are supported (and clipboard/file transfer is blocked in
@@ -76,8 +76,15 @@ the clipboard, and transfer files, with end-to-end encryption.
   (Windows host, or Android host with **Direct P2P** enabled in Hosting settings, on by
   default), falling back cleanly to the relay if hole punching fails. Each peer gathers up to
   four UDP candidate ports (two per available address family) and probes all IPv4/IPv6 candidates;
-  older version 1 peers stay compatible. Viewer, host and history label the route
-  **Direct P2P** (IPv6 needs IPv6 connectivity on the relay and both peers; no mid-session fallback).
+  older version 1/2 peers stay compatible. Viewer, host and history label the route
+  **Direct P2P**. If UDP stops making progress mid-session (for failover-capable peers), frames
+  replay over the retained relay session with duplicate suppression and the route switches to
+  **Relay** without reconnecting (IPv6 needs IPv6 connectivity on the relay and both peers).
+- **HTTP proxy support** - an optional HTTP/HTTPS proxy URL in **Settings → Network** routes relay
+  WebSocket connections (hosting and connecting) through an HTTP CONNECT proxy. Leave it blank for
+  a direct connection; proxy credentials and URL paths are rejected. Local direct-address hints
+  now include bracketed IPv6 addresses, and direct TCP connections race IPv6/IPv4 addresses so a
+  filtered family does not stall the connection.
 - **End-to-end security** - SRP-6a (RFC 3526 2048-bit group, SHA-256) with the host's one-time code
   or unattended password, then AES-256-GCM session packets with directional keys and counter
   nonces. The relay only forwards ciphertext. The security-code field auto-inserts the

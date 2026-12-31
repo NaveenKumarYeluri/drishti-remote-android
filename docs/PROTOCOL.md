@@ -55,12 +55,15 @@ for controllers. Accept `http(s)://` by mapping to `ws(s)://`.
 When `session_created` advertises `p2p: true` and a valid `udpPort`, the controller (with P2P
 enabled) attempts to upgrade the relayed session to a direct IPv4 or IPv6 UDP path before the SRP
 handshake. Batches/relay binary frames use the existing framing; P2P negotiation uses relay text
-frames prefixed `drishti-p2p:` (JSON `{type, version, nonce, candidates, socket, peerSocket}`
-where `type` is `offer`, `commit` or `abort`; `nonce` is 32 hex chars; `candidates` are up to 8
-`ip:port` or `[ipv6]:port` strings; version 2 commit includes socket ids). If negotiation fails or
-aborts, the session continues over the relay unchanged; no mid-session fallback exists after UDP
-is selected. An offer with `version` omitted or `< 2` is handled with the legacy single-socket
-`DRP1` path.
+frames prefixed `drishti-p2p:` (JSON `{type, version, failover, nonce, candidates, socket,
+peerSocket}` where `type` is `offer`, `commit` or `abort`; `nonce` is 32 hex chars; `candidates`
+are up to 8 `ip:port` or `[ipv6]:port` strings; version 2+ commit includes socket ids; version 3
+offers include `"failover": true`). If negotiation fails or aborts, the session continues over the
+relay unchanged. When both offers advertise `"failover": true` the relay session is kept open and
+the session runs inside `FailoverTransport` (`DRF1` wrapper): mid-session UDP failure replays
+unacknowledged frames over the relay with duplicate suppression (legacy v1/v2 upgrades still close
+the relay session and end if UDP later drops). An offer with `version` omitted or `< 2` is handled
+with the legacy single-socket `DRP1` path.
 
 - `DRR1` request (20 bytes): magic `DRR1` + 16-byte nonce. Responses: `DRA1` (26 bytes) = magic
   `DRA1` + nonce + observed IPv4 (4 bytes) + UDP port (uint16 BE), or `DRA6` (38 bytes) = magic
@@ -80,6 +83,16 @@ is selected. An offer with `version` omitted or `< 2` is handled with the legacy
   a single IPv4-preferred socket.
 - `DRU1` reliable UDP datagrams (<= 1200 bytes): 16-byte header (`DRU1`, type `1` data / `2` ack /
   `3` bye / `4` keepalive, flags bit 0 = binary, 2 reserved, 64-bit BE session token). Data
+- `DRF1` mid-session failover wrapper (when both peers offer version 3 `failover:true`): each
+  session text/binary frame is sent as a binary frame on the underlying transport with a 14-byte
+  header: magic `DRF1`, type (1 text, 2 binary, 3 ack), reserved 0, 8-byte big-endian sequence,
+  then payload. ACKs carry the next expected sequence with no payload; receivers deliver in
+  order, drop duplicates (re-acking current state), buffer at most 512 frames/64 MiB out of order,
+  and send cumulative ACKs. Senders retain unacknowledged frames (up to 512 frames/64 MiB) and on
+  ~4 s without ACK progress, a send failure, or unexpected UDP close switch to the retained relay,
+  close the UDP socket, and replay from the last cumulative ACK. A graceful UDP `bye` closes the
+  session instead of failing over. The relay session stays paired for the whole session when
+  failover is enabled.
   datagram = header + `seq u32 BE`, `messageId u32 BE`, `fragmentIndex u16 BE`,
   `fragmentCount u16 BE` + up to 1172 payload bytes. ACK datagram = header + `ackSeq u32 BE` +
   128-bit SACK bitmap (two 64-bit words). Reliable ordered delivery uses a 128-fragment window,
@@ -189,10 +202,12 @@ disabled), handles `registered`, `incoming {sessionId, controllerName, p2p?, udp
 text (base64), binary `[16-byte .NET GUID][sealed packet]`, `peer_left` and sends
 `close_session`. When the incoming session advertises `p2p: true` with a valid `udpPort`, host P2P
 is enabled, and the relay host is known, the host runs the same `drishti-p2p:` offer/probe/commit
-negotiation as the controller (host role, IPv4/IPv6 multi-port version 2 with legacy v1 fallback)
-before `HostHandshake`, closes the relay transport on success (session traffic then uses `DRU1`
-UDP over IPv4 or IPv6), and falls back to the relay/replay transport on any failure; no
-mid-session fallback exists. `HostHandshake`
+negotiation as the controller (host role, IPv4/IPv6 multi-port version 3 offer with failover
+support and legacy v1/v2 fallback) before `HostHandshake`, keeps the relay transport open for
+failover-capable peers (`FailoverTransport` with `DRF1` replay/dedup over the relay if UDP stops
+making progress mid-session, updating the active session/history label to Relay) or closes it for
+legacy upgrades (session traffic then uses `DRU1` UDP over IPv4 or IPv6), and falls back to the
+relay/replay transport on any failure. `HostHandshake`
 accepts one-time-code (`auth: "code"`) sessions with approval, and optional unattended password
 (`auth: "password"`) sessions when a stored `SrpVerifier` is configured; password sessions skip
 the approval callback, missing verifier returns `unattended_disabled`, wrong password returns

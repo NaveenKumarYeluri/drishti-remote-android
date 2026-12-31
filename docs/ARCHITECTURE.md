@@ -21,7 +21,7 @@ and the whole protocol stack can be tested in seconds with `./gradlew :core:test
 | `protocol` | `ControlMessage`, `ControlMessageCodec`, `ControlTypes`, `SessionPacketCodec`, `VideoFramePacket`, `FileChunkPacket`, `FileTransferRules`, `ChatRules`, `ClipboardRules`, `AudioRules`, `SignalMessage`, `UdpReflection`, `UuidWire` | Wire formats for control JSON, binary session packets (including clipboard images and host system audio PCM), chat/clipboard/audio rules, relay signaling (including optional P2P capability fields), UDP reflection, and .NET-compatible GUID bytes. |
 | `session` | `ControllerHandshake`, `ControllerHandshakeResult`, `HandshakeErrors`, `HostHandshake`, `HostHandshakeResult`, `HostConsentRequest`, `HostSession`, `HostStreamConfig`, `HostInputSink`, `SecureSession`, `ControllerSession`, `ControllerSessionInfo`, `ControllerConnectionState`, `ControllerCloseReasons` | Controller side of the SRP handshake, approval wait, encrypted packet send/receive, and the high-level session (hello/session_info, packet flows including chat, clipboard images and gated audio chunks, ordered file events, latency probe, graceful disconnect, pre-handshake P2P upgrade/fallback); host-side SRP handshake with consent/view-only and the host session loop (video send, ping/pong, stream config, input sink, file-error rejection). |
 | `transfer` | `FileTransferEngine`, `FileTransferSource`, `FileTransferTarget`, `LocalFileSource`, `LocalFileReceiveTargets`, `FileTransferCopy`, `FileTransferHash`, `ResumeKeyCache`, `FileTransferProgress`, `FileTransferEvent` | Sequential 64 KiB file send/receive, resumable partial staging (`resumeKey`/`resumeOffset`), offer accept/decline/expiry, validation, cancel and partial cleanup, cancellable resume-hash and final-copy progress (`preparing`/`finalizing` stages), and in-memory resume-key caching. |
-| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `HostTcpServer`, `RelaySession`, `RelayHostConnection`, `RelayHostSessionTransport`, `RelayException`, `P2PRelayEndpoint`, `UdpTransport`, `P2PNegotiator`, `LanDiscoveryListener`, `LanDiscoveryAnnouncer`, `DiscoveryPacket` | Byte transport abstraction for direct TCP, relay WebSocket (controller and host `/ws/host`) and reliable UDP (`DirectUdp`), P2P hole-punch negotiation with relay fallback, plus LAN discovery listening/announcing. |
+| `transport` | `Transport`, `TransportFrame`, `TcpTransport`, `HostTcpServer`, `RelaySession`, `RelayHostConnection`, `RelayHostSessionTransport`, `RelayException`, `ProxyRules`, `P2PRelayEndpoint`, `FailoverAwareTransport`, `UdpTransport`, `FailoverTransport`, `P2PNegotiator`, `LanDiscoveryListener`, `LanDiscoveryAnnouncer`, `DiscoveryPacket` | Byte transport abstraction for direct TCP, relay WebSocket (controller and host `/ws/host`, optional HTTP CONNECT proxy) and reliable UDP (`DirectUdp`), P2P hole-punch negotiation with relay fallback, mid-session P2P→relay failover (`DRF1`), plus LAN discovery listening/announcing. |
 
 ### Transport abstraction
 
@@ -41,19 +41,28 @@ interface Transport {
 ```
 
 - **TcpTransport** - direct/LAN. Frames `[kind:1][length:4 BE][payload]`, max 16 MiB. Blocking
-  socket I/O on `Dispatchers.IO`; closing the socket unblocks a pending `receive()`.
-- **RelaySession** - relay. One controller WebSocket to `/ws/control`. Text frames are wrapped in
-  JSON with base64 data; binary frames are `[16-byte .NET GUID session id][sealed packet]`.
-  Incoming frames are delivered through a channel so `receive()` is suspending. `open()` performs
-  the `connect` -> `session_created` exchange with a 20 s timeout, advertises `supportsP2P` and
-  exposes the server's `p2p`/`udpPort` + relay host through `P2PRelayEndpoint`.
+  socket I/O on `Dispatchers.IO`; closing the socket unblocks a pending `receive()`. `connect` uses
+  a 12 s timeout, closes in-flight sockets on cancellation, and races resolved IPv6/IPv4 addresses
+  with a 250 ms happy-eyeballs stagger.
+- **RelaySession / RelayHostConnection** - relay. One controller WebSocket to `/ws/control` (or
+  persistent host WebSocket `/ws/host`). Text frames are wrapped in JSON with base64 data; binary
+  frames are `[16-byte .NET GUID session id][sealed packet]`. Incoming frames are delivered through
+  a channel so `receive()` is suspending. `open()` performs the connect/register exchange with a
+  20 s timeout, advertises `supportsP2P` (unless disabled), exposes the server's `p2p`/`udpPort` +
+  relay host through `P2PRelayEndpoint`, and accepts an optional HTTP proxy URL (`ProxyRules`)
+  applied to the OkHttp client for relay WebSockets.
 - **UdpTransport** (`TransportKind.DirectUdp`) - reliable ordered IPv4/IPv6 UDP (`DRU1`) used after
   P2P upgrade: 1200-byte datagrams, fragmentation, 128-fragment window with cumulative + 128-bit
   SACK ACKs, retransmission backoff, strict message ordering, keepalive/idle timeout. `P2PNegotiator`
   performs stateless UDP reflection (`DRR1`/`DRA1` IPv4 or `DRR1`/`DRA6` IPv6), `drishti-p2p:`
-  version 2 offer/commit/abort signaling, multi-socket `DRP2` probes with socket ids and token
-  validation over the relay (legacy `DRP1` for version 1 peers), returning either a `UdpTransport`
-  or the relay (wrapped in `ReplayTransport` if early frames were consumed).
+  version 3 failover offer/commit/abort signaling, multi-socket `DRP2` probes with socket ids and
+  token validation over the relay (legacy `DRP1` for version 1 peers), returning either a
+  `UdpTransport`/`FailoverTransport` or the relay (wrapped in `ReplayTransport` if early frames
+  were consumed). When both peers support failover, the relay reader stays alive behind a
+  `PumpedRelayTransport` and `FailoverTransport` wraps frames with `DRF1` sequence numbers and
+  cumulative ACKs; an unacknowledged/no-progress UDP path (~4 s) replays over the relay and closes
+  the failed UDP socket, while `FailoverAwareTransport.onSwitchedToFallback` updates host/controller
+  labels and history.
 - **LAN discovery** - separate from `Transport`: listens for host announcements on UDP 47825 and
   exposes a list of `DiscoveredDevice`s; selecting one connects a `TcpTransport` to its address.
 
@@ -64,8 +73,9 @@ Connect screen
   -> build transport (TcpTransport.connect / RelaySession.open / discovered LAN endpoint)
   -> ControllerSession.connect(transport, secret, authMode, name, viewOnly, enableP2P, ...)
        -> if relay exposes P2P capability: P2PNegotiator.tryUpgradeAsync(...)
-            upgraded -> close relay, use UdpTransport (DirectUdp)
-            failed   -> keep relay / ReplayTransport (no error)
+            upgraded + failover -> retain relay reader and use FailoverTransport(UdpTransport, PumpedRelayTransport)
+            upgraded legacy   -> close relay, use UdpTransport (DirectUdp)
+            failed            -> keep relay / ReplayTransport (no error)
        -> ControllerHandshake.connect(...)
             hello            (text, plaintext SRP)
             challenge        (text)
@@ -162,8 +172,9 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   Host relay transports implement `P2PRelayEndpoint` (`RelayHostConnection.open(enableP2P)` sends
   `register.supportsP2P` and builds per-session capabilities from `incoming.p2p`/`udpPort`);
   `upgradeHostRelayToP2P(relay, timeoutMs)` wraps the internal `P2PNegotiator` in host role for
-  `HostEngine`, which upgrades relay sessions before `HostHandshake` and closes the relay transport
-  on success (replay/relay fallback otherwise).
+  `HostEngine`, which upgrades relay sessions before `HostHandshake`, retains the relay session
+  inside `FailoverTransport` for failover-capable peers (updating labels/history to Relay if
+  `onSwitchedToFallback` fires) or closes it for legacy upgrades (replay/relay fallback otherwise).
   `HostTcpServer` accepts direct TCP; `LanDiscoveryAnnouncer` broadcasts discovery; host relay
   uses `RelayHostConnection` (`/ws/host` register/incoming routing) and
   `RelayHostSessionTransport` per session.
@@ -180,6 +191,11 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
   `HostSession.updateDisplays` re-sends `session_info` and `ControllerSession.displays` refreshes
   live in the controller UI; frames use a conflated ImageReader -> background JPEG encoder
   honoring stream config;
+  with P2P failover support the host keeps the relay session open after upgrade, switches the
+  active session/history label to Relay if `FailoverAwareTransport.onSwitchedToFallback` fires, and
+  the controller updates its connected state/history the same way. Settings' **Network** card saves
+  an optional HTTP/HTTPS proxy URL (`ProxyRules` validated, stored in `AppSettings.proxyUrl`) used by
+  relay host and controller WebSockets; host direct-address hints include bracketed IPv6 addresses.
   `HostAccessibilityService` + `AndroidHostInput` inject pointer gestures and best-effort
   keyboard/text input: `HostKeyMapper` (pure) maps Windows VK + tracked Shift/Ctrl/Alt/Meta to
   printable US-layout insertion, text editing (Backspace/Delete/Enter/Tab/arrows/Home/End/
