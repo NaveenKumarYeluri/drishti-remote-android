@@ -118,6 +118,7 @@ data class HostUiState(
     val relayConfigured: Boolean = false,
     val relayConnected: Boolean = false,
     val relayStatus: String = "Relay not configured",
+    val relayCanCheck: Boolean = false,
     val localAddresses: List<String> = emptyList(),
     val activeSessions: List<HostActiveSessionUi> = emptyList(),
     val pendingConsent: HostConsentUi? = null,

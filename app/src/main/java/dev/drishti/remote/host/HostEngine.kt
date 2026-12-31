@@ -48,7 +48,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -116,6 +115,7 @@ class HostEngine(
     private var announcer: LanDiscoveryAnnouncer? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var relayJob: Job? = null
+    private val relayLock = Any()
     private var codeRotateJob: Job? = null
 
     @Volatile
@@ -446,6 +446,7 @@ class HostEngine(
                 } else {
                     "Relay not configured"
                 },
+                relayCanCheck = false,
                 localAddresses = HostRules.localAddresses(effectivePort),
                 activeSessions = emptyList(),
                 pendingConsent = null,
@@ -661,89 +662,124 @@ class HostEngine(
         }
     }
 
+    /** Starts one manual relay connection attempt from the Host tab ("Check relay"). */
+    fun checkRelay() {
+        if (!running || config.relayUrl.isBlank()) {
+            return
+        }
+        startRelayAttempt()
+    }
+
     private fun startRelayIfConfigured() {
         if (config.relayUrl.isBlank()) {
             return
         }
-        relayJob = scope.launch {
-            while (isActive && running) {
-                HostRuntime.update {
-                    if (it.isRunning) it.copy(relayConnected = false, relayStatus = "Connecting to relay\u2026") else it
-                }
-                try {
-                    val connection = RelayHostConnection.open(
-                        relayUrl = config.relayUrl,
-                        deviceId = config.deviceId,
-                        name = effectiveHostName,
-                        platform = "android",
-                        version = BuildConfig.VERSION_NAME,
-                        enableP2P = config.enableP2P,
-                        proxyUrl = config.proxyUrl,
+        startRelayAttempt()
+    }
+
+    private fun startRelayAttempt(): Boolean {
+        synchronized(relayLock) {
+            if (relayJob?.isActive == true) {
+                return false
+            }
+            relayJob = scope.launch { runRelayAttempt() }
+        }
+        return true
+    }
+
+    private suspend fun runRelayAttempt() {
+        HostRuntime.update {
+            if (it.isRunning) {
+                it.copy(
+                    relayConnected = false,
+                    relayStatus = "Connecting to relay\u2026",
+                    relayCanCheck = false,
+                )
+            } else {
+                it
+            }
+        }
+        try {
+            val connection = RelayHostConnection.open(
+                relayUrl = config.relayUrl,
+                deviceId = config.deviceId,
+                name = effectiveHostName,
+                platform = "android",
+                version = BuildConfig.VERSION_NAME,
+                enableP2P = config.enableP2P,
+                proxyUrl = config.proxyUrl,
+            )
+            relayConnection = connection
+            HostRuntime.update {
+                if (it.isRunning) {
+                    it.copy(
+                        relayConnected = true,
+                        relayStatus = "Relay connected" + (
+                            connection.serverName?.takeIf { name -> name.isNotBlank() }?.let { name ->
+                                " ($name)"
+                            } ?: ""
+                            ),
+                        relayCanCheck = false,
                     )
-                    relayConnection = connection
-                    HostRuntime.update {
-                        if (it.isRunning) {
-                            it.copy(
-                                relayConnected = true,
-                                relayStatus = "Relay connected" + (
-                                    connection.serverName?.takeIf { name -> name.isNotBlank() }?.let { name ->
-                                        " ($name)"
-                                    } ?: ""
-                                    ),
-                            )
-                        } else {
-                            it
-                        }
+                } else {
+                    it
+                }
+            }
+            AppLog.info("Host", "Connected to the relay server.")
+            try {
+                for (transport in connection.incoming) {
+                    if (!running) {
+                        transport.close()
+                        break
                     }
-                    AppLog.info("Host", "Connected to the relay server.")
-                    try {
-                        for (transport in connection.incoming) {
-                            if (!running) {
-                                transport.close()
-                                break
-                            }
-                            scope.launch { handleConnection(transport, "Relay") }
-                        }
-                    } finally {
-                        relayConnection = null
-                        try {
-                            connection.close()
-                        } catch (_: Exception) {
-                            // ignored
-                        }
-                        HostRuntime.update {
-                            if (it.isRunning) {
-                                it.copy(relayConnected = false, relayStatus = "Relay disconnected")
-                            } else {
-                                it
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: RelayException) {
-                    AppLog.warn("Host", "Relay connection failed (${e.code}).")
-                    HostRuntime.update {
-                        if (it.isRunning) {
-                            it.copy(
-                                relayConnected = false,
-                                relayStatus = "Relay unavailable (${e.code})",
-                            )
-                        } else {
-                            it
-                        }
-                    }
+                    scope.launch { handleConnection(transport, "Relay") }
+                }
+            } finally {
+                relayConnection = null
+                try {
+                    connection.close()
                 } catch (_: Exception) {
-                    AppLog.warn("Host", "Relay connection failed.")
-                    HostRuntime.update {
-                        if (it.isRunning) {
-                            it.copy(relayConnected = false, relayStatus = "Relay unavailable")
-                        } else {
-                            it
-                        }
+                    // ignored
+                }
+                HostRuntime.update {
+                    if (it.isRunning) {
+                        it.copy(
+                            relayConnected = false,
+                            relayStatus = "Relay disconnected",
+                            relayCanCheck = true,
+                        )
+                    } else {
+                        it
                     }
                 }
-                delay(5_000L)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RelayException) {
+            AppLog.warn("Host", "Relay connection failed (${e.code}).")
+            HostRuntime.update {
+                if (it.isRunning) {
+                    it.copy(
+                        relayConnected = false,
+                        relayStatus = "Relay unavailable (${e.code})",
+                        relayCanCheck = true,
+                    )
+                } else {
+                    it
+                }
+            }
+        } catch (_: Exception) {
+            AppLog.warn("Host", "Relay connection failed.")
+            HostRuntime.update {
+                if (it.isRunning) {
+                    it.copy(
+                        relayConnected = false,
+                        relayStatus = "Relay unavailable",
+                        relayCanCheck = true,
+                    )
+                } else {
+                    it
+                }
             }
         }
     }

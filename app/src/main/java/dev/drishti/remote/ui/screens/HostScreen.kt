@@ -271,6 +271,14 @@ fun HostScreen(
                             label = "Relay",
                             value = hostState.relayStatus,
                         )
+                        if (hostState.relayCanCheck) {
+                            OutlinedButton(
+                                onClick = { AndroidHostService.checkRelay(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Check relay")
+                            }
+                        }
                         InfoRow(
                             label = "Input control",
                             value = if (accessibilityEnabled) {
