@@ -949,6 +949,7 @@ Follow-up polish after connecting Windows and Android across networks with a Net
   after private/public IPv4 and exclude link-local/loopback. Tests: `TransportTests` fallback +
   localhost connect.
 - CI run `52868324332` green (core tests, debug APK, app tests, lint, unsigned release R8 check).
+- **Live HTTP proxy QA (2026-12-31, Android 16 `00116648K001802` `0.1.0-dev.170`):** Android controller and Android host both registered/connected through an HTTP proxy (Settings → Network `http://127.0.0.1:8080`) via adb reverse; OkHttp used absolute-form `GET http://…/ws/control` / `/ws/host` → `101 Switching Protocols`. Windows host + Android controller session streamed video; Windows controller + Android host session streamed Android screen; both disconnected cleanly. Proxy settings/state cleared after testing.
 
 ## Remaining milestones (planned, starting 2026-12-30)
 
