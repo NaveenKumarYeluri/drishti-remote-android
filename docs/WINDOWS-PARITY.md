@@ -5,9 +5,10 @@ The Windows repository (`NaveenKumarYeluri/drishti-remote`, local sibling checko
 Windows features are already mirrored in the Android controller, what is still missing, and known
 Android bugs/limitations so the next session can pick up without re-reading the whole Windows app.
 
-Last synced: **2026-12-29**, Windows `main` includes retention controls, right-side viewer pane
+Last synced: **2026-12-31**, Windows `main` includes retention controls, right-side viewer pane
 (chat + files/shared-file history, pin/hide), file-transfer cancel/progress hardening, reconnect
-code formatting and dismissible retry notices. Milestone 29 mirrors Android host cancel/dismiss
+code formatting and dismissible retry notices, networking refinements (HTTP proxy, P2P failover,
+IPv6 polish) and manual **Check relay** on Home/Host (no continuous relay retry loop). Milestone 29 mirrors Android host cancel/dismiss
 cleanup and session-resilience fixes; Milestone 30 fixes paused byte parity, clears stale
 session transfer UI on disconnect/reconnect, and hardens Android host system-audio capture
 (native-rate/mono fallbacks plus 48 kHz stereo conversion, failure logging and UI warning).

@@ -55,7 +55,9 @@ the clipboard, and transfer files, with end-to-end encryption.
   Direct P2P (relay sessions upgrade to encrypted IPv4/IPv6 UDP hole punching with multiple candidate ports per address family when the relay advertises
   it; Host tab toggle on by default; clean relay fallback; the relay session stays on standby so a later UDP failure continues over the relay with replay/dedup and updates labels/history to Relay), host session history (each accepted
   controller session is recorded in the local Sessions list with controller name, route,
-  view-only, auth mode, duration and outcome), and an ongoing foreground-service
+  view-only, auth mode, duration and outcome), manual **Check relay** on the Host tab when the
+  relay is offline (one attempt at host start, no background retry loop; tap after starting or
+  fixing the relay), and an ongoing foreground-service
   notification; view-only controllers are supported (and clipboard/file transfer is blocked in
   view-only). **Keep the phone
   unlocked and Drishti Remote open while hosting:** on Android 15 QPR1+ / Android 16 the system

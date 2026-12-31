@@ -134,6 +134,12 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
 
 ### Android host
 
+- Relay hosting makes one connection attempt at host start (no continuous retry loop). Failure
+  or disconnection sets `HostUiState.relayCanCheck = true`; **Host tab → Check relay** calls
+  `AndroidHostService.checkRelay(context)` → `HostEngine.checkRelay()`, which starts a single
+  attempt when no relay job is active. `HostUiState.relayCanCheck` resets on stop and while
+  connecting/connected.
+
 - Core: `HostHandshake` mirrors the host side of the existing SRP-6a wire handshake (attended
   one-time code with approval; optional unattended password using a stored `SrpVerifier` that
   skips approval; missing verifier gets `unattended_disabled`; encrypted `accepted`/`rejected`
