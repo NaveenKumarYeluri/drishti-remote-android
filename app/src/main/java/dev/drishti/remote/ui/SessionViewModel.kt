@@ -940,34 +940,7 @@ class SessionViewModel(
             transportKind = transportKind,
         )
         if (isP2P) {
-            session.setOnTransportFailedOver {
-                viewModelScope.launch {
-                    val current = active
-                    if (current == null || current.session !== session) {
-                        return@launch
-                    }
-                    val fallbackLabel = request.displayLabel
-                    active = current.copy(
-                        transportKind = TransportKind.Relay,
-                        targetLabel = fallbackLabel,
-                    )
-                    val held = ControllerSessionHolder.current
-                    if (held?.session === session) {
-                        ControllerSessionHolder.current = held.copy(
-                            transportKind = TransportKind.Relay,
-                            targetLabel = fallbackLabel,
-                        )
-                    }
-                    val state = _uiState.value
-                    if (state is SessionUiState.Connected) {
-                        _uiState.value = state.copy(
-                            transportKind = TransportKind.Relay,
-                            targetLabel = fallbackLabel,
-                        )
-                    }
-                    AppLog.info("Session", "Direct P2P path failed; continuing over relay.")
-                }
-            }
+            attachFailoverListener(session)
         }
         streamStats = StreamStats()
         framesReceived = 0L
@@ -1439,6 +1412,37 @@ class SessionViewModel(
         super.onCleared()
     }
 
+    private fun attachFailoverListener(session: ControllerSession) {
+        session.setOnTransportFailedOver {
+            viewModelScope.launch {
+                val current = active
+                if (current == null || current.session !== session) {
+                    return@launch
+                }
+                val fallbackLabel = current.request.displayLabel
+                active = current.copy(
+                    transportKind = TransportKind.Relay,
+                    targetLabel = fallbackLabel,
+                )
+                val held = ControllerSessionHolder.current
+                if (held?.session === session) {
+                    ControllerSessionHolder.current = held.copy(
+                        transportKind = TransportKind.Relay,
+                        targetLabel = fallbackLabel,
+                    )
+                }
+                val state = _uiState.value
+                if (state is SessionUiState.Connected) {
+                    _uiState.value = state.copy(
+                        transportKind = TransportKind.Relay,
+                        targetLabel = fallbackLabel,
+                    )
+                }
+                AppLog.info("Session", "Direct P2P path failed; continuing over relay.")
+            }
+        }
+    }
+
     private fun reattachHeldSession() {
         val held = ControllerSessionHolder.current ?: return
         val session = held.session
@@ -1457,25 +1461,43 @@ class SessionViewModel(
             )
             return
         }
+        val reattachedKind = session.transportKind
+        val reattachedLabel = if (held.transportKind == TransportKind.DirectUdp &&
+            reattachedKind == TransportKind.Relay
+        ) {
+            held.request.displayLabel
+        } else {
+            held.targetLabel
+        }
         active = ActiveConnection(
             session = session,
             request = held.request,
             info = held.info,
             startedAt = held.startedAt,
-            targetLabel = held.targetLabel,
-            transportKind = held.transportKind,
+            targetLabel = reattachedLabel,
+            transportKind = reattachedKind,
         )
+        if (ControllerSessionHolder.current?.session === session) {
+            ControllerSessionHolder.current = held.copy(
+                targetLabel = reattachedLabel,
+                transportKind = reattachedKind,
+            )
+        }
         lastRequest = held.request
         _activeSession.value = session
         clearMedia()
         _uiState.value = SessionUiState.Connected(
             info = held.info,
             route = held.request.route,
-            targetLabel = held.targetLabel,
+            targetLabel = reattachedLabel,
             startedAt = held.startedAt,
-            transportKind = held.transportKind,
+            transportKind = reattachedKind,
         )
         audioController.onConnected(held.info.supportsAudio)
+        recordingManager.onConnected(held.info.hostName)
+        if (reattachedKind == TransportKind.DirectUdp) {
+            attachFailoverListener(session)
+        }
         startInputSender(session)
         startTransferEngine(session)
         startWatch(session)
