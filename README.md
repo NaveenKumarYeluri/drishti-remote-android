@@ -207,6 +207,12 @@ local data), then install the new APK. The in-app updater also blocks signature-
 with a clear message instead of failing at the system installer.
 See [docs/UPDATES.md](docs/UPDATES.md).
 
+## Future transport direction (libp2p)
+
+Drishti Remote Android does **not** currently use libp2p. The shared custom transport stack (direct TCP with happy-eyeballs IPv6/IPv4, self-hosted relay WebSockets, UDP hole punching, and mid-session P2P to relay failover) already works cross-network without NetBird or a hosted third-party service; NetBird remains an optional WireGuard overlay documented in the Windows README.
+
+[libp2p](https://libp2p.io) is recorded as a later-stage architectural option. A future R&D milestone could evaluate libp2p QUIC/TCP/WebTransport, circuit relay, and DCUtR to complement or replace the custom relay/P2P layer and to ease a future browser client. It is deferred because libp2p still requires a reachable relay/bootstrap node, app-level authentication (one-time code, approval, SRP verifier) and SRP/AES-GCM session security remain Drishti's responsibility, the C#/.NET libp2p ecosystem is less mature than the shared Windows/Linux core needs, and the migration would be a large cross-platform transport rewrite. See the Windows repo's `docs/ROADMAP.md` for the full deferred-option note.
+
 ## Build
 
 GitHub Actions is the authoritative build. Locally you need JDK 17+ (JDK 21 recommended) and the

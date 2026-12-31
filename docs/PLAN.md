@@ -994,3 +994,16 @@ Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
 Historical milestones 15–30 above are complete; remaining work is tracked in the ordered list
 above and mirrored in the Windows repo's `docs/ROADMAP.md`. Additional ideas to revisit later:
 Android audio output device controls and Android host device polish.
+
+**Deferred architectural option: libp2p.** libp2p is intentionally deferred to a later stage and
+is not implemented now. The current custom transport stack (direct TCP happy-eyeballs, self-hosted
+WebSocket relay, UDP hole punching, and retained-relay mid-session failover) supports LAN/NAT and
+self-hosted-only operation without NetBird or a hosted third-party service. A future evaluation
+could consider libp2p transports (QUIC/TCP/WebTransport), circuit relay, and DCUtR hole punching
+to replace or augment the custom relay/P2P layer and to ease a future browser client. Reasons to
+defer: a reachable self-hosted relay/bootstrap node is still required; libp2p peer IDs/Noise do not
+replace Drishti's one-time code, approval, stored SRP verifier, view-only enforcement, or
+SRP/AES-GCM session security; the C#/.NET libp2p ecosystem is less mature than the shared
+Windows/Linux core requires; and adoption would be a large cross-platform transport rewrite. Any
+future work should be a new protocol version with compatibility and security review. See the
+Windows repo `docs/ROADMAP.md` for the full note.
