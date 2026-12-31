@@ -974,6 +974,7 @@ Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
    - Status (2026-12-31): done — mid-session P2P→relay failover, HTTP proxy support for relay WebSockets, and IPv6/NAT polish (happy-eyeballs direct TCP, bracketed IPv6 direct-address hints) are implemented and tested; manual cross-NAT/public-UDP validation still needs a public relay testbed.
 3. **Windows service / unattended mode** — Windows service, session-0 capture limitations,
    UAC elevation/secure desktop support.
+   - Status (2027-01-01): done on Windows — headless `--host` unattended host, session host presence, `--service` supervisor launching per-user interactive helpers (avoids session-0 capture), `service.ps1`, restart as administrator, secure-desktop pause/notice; capturing the secure-desktop UAC prompt itself intentionally unsupported/documented. Android has no Windows service component.
 4. **Linux host + controller** — X11/Wayland capture, uinput/Portal input, shared core/UI
    (Android host/controller already exists).
 5. **Media and performance** — compressed audio codecs (Opus), H.264/AV1 hardware encoding,
