@@ -43,5 +43,10 @@ interface P2PRelayEndpoint {
     val relayHost: String
 }
 
+/** Transport that can switch paths mid-session; listeners are notified when failover occurs. */
+interface FailoverAwareTransport {
+    var onSwitchedToFallback: (() -> Unit)?
+}
+
 /** A relay signaling or connection failure. Extends IOException so handshake code maps it to connection_closed. */
 class RelayException(val code: String, message: String) : IOException(message)

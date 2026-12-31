@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * nonce counter order always matches the transport's frame order.
  */
 class SecureSession internal constructor(
-    private val transport: Transport,
+    internal val transport: Transport,
     private val channel: SecureChannel,
 ) : AutoCloseable {
     private val sendMutex = Mutex()

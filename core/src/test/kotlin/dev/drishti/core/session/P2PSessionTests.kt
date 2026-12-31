@@ -15,6 +15,7 @@ import java.net.InetAddress
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -100,7 +101,7 @@ class P2PSessionTests {
                     val session = assertNotNull(result.session)
                     assertEquals(TransportKind.DirectUdp, session.transportKind)
                     assertEquals("Office PC", session.info.hostName)
-                    assertTrue(controllerRelay.closed, "Relay transport should be closed after upgrade")
+                    assertFalse(controllerRelay.closed, "Relay transport stays open for mid-session failover")
 
                     session.ping()
                     withTimeout(3_000) {
@@ -111,6 +112,7 @@ class P2PSessionTests {
                     assertTrue(host.pingCount > 0)
                     session.disconnect()
                     hostJob.join()
+                    assertTrue(controllerRelay.closed, "Retained relay transport should close when the session ends")
                 } finally {
                     hostResult.transport.close()
                 }

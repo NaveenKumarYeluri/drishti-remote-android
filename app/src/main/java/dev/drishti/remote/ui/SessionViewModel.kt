@@ -939,6 +939,36 @@ class SessionViewModel(
             targetLabel = connectedLabel,
             transportKind = transportKind,
         )
+        if (isP2P) {
+            session.setOnTransportFailedOver {
+                viewModelScope.launch {
+                    val current = active
+                    if (current == null || current.session !== session) {
+                        return@launch
+                    }
+                    val fallbackLabel = request.displayLabel
+                    active = current.copy(
+                        transportKind = TransportKind.Relay,
+                        targetLabel = fallbackLabel,
+                    )
+                    val held = ControllerSessionHolder.current
+                    if (held?.session === session) {
+                        ControllerSessionHolder.current = held.copy(
+                            transportKind = TransportKind.Relay,
+                            targetLabel = fallbackLabel,
+                        )
+                    }
+                    val state = _uiState.value
+                    if (state is SessionUiState.Connected) {
+                        _uiState.value = state.copy(
+                            transportKind = TransportKind.Relay,
+                            targetLabel = fallbackLabel,
+                        )
+                    }
+                    AppLog.info("Session", "Direct P2P path failed; continuing over relay.")
+                }
+            }
+        }
         streamStats = StreamStats()
         framesReceived = 0L
         bytesReceived = 0L

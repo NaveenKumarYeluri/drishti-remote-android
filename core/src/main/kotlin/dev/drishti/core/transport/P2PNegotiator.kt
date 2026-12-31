@@ -17,7 +17,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +27,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -42,12 +42,14 @@ import kotlinx.serialization.json.Json
 internal data class P2PNegotiationResult(
     val upgraded: Boolean,
     val transport: Transport,
+    val retainsRelay: Boolean = false,
 )
 
 /** Result of the host-side relay -> direct UDP upgrade helper. */
 data class HostP2PResult(
     val upgraded: Boolean,
     val transport: Transport,
+    val retainsRelay: Boolean = false,
 )
 
 /**
@@ -71,7 +73,7 @@ suspend fun upgradeHostRelayToP2P(
         udpReflectorPort = port,
         timeoutMs = timeoutMs,
     )
-    return HostP2PResult(result.upgraded, result.transport)
+    return HostP2PResult(result.upgraded, result.transport, result.retainsRelay)
 }
 
 /**
@@ -81,7 +83,7 @@ suspend fun upgradeHostRelayToP2P(
  */
 internal object P2PNegotiator {
     private const val PREFIX = "drishti-p2p:"
-    private const val PROTOCOL_VERSION = 2
+    private const val PROTOCOL_VERSION = 3
     private const val LEGACY_PROTOCOL_VERSION = 1
     private const val PROBE_INTERVAL_MS = 70L
     private const val ABORT_CONFIRM_MS = 600L
@@ -113,7 +115,7 @@ internal object P2PNegotiator {
         }
         val totalMs = timeoutMs.coerceIn(150L, 15_000L).toInt()
         val messages = Channel<P2PMessage>(Channel.UNLIMITED)
-        val pending = ConcurrentLinkedQueue<TransportFrame>()
+        val fallbackFrames = Channel<TransportFrame>(Channel.UNLIMITED)
         val relayClosed = AtomicBoolean(false)
         val readerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val reader = readerScope.launch {
@@ -124,7 +126,7 @@ internal object P2PNegotiator {
                     if (message != null) {
                         messages.trySend(message)
                     } else {
-                        pending.add(frame)
+                        fallbackFrames.trySend(frame)
                     }
                 }
             } catch (e: CancellationException) {
@@ -134,12 +136,14 @@ internal object P2PNegotiator {
             } finally {
                 relayClosed.set(true)
                 messages.close()
+                fallbackFrames.close()
             }
         }
 
-        var upgradedTransport: Transport? = null
+        var negotiated: NegotiatedUdp? = null
+        var keepReaderAlive = false
         try {
-            upgradedTransport = negotiateCore(
+            negotiated = negotiateCore(
                 relay = relay,
                 isHost = isHost,
                 relayHost = relayHost,
@@ -148,24 +152,42 @@ internal object P2PNegotiator {
                 messages = messages,
                 relayClosed = relayClosed,
             )
+            if (negotiated?.failover == true) {
+                keepReaderAlive = true
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            upgradedTransport = null
+            negotiated = null
         } finally {
-            readerScope.cancel()
-            withContext(NonCancellable) {
-                withTimeoutOrNull(500L) { reader.join() }
+            if (!keepReaderAlive) {
+                readerScope.cancel()
+                withContext(NonCancellable) {
+                    withTimeoutOrNull(500L) { reader.join() }
+                }
             }
         }
 
-        if (upgradedTransport != null) {
-            P2PNegotiationResult(true, upgradedTransport)
+        val upgraded = negotiated
+        if (upgraded != null) {
+            if (upgraded.failover) {
+                // Keep the relay reader alive so the relayed session can take over if UDP drops.
+                val fallback = PumpedRelayTransport(relay, fallbackFrames, readerScope)
+                val failoverTransport = FailoverTransport(upgraded.transport, fallback)
+                P2PNegotiationResult(true, failoverTransport, retainsRelay = true)
+            } else {
+                P2PNegotiationResult(true, upgraded.transport)
+            }
         } else {
-            val fallback: Transport = if (pending.isEmpty()) relay else ReplayTransport(relay, pending)
+            val fallback: Transport = ReplayTransport(relay, fallbackFrames)
             P2PNegotiationResult(false, fallback)
         }
     }
+
+    private data class NegotiatedUdp(
+        val transport: UdpTransport,
+        val failover: Boolean,
+    )
 
     private class CandidateSocket(
         val id: Int,
@@ -184,7 +206,7 @@ internal object P2PNegotiator {
         totalMs: Int,
         messages: Channel<P2PMessage>,
         relayClosed: AtomicBoolean,
-    ): UdpTransport? {
+    ): NegotiatedUdp? {
         val deadline = System.currentTimeMillis() + totalMs
         val reflectors = resolveReflectors(relayHost)
         if (reflectors.isEmpty()) return null
@@ -232,6 +254,7 @@ internal object P2PNegotiator {
             val ownOffer = P2PMessage(
                 type = "offer",
                 version = PROTOCOL_VERSION,
+                failover = true,
                 nonce = toHex(ownNonce),
                 candidates = ownCandidates,
             )
@@ -271,7 +294,8 @@ internal object P2PNegotiator {
             }
 
             val offer = peerOffer ?: return null
-            val useV2 = (offer.version ?: LEGACY_PROTOCOL_VERSION) >= PROTOCOL_VERSION
+            val useV2 = (offer.version ?: LEGACY_PROTOCOL_VERSION) >= 2
+            val useFailover = offer.failover == true
             val activeSockets: List<CandidateSocket>
             if (useV2) {
                 activeSockets = ownedSockets.toList()
@@ -504,12 +528,13 @@ internal object P2PNegotiator {
                 ownedSockets.remove(winner)
                 ownedSockets.forEach { closeQuietly(it.socket) }
                 ownedSockets.clear()
-                return UdpTransport(
+                val transport = UdpTransport(
                     socket = JavaUdpDatagramSocket(winner.socket),
                     remoteAddress = winningEndpoint.address,
                     remotePort = winningEndpoint.port,
                     sessionToken = sessionToken,
                 )
+                return NegotiatedUdp(transport, useFailover)
             }
 
             abortAndConfirm(relay, messages, relayClosed)
@@ -874,6 +899,7 @@ internal object P2PNegotiator {
     private data class P2PMessage(
         val type: String = "",
         val version: Int? = null,
+        val failover: Boolean? = null,
         val nonce: String? = null,
         val candidates: List<String>? = null,
         val socket: Int? = null,
@@ -884,7 +910,7 @@ internal object P2PNegotiator {
 /** Replays frames consumed during P2P negotiation back to the session before delegating. */
 internal class ReplayTransport(
     private val inner: Transport,
-    private val pending: ConcurrentLinkedQueue<TransportFrame>,
+    private val pending: ReceiveChannel<TransportFrame>,
 ) : Transport {
     override val kind: TransportKind
         get() = inner.kind
@@ -893,9 +919,35 @@ internal class ReplayTransport(
 
     override suspend fun sendBinary(data: ByteArray) = inner.sendBinary(data)
 
-    override suspend fun receive(): TransportFrame? = pending.poll() ?: inner.receive()
+    override suspend fun receive(): TransportFrame? =
+        pending.receiveCatching().getOrNull() ?: inner.receive()
 
     override fun close() {
         inner.close()
+    }
+}
+
+/** Relay transport kept alive after P2P upgrade; receives frames pumped by the negotiation reader. */
+internal class PumpedRelayTransport(
+    private val inner: Transport,
+    private val frames: ReceiveChannel<TransportFrame>,
+    private val readerScope: CoroutineScope,
+) : Transport {
+    override val kind: TransportKind
+        get() = inner.kind
+
+    override suspend fun sendText(text: String) = inner.sendText(text)
+
+    override suspend fun sendBinary(data: ByteArray) = inner.sendBinary(data)
+
+    override suspend fun receive(): TransportFrame? = frames.receiveCatching().getOrNull()
+
+    override fun close() {
+        readerScope.cancel()
+        try {
+            inner.close()
+        } catch (_: Exception) {
+            // ignored
+        }
     }
 }

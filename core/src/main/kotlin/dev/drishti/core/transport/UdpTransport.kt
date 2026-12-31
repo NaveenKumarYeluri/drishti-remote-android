@@ -148,6 +148,11 @@ class UdpTransport internal constructor(
     val isClosed: Boolean
         get() = closed.get()
 
+    /** True when the peer sent the graceful UDP `bye` control packet. */
+    @Volatile
+    var peerClosedGracefully: Boolean = false
+        private set
+
     private val closed = AtomicBoolean(false)
     private val inboundCompleted = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -425,6 +430,7 @@ class UdpTransport internal constructor(
                 if (data.size != HEADER_SIZE) {
                     return false
                 }
+                peerClosedGracefully = true
                 completeInbound()
                 true
             }

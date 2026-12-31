@@ -18,6 +18,7 @@ import dev.drishti.core.session.HostStreamConfig
 import dev.drishti.core.transfer.FileTransferOutcome
 import dev.drishti.core.transport.LanDiscoveryAnnouncer
 import dev.drishti.core.transport.HostTcpServer
+import dev.drishti.core.transport.FailoverAwareTransport
 import dev.drishti.core.transport.ProxyRules
 import dev.drishti.core.transport.RelayException
 import dev.drishti.core.transport.RelayHostConnection
@@ -79,7 +80,7 @@ class HostEngine(
 
     private data class ActiveSessionEntry(
         val session: HostSession,
-        val transportLabel: String,
+        var transportLabel: String,
         val connectedAtMs: Long,
     )
 
@@ -769,10 +770,12 @@ class HostEngine(
                 }
                 if (upgrade != null) {
                     if (upgrade.upgraded) {
-                        try {
-                            transport.close()
-                        } catch (_: Exception) {
-                            // ignored
+                        if (!upgrade.retainsRelay) {
+                            try {
+                                transport.close()
+                            } catch (_: Exception) {
+                                // ignored
+                            }
                         }
                         label = "Direct P2P"
                     }
@@ -902,6 +905,12 @@ class HostEngine(
                 connectedAtMs = System.currentTimeMillis(),
             )
             sessions[sessionId] = entry
+            (activeTransport as? FailoverAwareTransport)?.onSwitchedToFallback = {
+                label = "Relay"
+                entry.transportLabel = "Relay"
+                publishActiveSessions()
+                AppLog.info("Host", "Direct P2P path failed; continuing over relay.")
+            }
             publishActiveSessions()
             var endReason: String? = null
             try {

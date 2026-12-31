@@ -13,6 +13,7 @@ import dev.drishti.core.protocol.FileSessionEvent
 import dev.drishti.core.protocol.SessionPacket
 import dev.drishti.core.protocol.isFileTransferControlType
 import dev.drishti.core.protocol.VideoFramePacket
+import dev.drishti.core.transport.FailoverAwareTransport
 import dev.drishti.core.transport.P2PNegotiationResult
 import dev.drishti.core.transport.P2PNegotiator
 import dev.drishti.core.transport.P2PRelayEndpoint
@@ -180,6 +181,11 @@ class ControllerSession private constructor(
         initialFrames.forEach { _videoFrames.tryEmit(it) }
         scope.launch { receiveLoop() }
         pingJob = scope.launch { pingLoop(pingIntervalMs) }
+    }
+
+    /** Registers a callback invoked once if a P2P UDP transport fails over to the relay mid-session. */
+    fun setOnTransportFailedOver(listener: (() -> Unit)?) {
+        (secureSession.transport as? FailoverAwareTransport)?.onSwitchedToFallback = listener
     }
 
     /** Sends an arbitrary encrypted control message to the host. */
@@ -412,7 +418,7 @@ class ControllerSession private constructor(
         ): ControllerSessionResult {
             var activeTransport = transport
             val upgrade = tryUpgradeRelayToP2P(activeTransport, enableP2P, p2pTimeoutMs)
-            if (upgrade.upgraded) {
+            if (upgrade.upgraded && !upgrade.retainsRelay) {
                 closeQuietly(transport)
             }
             activeTransport = upgrade.transport
