@@ -137,12 +137,14 @@ the clipboard, and transfer files, with end-to-end encryption.
   with REC indicator, auto-save, Settings list with a configurable latest-N limit (5, 10, 25, or
   custom 1–500; older recordings stay in the folder), Play, Share, and delete with confirmation,
   in-app player and FileProvider sharing. Each recording can be exported to an H.264 MP4 with
-  **Export MP4** (Android `MediaCodec` + `MediaMuxer`, video-only, up to 1920 px even dimensions,
-  progress/Cancel, saved through the system file picker).
+  **Export MP4** (Android `MediaCodec` + `MediaMuxer`, video-only, original variable frame timing
+  by default or constant rate, re-encoded to 1920/1280/720 px longest side, progress/Cancel,
+  saved through the system file picker).
 - **Host system audio playback and sharing** - optional host **Share system audio** (Windows, or
   Android 10+ hosts via Host tab playback capture with `RECORD_AUDIO`); 48 kHz stereo PCM over
-  packet kind 6, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume handling,
-  view-only allowed, never recorded or logged.
+  packet kind 6, or negotiated IMA ADPCM (packet kind 7, ~4:1 smaller) when both peers support it
+  with automatic PCM fallback, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume
+  handling, view-only allowed, never recorded or logged.
 - **Address book and history** - saved PCs with names, groups, favorites, search/filter, inline
   editing, per-device relay URL overrides, stable target ids, and session history for both
   controller connections and hosted controller sessions (Host session/Controller session labels,

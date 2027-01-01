@@ -100,9 +100,13 @@ host; `supportsAudio = sessionInfo.supportsAudio ?: false` is independent of vie
 ### Host system audio playback
 
 - Wire: packet kind 6 raw PCM 48 kHz, 16-bit signed little-endian stereo; `AudioRules` fixes frame
-  alignment, 20 ms chunks (3840 bytes), 16 KiB max and volume bounds 0..100 (default 80). The
-  decoder drops empty/misaligned/oversized packets; `ControllerSession.audioChunks` is a bounded
-  drop-oldest `SharedFlow<ByteArray>` that emits only when `session_info.supportsAudio` is true.
+  alignment, 20 ms chunks (3840 bytes), 16 KiB max and volume bounds 0..100 (default 80). Packet
+  kind 7 carries IMA ADPCM blocks (`AudioAdpcmCodec`: 12-byte header with frame count/predictors/
+  step indices + planar nibbles, ~4:1 compression) negotiated through controller hello
+  `supportsAdpcmAudio` and `session_info.audioCodec = "adpcm"`; legacy peers/controllers keep PCM.
+  The decoder drops empty/misaligned/oversized/invalid packets; `ControllerSession.audioChunks` is
+  a bounded drop-oldest `SharedFlow<ByteArray>` that emits decoded PCM only when
+  `session_info.supportsAudio` is true (and only accepts ADPCM when `audioCodec == "adpcm"`).
 - App: `audio/AudioPlayback` isolates the platform sink; `AndroidAudioPlayback` builds a streaming
   `AudioTrack` (`USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`, 48 kHz stereo PCM16, max(minBufferSize, 500 ms)
   buffer, `WRITE_NON_BLOCKING`, clamped volume, best-effort exceptions). `AudioFocusManager`/
@@ -241,7 +245,7 @@ ui/screens/    Home, Connect, Sessions, Settings, Viewer (video, input, chat, cl
 ui/input/      AndroidKeyMap, AndroidClipboard (text + PNG images), TouchSurface math
 data/          Models, AddressBook rules, ConnectRules, SettingsStore: DataStore-backed settings, saved devices, session history, update prefs
 transfer/      ContentUriFileSource (progress/cancel + cached resume keys), AndroidReceiveTargets (MediaStore/legacy + resumable partials; finalizing copy uses FileTransferCopy with progress/cancel), TransferFileNames, notifications
-recording/     AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
+recording/    AppRecordings (folder + list), SessionRecordingManager (viewer recording state), RecordingMp4Rules + AndroidRecordingMp4Exporter (VFR/CFR + resolution options), RecordingPlayback (pure player timing), RecordingPlayerController (50 ms ticker + coalesced decode)
 audio/         AudioPlayback/AudioFocusManager interfaces, AndroidAudioPlayback (AudioTrack PCM16 stereo), AndroidAudioFocusManager (AudioFocusRequest), SessionAudioController (mute/start/notice/focus/lifecycle state)
 host/          HostRuntime, HostEngine, HostScreenCapture (MediaProjection), AndroidHostService + HostStopReceiver, HostAccessibilityService + HostKeyMapper, AndroidHostInput, AndroidHostClipboard, HostAudioCapture, HostKeepAwakeOverlay, HostUnattended
 update/        Release checker, WorkManager scheduler, APK downloader/verifier, PackageInstaller (Milestone 4)

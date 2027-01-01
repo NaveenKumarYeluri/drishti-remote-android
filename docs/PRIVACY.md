@@ -16,7 +16,7 @@ before the `v0.1.0` release.
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer (or auto-accepting for the session) or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file offers prompt Accept/Decline unless auto-accepted for the session or enabled in the host setting; copied-file clipboard batches always auto-accept); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
 | Session recordings (`.drishtirec`) and MP4 exports | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings`; MP4 export stages a `.part` temp file in the app cache | Only when the user taps **Record** in the viewer or **Record host screen** on the Host tab. Unencrypted, local-only `.drishtirec` files containing remote JPEG video frames (viewer) or this device's captured host JPEG frames (host) only, never chat, clipboard text/images/files, audio or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Viewer recordings are shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable/exportable from Settings, removed on uninstall. **Export MP4** runs locally with `MediaCodec`/`MediaMuxer` (video-only), writes a temporary `.part` file in app cache, then copies it to the destination the user picks in the system file picker (SAF, no extra storage permission) and deletes the temp file. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
-| Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; when this device hosts with opt-in **Share system audio** (Android 10+), captured media/game playback buffers in memory and is encoded only into the encrypted session packets. Never written to disk, recordings, clipboard or logs. No microphone access or recording permission for controller playback. |
+| Host system audio | Memory only (streamed PCM or negotiated IMA ADPCM) | Played through Android `AudioTrack`; when this device hosts with opt-in **Share system audio** (Android 10+), captured media/game playback buffers in memory and is encoded only into the encrypted session packets (PCM or ~4:1 ADPCM when the controller supports it; decoded in memory on the controller). Never written to disk, recordings, clipboard or logs. No microphone access or recording permission for controller playback. |
 | File-transfer resume-key cache | Memory only (LRU, max 32 entries) | SHA-256 resume hashes keyed by SAF URI + file size + positive last-modified timestamp; never persisted or logged; cleared when the process ends or entries are evicted. |
 | Active connection secrets (password / one-time code) | Memory only | Held by Compose `remember` (not saveable state) and the in-memory `ConnectRequest` used for Reconnect; if reconnect authentication fails, the current one-time code or unattended password entered in the overlay replaces it in memory only; cleared on disconnect/dismiss. Never logged or written to disk. |
 
@@ -92,7 +92,8 @@ output; an Android 10+ host with opt-in **Share system audio** captures only med
 - Logging never includes frame contents; save/start notices contain the local file path in UI
   transient messages (matches Windows) and logs record only frame counts and short error text.
 - No new permissions, analytics or network traffic were added for recording. MP4 export is
-  local-only (Android `MediaCodec` H.264 + `MediaMuxer`), stages a cache `.part` file that is
+  local-only (Android `MediaCodec` H.264 + `MediaMuxer`), re-encodes frames with the selected
+  variable/constant timing and 1920/1280/720 px resolution cap, stages a cache `.part` file that is
   deleted on success/cancel/failure, and writes the finished video only to the SAF destination
   chosen by the user; no audio is included.
 - Android-host recording is opt-in from the Host tab (**Record host screen**) while hosting. It
@@ -106,7 +107,8 @@ output; an Android 10+ host with opt-in **Share system audio** captures only med
   on the Windows host under Settings, and on an Android 10+ host under the Host tab (requires
   `RECORD_AUDIO` and uses MediaProjection playback capture; Android 9 and older cannot send audio).
   The receiving controller never starts or requests it. Audio arrives only inside the
-  end-to-end encrypted session as raw PCM packet kind 6, only after the host advertises
+  end-to-end encrypted session as PCM packet kind 6 (or negotiated IMA ADPCM packet kind 7 when
+  both peers advertise support), only after the host advertises
   `supportsAudio: true`; legacy hosts stay silent. Neither side sends microphone audio or
   controller-to-host audio.
 - Playback uses `android.media.AudioTrack` with `USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`; PCM chunks live
