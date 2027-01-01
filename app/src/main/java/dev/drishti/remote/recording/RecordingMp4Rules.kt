@@ -1,0 +1,99 @@
+package dev.drishti.remote.recording
+
+import kotlin.math.roundToInt
+
+/**
+ * Pure, JVM-testable rules for MP4 export: target dimensions (even and capped), average frame
+ * rate, suggested filename, and ARGB -> YUV420 conversion for the H.264 encoder.
+ */
+object RecordingMp4Rules {
+    const val MAX_DIMENSION = 1920
+    const val MIN_FPS = 1
+    const val MAX_FPS = 60
+    const val DEFAULT_FPS = 24
+
+    fun evenDimension(value: Int): Int {
+        val floored = value and 1.inv()
+        return if (floored < 2) 2 else floored
+    }
+
+    /** Scales into [maxDimension] (preserving aspect) and makes both sides even for H.264. */
+    fun targetDimensions(width: Int, height: Int, maxDimension: Int = MAX_DIMENSION): Pair<Int, Int> {
+        require(width > 0 && height > 0) { "Video dimensions must be positive." }
+        val max = maxDimension.coerceAtLeast(2)
+        val longest = maxOf(width, height)
+        val scale = if (longest > max) max.toDouble() / longest else 1.0
+        val scaledWidth = maxOf(1, (width * scale).roundToInt())
+        val scaledHeight = maxOf(1, (height * scale).roundToInt())
+        return evenDimension(scaledWidth) to evenDimension(scaledHeight)
+    }
+
+    /** Average constant frame rate from recording duration/frame count, clamped to 1..60 fps. */
+    fun frameRate(durationMs: Long, frameCount: Int): Int {
+        if (durationMs <= 0L || frameCount <= 0) return DEFAULT_FPS
+        val fps = (frameCount * 1000.0 / durationMs).roundToInt()
+        return fps.coerceIn(MIN_FPS, MAX_FPS)
+    }
+
+    /** Replaces a `.drishtirec` recording filename with `.mp4`. */
+    fun mp4FileName(recordingFileName: String): String {
+        val trimmed = recordingFileName.trim()
+        val base = if (trimmed.endsWith(".drishtirec", ignoreCase = true)) {
+            trimmed.dropLast(".drishtirec".length)
+        } else {
+            trimmed
+        }
+        val safe = base.ifBlank { "recording" }
+        return "$safe.mp4"
+    }
+
+    /**
+     * Converts ARGB_8888 pixels to planar I420 (BT.601 limited range) with 2x2 chroma averaging.
+     * Requires even dimensions; output length is width*height*3/2 (Y, then U, then V).
+     */
+    fun argbToYuv420(argb: IntArray, width: Int, height: Int): ByteArray {
+        require(width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0) {
+            "YUV420 conversion requires positive even dimensions."
+        }
+        require(argb.size >= width * height) { "Pixel buffer is too small." }
+        val ySize = width * height
+        val chromaWidth = width / 2
+        val chromaHeight = height / 2
+        val output = ByteArray(ySize + chromaWidth * chromaHeight * 2)
+
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                val pixel = argb[row + x]
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                val luma = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)
+                output[row + x] = luma.toByte()
+            }
+        }
+
+        var uOffset = ySize
+        var vOffset = ySize + chromaWidth * chromaHeight
+        for (cy in 0 until chromaHeight) {
+            val y0 = (cy * 2) * width
+            val y1 = (cy * 2 + 1) * width
+            for (cx in 0 until chromaWidth) {
+                val x0 = cx * 2
+                val p00 = argb[y0 + x0]
+                val p01 = argb[y0 + x0 + 1]
+                val p10 = argb[y1 + x0]
+                val p11 = argb[y1 + x0 + 1]
+                val r = (((p00 shr 16) and 0xFF) + ((p01 shr 16) and 0xFF) + ((p10 shr 16) and 0xFF) + ((p11 shr 16) and 0xFF) + 2) / 4
+                val g = (((p00 shr 8) and 0xFF) + ((p01 shr 8) and 0xFF) + ((p10 shr 8) and 0xFF) + ((p11 shr 8) and 0xFF) + 2) / 4
+                val b = ((p00 and 0xFF) + (p01 and 0xFF) + (p10 and 0xFF) + (p11 and 0xFF) + 2) / 4
+                val u = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                val v = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                output[uOffset++] = u.toByte()
+                output[vOffset++] = v.toByte()
+            }
+        }
+
+        return output
+    }
+}

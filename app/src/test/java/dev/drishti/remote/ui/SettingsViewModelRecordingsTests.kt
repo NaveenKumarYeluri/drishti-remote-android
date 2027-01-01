@@ -6,7 +6,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.recording.SessionRecorder
 import dev.drishti.remote.data.SettingsStore
+import dev.drishti.remote.recording.RecordingMp4ExportCancelledException
+import dev.drishti.remote.recording.RecordingMp4ExportRunner
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +169,135 @@ class SettingsViewModelRecordingsTests {
             assertEquals("Could not delete the recording.", viewModel.recordingsState.value.statusMessage)
             assertTrue(viewModel.recordingsState.value.isStatusError)
             advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun exportRecordingMp4WritesFileAndUpdatesStatus(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val root = Files.createTempDirectory("drishti-settings-mp4-success").toFile()
+        try {
+            val recordingsDir = File(root, "Recordings").apply { mkdirs() }
+            val valid = createSample(recordingsDir, "session-export.drishtirec")
+            val output = File(root, "exported.mp4")
+            var capturedPath = ""
+            val progressSeen = ArrayList<Int>()
+            val runner = RecordingMp4ExportRunner { recordingPath, outputFile, onProgress, isCancelled ->
+                capturedPath = recordingPath
+                assertFalse(isCancelled())
+                onProgress(25)
+                progressSeen.add(25)
+                onProgress(100)
+                progressSeen.add(100)
+                outputFile.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val viewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = recordingsDir,
+                recordingsDispatcher = dispatcher,
+                mp4Exporter = runner,
+            )
+
+            viewModel.exportRecordingMp4(valid, output)
+            advanceUntilIdle()
+
+            assertEquals(valid, capturedPath)
+            assertEquals(listOf(25, 100), progressSeen)
+            assertTrue(output.exists())
+            assertTrue(output.readBytes().contentEquals(byteArrayOf(1, 2, 3, 4)))
+            val state = viewModel.recordingsState.value
+            assertEquals("Exported MP4.", state.statusMessage)
+            assertFalse(state.isStatusError)
+            assertFalse(state.isExporting)
+            assertEquals("", state.exportingPath)
+            assertEquals(0, state.exportProgressPercent)
+        } finally {
+            Dispatchers.resetMain()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun exportRecordingMp4ReportsFailuresCancellationAndRejectsOutsidePaths(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val root = Files.createTempDirectory("drishti-settings-mp4-fail").toFile()
+        try {
+            val recordingsDir = File(root, "Recordings").apply { mkdirs() }
+            val valid = createSample(recordingsDir, "session-error.drishtirec")
+            val outside = createSample(root, "outside.drishtirec")
+            var mode = "fail"
+            var runnerCalls = 0
+            val runner = RecordingMp4ExportRunner { _, _, onProgress, _ ->
+                runnerCalls++
+                when (mode) {
+                    "fail" -> throw IOException("disk full")
+                    "cancel" -> {
+                        onProgress(50)
+                        throw RecordingMp4ExportCancelledException()
+                    }
+                    else -> Unit
+                }
+            }
+            val viewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = recordingsDir,
+                recordingsDispatcher = dispatcher,
+                mp4Exporter = runner,
+            )
+
+            val outsideOutput = File(root, "outside.mp4")
+            viewModel.exportRecordingMp4(outside, outsideOutput)
+            advanceUntilIdle()
+            assertEquals(0, runnerCalls)
+            assertFalse(outsideOutput.exists())
+            assertEquals("Could not export the recording.", viewModel.recordingsState.value.statusMessage)
+            assertTrue(viewModel.recordingsState.value.isStatusError)
+
+            val failedOutput = File(root, "failed.mp4")
+            viewModel.exportRecordingMp4(valid, failedOutput)
+            advanceUntilIdle()
+            assertEquals(1, runnerCalls)
+            assertFalse(failedOutput.exists())
+            assertEquals("Could not export MP4.", viewModel.recordingsState.value.statusMessage)
+            assertTrue(viewModel.recordingsState.value.isStatusError)
+            assertFalse(viewModel.recordingsState.value.isExporting)
+
+            mode = "cancel"
+            val canceledOutput = File(root, "canceled.mp4")
+            viewModel.exportRecordingMp4(valid, canceledOutput)
+            advanceUntilIdle()
+            assertEquals(2, runnerCalls)
+            assertFalse(canceledOutput.exists())
+            assertEquals("Export canceled.", viewModel.recordingsState.value.statusMessage)
+            assertFalse(viewModel.recordingsState.value.isStatusError)
+            assertFalse(viewModel.recordingsState.value.isExporting)
+
+            val holder = arrayOfNulls<SettingsViewModel>(1)
+            val cancelFlagRunner = RecordingMp4ExportRunner { _, _, onProgress, isCancelled ->
+                onProgress(30)
+                holder[0]?.cancelRecordingExport()
+                if (!isCancelled()) {
+                    throw IllegalStateException("Cancel flag was not propagated to the exporter.")
+                }
+                throw RecordingMp4ExportCancelledException()
+            }
+            val cancelViewModel = SettingsViewModel(
+                store = SettingsStore(RecordingTestDataStore()),
+                recordingsDirectory = recordingsDir,
+                recordingsDispatcher = dispatcher,
+                mp4Exporter = cancelFlagRunner,
+            )
+            holder[0] = cancelViewModel
+            cancelViewModel.exportRecordingMp4(valid, File(root, "flag-canceled.mp4"))
+            advanceUntilIdle()
+            assertEquals("Export canceled.", cancelViewModel.recordingsState.value.statusMessage)
+            assertFalse(cancelViewModel.recordingsState.value.isStatusError)
+            assertFalse(cancelViewModel.recordingsState.value.isExporting)
         } finally {
             Dispatchers.resetMain()
             root.deleteRecursively()

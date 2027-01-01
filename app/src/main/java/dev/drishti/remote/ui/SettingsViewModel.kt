@@ -1,5 +1,7 @@
 package dev.drishti.remote.ui
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -15,6 +17,9 @@ import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.host.HostUnattended
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.AndroidRecordingMp4ExportRunner
+import dev.drishti.remote.recording.RecordingMp4ExportCancelledException
+import dev.drishti.remote.recording.RecordingMp4ExportRunner
 import dev.drishti.remote.recording.RecordingsList
 import dev.drishti.remote.recording.RecordingsUiState
 import dev.drishti.remote.update.StagedUpdate
@@ -25,6 +30,7 @@ import dev.drishti.remote.update.UpdateGateway
 import dev.drishti.remote.update.UpdateInstallResult
 import dev.drishti.remote.update.UpdateRelease
 import java.io.File
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +73,7 @@ class SettingsViewModel(
     private val updateGateway: UpdateGateway = UnavailableUpdateGateway,
     private val recordingsDirectory: File = SessionRecordingConstants.defaultDirectory(),
     private val recordingsDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val mp4Exporter: RecordingMp4ExportRunner = AndroidRecordingMp4ExportRunner,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = store.settings.stateIn(
         scope = viewModelScope,
@@ -97,6 +104,9 @@ class SettingsViewModel(
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
+    private var exportJob: Job? = null
+    @Volatile
+    private var exportCancelled = false
 
     fun refreshRecordings() {
         viewModelScope.launch { reloadRecordings() }
@@ -264,6 +274,136 @@ class SettingsViewModel(
         setRecordingsError(message)
     }
 
+    /** Exports one recording inside the recordings folder to a local MP4 file (used by tests/tools). */
+    fun exportRecordingMp4(recordingPath: String, outputFile: File) {
+        startMp4Export(recordingPath, outputFile, copyTo = null, ownedOutput = false)
+    }
+
+    /** Exports one recording to a user-selected SAF document (temp cache file copied then removed). */
+    fun exportRecordingMp4ToUri(context: Context, recordingPath: String, uri: Uri) {
+        val appContext = context.applicationContext
+        val tempFile = File(appContext.cacheDir, "drishti-mp4-${System.nanoTime()}.mp4")
+        startMp4Export(
+            recordingPath = recordingPath,
+            outputFile = tempFile,
+            copyTo = { exported ->
+                val output = appContext.contentResolver.openOutputStream(uri, "w")
+                    ?: throw IOException("Could not open the selected file.")
+                output.use { stream ->
+                    exported.inputStream().use { input -> input.copyTo(stream) }
+                }
+            },
+            ownedOutput = true,
+        )
+    }
+
+    fun cancelRecordingExport() {
+        if (_recordingsState.value.isExporting) {
+            exportCancelled = true
+            _recordingsState.update { it.copy(statusMessage = "Canceling export\u2026") }
+        }
+    }
+
+    private fun startMp4Export(
+        recordingPath: String,
+        outputFile: File,
+        copyTo: ((File) -> Unit)?,
+        ownedOutput: Boolean,
+    ) {
+        if (exportJob?.isActive == true) {
+            setRecordingsError("An export is already in progress.")
+            return
+        }
+        exportCancelled = false
+        exportJob = viewModelScope.launch {
+            val allowed = withContext(recordingsDispatcher) {
+                resolveRecordingInsideFolder(recordingPath) != null
+            }
+            if (!allowed) {
+                AppLog.warn("Recording", "Rejected exporting a recording outside the recordings folder.")
+                setRecordingsError("Could not export the recording.")
+                return@launch
+            }
+            _recordingsState.update {
+                it.copy(
+                    exportingPath = recordingPath,
+                    exportProgressPercent = 0,
+                    statusMessage = "Exporting MP4\u2026",
+                    isStatusError = false,
+                )
+            }
+            try {
+                withContext(recordingsDispatcher) {
+                    mp4Exporter.export(
+                        recordingPath = recordingPath,
+                        outputFile = outputFile,
+                        onProgress = { percent ->
+                            _recordingsState.update {
+                                it.copy(exportProgressPercent = percent.coerceIn(0, 100))
+                            }
+                        },
+                        isCancelled = { exportCancelled },
+                    )
+                    copyTo?.invoke(outputFile)
+                }
+                AppLog.info("Recording", "Exported a local session recording to MP4.")
+                _recordingsState.update {
+                    it.copy(
+                        exportingPath = "",
+                        exportProgressPercent = 0,
+                        statusMessage = "Exported MP4.",
+                        isStatusError = false,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: RecordingMp4ExportCancelledException) {
+                _recordingsState.update {
+                    it.copy(
+                        exportingPath = "",
+                        exportProgressPercent = 0,
+                        statusMessage = "Export canceled.",
+                        isStatusError = false,
+                    )
+                }
+            } catch (error: Exception) {
+                AppLog.warn("Recording", "Could not export MP4 (${error.javaClass.simpleName}).")
+                _recordingsState.update {
+                    it.copy(
+                        exportingPath = "",
+                        exportProgressPercent = 0,
+                        statusMessage = "Could not export MP4.",
+                        isStatusError = true,
+                    )
+                }
+            } finally {
+                if (ownedOutput) {
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                }
+            }
+        }
+    }
+
+    private fun resolveRecordingInsideFolder(filePath: String): File? {
+        val root = try {
+            recordingsDirectory.canonicalFile
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        val target = try {
+            File(filePath).canonicalFile
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        val insideRoot = root != null && target != null &&
+            target.path.startsWith(root.path + File.separator)
+        return if (insideRoot && target != null && target.isFile) target else null
+    }
+
     /** Opens and validates a recording for playback, reporting friendly errors like Windows. */
     fun openRecording(filePath: String): SessionRecordingFile? {
         return try {
@@ -307,6 +447,7 @@ class SettingsViewModel(
             val page = withContext(recordingsDispatcher) {
                 RecordingsList.load(recordingsDirectory, limit)
             }
+            val current = _recordingsState.value
             _recordingsState.value = RecordingsUiState(
                 directoryPath = recordingsDirectory.path,
                 items = page.items,
@@ -314,10 +455,13 @@ class SettingsViewModel(
                 limit = limit,
                 statusMessage = "",
                 isStatusError = false,
+                exportingPath = current.exportingPath,
+                exportProgressPercent = current.exportProgressPercent,
             )
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
+            val current = _recordingsState.value
             AppLog.warn("Recording", "Could not read the recordings folder.")
             _recordingsState.value = RecordingsUiState(
                 directoryPath = recordingsDirectory.path,
@@ -326,6 +470,8 @@ class SettingsViewModel(
                 limit = _recordingsState.value.limit,
                 statusMessage = "Could not read the recordings folder.",
                 isStatusError = true,
+                exportingPath = current.exportingPath,
+                exportProgressPercent = current.exportProgressPercent,
             )
         }
     }

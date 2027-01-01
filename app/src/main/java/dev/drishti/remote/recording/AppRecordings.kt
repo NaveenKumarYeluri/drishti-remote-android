@@ -67,11 +67,14 @@ data class RecordingsUiState(
     val limit: Int = AppSettings.DEFAULT_RECORDING_LIST_LIMIT,
     val statusMessage: String = "",
     val isStatusError: Boolean = false,
+    val exportingPath: String = "",
+    val exportProgressPercent: Int = 0,
 ) {
     val hasItems: Boolean get() = items.isNotEmpty()
     val isEmpty: Boolean get() = items.isEmpty()
     val hasStatus: Boolean get() = statusMessage.isNotEmpty()
     val isTruncated: Boolean get() = totalCount > items.size
+    val isExporting: Boolean get() = exportingPath.isNotEmpty()
     val summaryText: String
         get() = when {
             items.isEmpty() -> ""

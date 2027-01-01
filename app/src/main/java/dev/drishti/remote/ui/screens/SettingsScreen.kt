@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
@@ -59,6 +60,7 @@ import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.RecordingMp4Rules
 import dev.drishti.remote.recording.RecordingPlayerController
 import dev.drishti.remote.recording.RecordingRow
 import dev.drishti.remote.ui.SettingsViewModel
@@ -100,6 +102,7 @@ fun SettingsScreen(
         androidx.compose.runtime.mutableStateOf<RecordingPlayerController?>(null)
     }
     var playerPath by remember { mutableStateOf<String?>(null) }
+    var pendingMp4ExportPath by remember { mutableStateOf<String?>(null) }
     var deleteCandidate by remember { mutableStateOf<RecordingRow?>(null) }
     var logDeleteRequest by remember { mutableStateOf<LogDeleteRequest?>(null) }
     LaunchedEffect(Unit) {
@@ -126,6 +129,16 @@ fun SettingsScreen(
                 AppLog.error("Logs", "Log export failed", error)
                 viewModel.reportLogExportError(error.message ?: error.javaClass.simpleName)
             }
+        }
+    }
+
+    val exportMp4Launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("video/mp4"),
+    ) { uri ->
+        val path = pendingMp4ExportPath
+        pendingMp4ExportPath = null
+        if (uri != null && path != null) {
+            viewModel.exportRecordingMp4ToUri(context, path, uri)
         }
     }
 
@@ -431,7 +444,7 @@ fun SettingsScreen(
         item {
             SectionCard(title = "Recordings", icon = Icons.Filled.PlayArrow) {
                 Text(
-                    text = "Session recordings are saved locally as .drishtirec files. They capture the remote video stream only (not chat, clipboard, or files) and stay on this device.",
+                    text = "Session recordings are saved locally as .drishtirec files. They capture the remote video stream only (not chat, clipboard, or files) and stay on this device. Export a recording to MP4 (H.264) from the list below to share it with other video players.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -505,6 +518,27 @@ fun SettingsScreen(
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
+                if (recordingsState.isExporting) {
+                    LinearProgressIndicator(
+                        progress = { recordingsState.exportProgressPercent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Exporting MP4\u2026 ${recordingsState.exportProgressPercent}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = viewModel::cancelRecordingExport) {
+                            Text("Cancel export")
+                        }
+                    }
+                }
                 if (recordingsState.items.isEmpty()) {
                     Text(
                         text = "No recordings yet. Start a recording from the viewer toolbar while connected to a remote PC.",
@@ -552,6 +586,16 @@ fun SettingsScreen(
                                         text = "Play ${row.fileName}",
                                         modifier = Modifier.padding(start = 6.dp),
                                     )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingMp4ExportPath = row.filePath
+                                        exportMp4Launcher.launch(RecordingMp4Rules.mp4FileName(row.fileName))
+                                    },
+                                    enabled = !recordingsState.isExporting,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) {
+                                    Text("Export MP4 ${row.fileName}")
                                 }
                                 OutlinedButton(
                                     onClick = {
