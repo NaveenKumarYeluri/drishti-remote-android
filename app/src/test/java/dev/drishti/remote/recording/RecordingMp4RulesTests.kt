@@ -30,6 +30,29 @@ class RecordingMp4RulesTests {
     }
 
     @Test
+    fun presentationTimestampsSupportVariableTimingAndConstantRate() {
+        val timestamps = listOf(1000L, 1200L, 1900L, 1950L, 4000L)
+        val vfr = RecordingMp4Rules.presentationTimestampsUs(timestamps, fps = 10, variableFrameRate = true)
+        assertEquals(listOf(0L, 200_000L, 900_000L, 950_000L, 3_000_000L), vfr.toList())
+        val cfr = RecordingMp4Rules.presentationTimestampsUs(timestamps, fps = 10, variableFrameRate = false)
+        assertEquals(listOf(0L, 100_000L, 200_000L, 300_000L, 400_000L), cfr.toList())
+
+        // Duplicate or backwards timestamps are bumped by 1 ms so muxer input stays increasing.
+        val duplicate = listOf(250L, 250L, 250L)
+        val adjusted = RecordingMp4Rules.presentationTimestampsUs(duplicate, fps = 24, variableFrameRate = true)
+        assertEquals(listOf(0L, 1_000L, 2_000L), adjusted.toList())
+        assertTrue(RecordingMp4Rules.presentationTimestampsUs(emptyList(), 24, true).isEmpty())
+        assertEquals(1_050_000L, RecordingMp4Rules.endTimestampUs(950_000L, fps = 10))
+        assertEquals(16_666L, RecordingMp4Rules.endTimestampUs(0L, fps = 60))
+        assertEquals(1920, RecordingMp4Rules.normalizeMaxDimension(1900))
+        assertEquals(1280, RecordingMp4Rules.normalizeMaxDimension(1280))
+        assertEquals(720, RecordingMp4Rules.normalizeMaxDimension(600))
+        assertEquals(listOf(1920, 1280, 720), RecordingMp4Rules.RESOLUTION_OPTIONS)
+        assertEquals(720, RecordingMp4ExportOptions(maxDimension = 720).normalizedMaxDimension)
+        assertEquals(1920, RecordingMp4ExportOptions().normalizedMaxDimension)
+    }
+
+    @Test
     fun mp4FileNameReplacesRecordingExtension() {
         assertEquals("session-1.mp4", RecordingMp4Rules.mp4FileName("session-1.drishtirec"))
         assertEquals("session-1.mp4", RecordingMp4Rules.mp4FileName("session-1.DRISHTIREC"))

@@ -19,6 +19,7 @@ import dev.drishti.remote.host.HostUnattended
 import dev.drishti.remote.logging.AppLog
 import dev.drishti.remote.recording.AndroidRecordingMp4ExportRunner
 import dev.drishti.remote.recording.RecordingMp4ExportCancelledException
+import dev.drishti.remote.recording.RecordingMp4ExportOptions
 import dev.drishti.remote.recording.RecordingMp4ExportRunner
 import dev.drishti.remote.recording.RecordingsList
 import dev.drishti.remote.recording.RecordingsUiState
@@ -275,17 +276,27 @@ class SettingsViewModel(
     }
 
     /** Exports one recording inside the recordings folder to a local MP4 file (used by tests/tools). */
-    fun exportRecordingMp4(recordingPath: String, outputFile: File) {
-        startMp4Export(recordingPath, outputFile, copyTo = null, ownedOutput = false)
+    fun exportRecordingMp4(
+        recordingPath: String,
+        outputFile: File,
+        options: RecordingMp4ExportOptions = RecordingMp4ExportOptions(),
+    ) {
+        startMp4Export(recordingPath, outputFile, options, copyTo = null, ownedOutput = false)
     }
 
     /** Exports one recording to a user-selected SAF document (temp cache file copied then removed). */
-    fun exportRecordingMp4ToUri(context: Context, recordingPath: String, uri: Uri) {
+    fun exportRecordingMp4ToUri(
+        context: Context,
+        recordingPath: String,
+        uri: Uri,
+        options: RecordingMp4ExportOptions = RecordingMp4ExportOptions(),
+    ) {
         val appContext = context.applicationContext
         val tempFile = File(appContext.cacheDir, "drishti-mp4-${System.nanoTime()}.mp4")
         startMp4Export(
             recordingPath = recordingPath,
             outputFile = tempFile,
+            options = options,
             copyTo = { exported ->
                 val output = appContext.contentResolver.openOutputStream(uri, "w")
                     ?: throw IOException("Could not open the selected file.")
@@ -307,6 +318,7 @@ class SettingsViewModel(
     private fun startMp4Export(
         recordingPath: String,
         outputFile: File,
+        options: RecordingMp4ExportOptions,
         copyTo: ((File) -> Unit)?,
         ownedOutput: Boolean,
     ) {
@@ -337,6 +349,7 @@ class SettingsViewModel(
                     mp4Exporter.export(
                         recordingPath = recordingPath,
                         outputFile = outputFile,
+                        options = options,
                         onProgress = { percent ->
                             _recordingsState.update {
                                 it.copy(exportProgressPercent = percent.coerceIn(0, 100))
@@ -891,3 +904,4 @@ class SettingsViewModel(
         }
     }
 }
+                                                                                                                                                                                                                                                                                                                                                                                                       

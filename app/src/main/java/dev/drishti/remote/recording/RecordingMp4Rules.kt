@@ -3,14 +3,16 @@ package dev.drishti.remote.recording
 import kotlin.math.roundToInt
 
 /**
- * Pure, JVM-testable rules for MP4 export: target dimensions (even and capped), average frame
- * rate, suggested filename, and ARGB -> YUV420 conversion for the H.264 encoder.
+ * Pure, JVM-testable rules for MP4 export: target dimensions (even and capped), frame timing
+ * (constant-rate or original variable-frame-rate timestamps), average frame rate, suggested
+ * filename, and ARGB -> YUV420 conversion for the H.264 encoder.
  */
 object RecordingMp4Rules {
     const val MAX_DIMENSION = 1920
     const val MIN_FPS = 1
     const val MAX_FPS = 60
     const val DEFAULT_FPS = 24
+    val RESOLUTION_OPTIONS = listOf(1920, 1280, 720)
 
     fun evenDimension(value: Int): Int {
         val floored = value and 1.inv()
@@ -33,6 +35,42 @@ object RecordingMp4Rules {
         if (durationMs <= 0L || frameCount <= 0) return DEFAULT_FPS
         val fps = (frameCount * 1000.0 / durationMs).roundToInt()
         return fps.coerceIn(MIN_FPS, MAX_FPS)
+    }
+
+    /**
+     * Presentation timestamps in microseconds for MediaCodec/MediaMuxer. Variable timing keeps
+     * the recording's original relative frame spacing (starting at 0, strictly increasing with a
+     * 1 ms minimum step); constant timing spaces frames evenly at [fps].
+     */
+    fun presentationTimestampsUs(
+        timestampsMs: List<Long>,
+        fps: Int,
+        variableFrameRate: Boolean,
+    ): LongArray {
+        val safeFps = fps.coerceIn(MIN_FPS, MAX_FPS)
+        if (!variableFrameRate || timestampsMs.isEmpty()) {
+            return LongArray(timestampsMs.size) { index -> index.toLong() * 1_000_000L / safeFps }
+        }
+        val base = timestampsMs.first().coerceAtLeast(0L)
+        var previous = 0L
+        return LongArray(timestampsMs.size) { index ->
+            val relative = (timestampsMs[index] - base).coerceAtLeast(0L) * 1000L
+            val adjusted = if (index == 0) 0L else maxOf(relative, previous + 1000L)
+            previous = adjusted
+            adjusted
+        }
+    }
+
+    /** End-of-stream timestamp after the last frame (strictly after the final presentation time). */
+    fun endTimestampUs(lastPresentationUs: Long, fps: Int): Long {
+        val safeFps = fps.coerceIn(MIN_FPS, MAX_FPS)
+        return lastPresentationUs + maxOf(1000L, 1_000_000L / safeFps)
+    }
+
+    /** Normalizes an export resolution cap to the supported choices (1920, 1280, 720). */
+    fun normalizeMaxDimension(value: Int): Int {
+        if (value in RESOLUTION_OPTIONS) return value
+        return RESOLUTION_OPTIONS.minByOrNull { kotlin.math.abs(it - value) } ?: MAX_DIMENSION
     }
 
     /** Replaces a `.drishtirec` recording filename with `.mp4`. */
@@ -96,4 +134,13 @@ object RecordingMp4Rules {
 
         return output
     }
+}
+
+/** Options for MP4 export: preserve original frame timing or constant rate, and resolution cap. */
+data class RecordingMp4ExportOptions(
+    val variableFrameRate: Boolean = true,
+    val maxDimension: Int = RecordingMp4Rules.MAX_DIMENSION,
+) {
+    val normalizedMaxDimension: Int
+        get() = RecordingMp4Rules.normalizeMaxDimension(maxDimension)
 }

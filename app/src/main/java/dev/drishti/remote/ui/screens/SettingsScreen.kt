@@ -60,6 +60,7 @@ import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.RecordingMp4ExportOptions
 import dev.drishti.remote.recording.RecordingMp4Rules
 import dev.drishti.remote.recording.RecordingPlayerController
 import dev.drishti.remote.recording.RecordingRow
@@ -103,6 +104,9 @@ fun SettingsScreen(
     }
     var playerPath by remember { mutableStateOf<String?>(null) }
     var pendingMp4ExportPath by remember { mutableStateOf<String?>(null) }
+    var pendingMp4ExportOptions by remember { mutableStateOf(RecordingMp4ExportOptions()) }
+    var exportVariableFrameRate by rememberSaveable { mutableStateOf(true) }
+    var exportMaxDimension by rememberSaveable { mutableStateOf(RecordingMp4Rules.MAX_DIMENSION) }
     var deleteCandidate by remember { mutableStateOf<RecordingRow?>(null) }
     var logDeleteRequest by remember { mutableStateOf<LogDeleteRequest?>(null) }
     LaunchedEffect(Unit) {
@@ -136,9 +140,10 @@ fun SettingsScreen(
         ActivityResultContracts.CreateDocument("video/mp4"),
     ) { uri ->
         val path = pendingMp4ExportPath
+        val options = pendingMp4ExportOptions
         pendingMp4ExportPath = null
         if (uri != null && path != null) {
-            viewModel.exportRecordingMp4ToUri(context, path, uri)
+            viewModel.exportRecordingMp4ToUri(context, path, uri, options)
         }
     }
 
@@ -491,6 +496,48 @@ fun SettingsScreen(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
+                Text(
+                    text = "MP4 export timing",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = exportVariableFrameRate,
+                        onClick = { exportVariableFrameRate = true },
+                        label = { Text("Original timing (VFR)") },
+                    )
+                    FilterChip(
+                        selected = !exportVariableFrameRate,
+                        onClick = { exportVariableFrameRate = false },
+                        label = { Text("Constant rate") },
+                    )
+                }
+                Text(
+                    text = "MP4 export resolution",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RecordingMp4Rules.RESOLUTION_OPTIONS.forEach { option ->
+                        FilterChip(
+                            selected = exportMaxDimension == option,
+                            onClick = { exportMaxDimension = option },
+                            label = { Text("${option} px") },
+                        )
+                    }
+                }
+                Text(
+                    text = "Exports re-encode frames with H.264; Original timing keeps the recording's frame spacing, while Constant rate averages frames evenly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (recordingsState.hasItems) {
                     Text(
                         text = recordingsState.summaryText,
@@ -590,6 +637,10 @@ fun SettingsScreen(
                                 OutlinedButton(
                                     onClick = {
                                         pendingMp4ExportPath = row.filePath
+                                        pendingMp4ExportOptions = RecordingMp4ExportOptions(
+                                            variableFrameRate = exportVariableFrameRate,
+                                            maxDimension = exportMaxDimension,
+                                        )
                                         exportMp4Launcher.launch(RecordingMp4Rules.mp4FileName(row.fileName))
                                     },
                                     enabled = !recordingsState.isExporting,
@@ -854,3 +905,4 @@ private val LOG_EXPORT_NAME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmms
 /** Default suggested filename for exported logs, matching the Windows export dialog. */
 fun suggestedLogExportName(now: LocalDateTime = LocalDateTime.now()): String =
     "drishti-logs-${LOG_EXPORT_NAME_FORMAT.format(now)}.txt"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        

@@ -25,6 +25,7 @@ fun interface RecordingMp4ExportRunner {
     fun export(
         recordingPath: String,
         outputFile: File,
+        options: RecordingMp4ExportOptions,
         onProgress: (Int) -> Unit,
         isCancelled: () -> Boolean,
     )
@@ -35,25 +36,28 @@ object AndroidRecordingMp4ExportRunner : RecordingMp4ExportRunner {
     override fun export(
         recordingPath: String,
         outputFile: File,
+        options: RecordingMp4ExportOptions,
         onProgress: (Int) -> Unit,
         isCancelled: () -> Boolean,
     ) {
         val recording = SessionRecordingFile.open(recordingPath)
-        AndroidRecordingMp4Exporter.export(recording, outputFile, onProgress, isCancelled)
+        AndroidRecordingMp4Exporter.export(recording, outputFile, options, onProgress, isCancelled)
     }
 }
 
 /**
  * Exports a `.drishtirec` recording to an H.264/AAC-free MP4 using Android's MediaCodec H.264
  * encoder and MediaMuxer. JPEG frames are decoded with BitmapFactory, scaled to even dimensions
- * (longest side capped at 1920), converted to YUV420 on the fly and encoded at the recording's
- * average frame rate. Output is written to a `.part` file and moved on success; audio is not
- * included because recordings are video-only.
+ * (longest side capped by the export options, default 1920), converted to YUV420 on the fly and
+ * encoded at the recording's average frame rate. Frame timestamps preserve the original variable
+ * spacing by default (or use a constant rate when chosen). Output is written to a `.part` file and
+ * moved on success; audio is not included because recordings are video-only.
  */
 object AndroidRecordingMp4Exporter {
     fun export(
         recording: SessionRecordingFile,
         outputFile: File,
+        options: RecordingMp4ExportOptions = RecordingMp4ExportOptions(),
         onProgress: (Int) -> Unit = {},
         isCancelled: () -> Boolean = { false },
     ) {
@@ -62,8 +66,18 @@ object AndroidRecordingMp4Exporter {
             throw RecordingMp4ExportException("This recording has no frames to export.")
         }
         val first = frames.first()
-        val (width, height) = RecordingMp4Rules.targetDimensions(first.width, first.height)
+        val (width, height) = RecordingMp4Rules.targetDimensions(
+            first.width,
+            first.height,
+            options.normalizedMaxDimension,
+        )
         val fps = RecordingMp4Rules.frameRate(recording.durationMs, frames.size)
+        val timestampsUs = RecordingMp4Rules.presentationTimestampsUs(
+            frames.map { it.timestampMs },
+            fps,
+            options.variableFrameRate,
+        )
+        val endTimestampUs = RecordingMp4Rules.endTimestampUs(timestampsUs.last(), fps)
         val bytesPerFrame = width * height * 3 / 2
         val bitRate = (width.toLong() * height * 4).coerceIn(1_000_000L, 8_000_000L).toInt()
 
@@ -119,18 +133,17 @@ object AndroidRecordingMp4Exporter {
                             val inputImage = encoder.getInputImage(inputIndex)
                                 ?: throw RecordingMp4ExportException("The H.264 encoder did not provide an input image.")
                             fillYuvImage(inputImage, argb, width, height)
-                            val presentationTimeUs = frameIndex.toLong() * 1_000_000L / fps
+                            val presentationTimeUs = timestampsUs[frameIndex]
                             encoder.queueInputBuffer(inputIndex, 0, bytesPerFrame, presentationTimeUs, 0)
                             frameIndex++
                             onProgress((frameIndex * 100 / frames.size).coerceIn(0, 100))
                             idlePolls = 0
                         } else {
-                            val presentationTimeUs = frameIndex.toLong() * 1_000_000L / fps
                             encoder.queueInputBuffer(
                                 inputIndex,
                                 0,
                                 0,
-                                presentationTimeUs,
+                                endTimestampUs,
                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                             )
                             inputDone = true
