@@ -977,6 +977,7 @@ Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
    - Status (2027-01-01): done on Windows — headless `--host` unattended host, session host presence, `--service` supervisor launching per-user interactive helpers (avoids session-0 capture), `service.ps1`, restart as administrator, secure-desktop pause/notice; capturing the secure-desktop UAC prompt itself intentionally unsupported/documented. Android has no Windows service component.
 4. **Linux host + controller** — X11/Wayland capture, uinput/Portal input, shared core/UI
    (Android host/controller already exists).
+   - Status (2027-01-01): initial support on Windows repo — shared Avalonia/headless app builds for `net11.0`, native X11 capture/input, Wayland `grim` capture + `/dev/uinput` input, text clipboard via CLI tools, XDG autostart, Linux CI build/publish/smoke job and Linux release tar. Remaining: xdg-desktop-portal/PipeWire Wayland capture, per-monitor selection, Linux audio, clipboard images/files, Wayland non-ASCII text, Linux updater, live Linux hardware QA. Android unchanged.
 5. **Media and performance** — compressed audio codecs (Opus), H.264/AV1 hardware encoding,
    WebRTC transport option, recording export (Android MP4) and Android-host recording.
 6. **Security and release hardening** — external audit, SPAKE2/Noise + post-quantum exploration,
