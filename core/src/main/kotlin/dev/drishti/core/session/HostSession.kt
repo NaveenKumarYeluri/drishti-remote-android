@@ -277,6 +277,7 @@ class HostSession(
 
                         is SessionPacket.Video -> Unit
                         is SessionPacket.Audio -> Unit
+                        is SessionPacket.AudioAdpcm -> Unit
                     }
                 } catch (e: CancellationException) {
                     throw e
