@@ -921,6 +921,7 @@ class HostEngine(
                     }
                 },
                 audioSupported = audioCapture?.isRunning == true,
+                audioAdpcmSupported = handshake.supportsAdpcmAudio,
                 onChat = { message ->
                     HostRuntime.appendChatMessage(
                         sessionId = sessionId,

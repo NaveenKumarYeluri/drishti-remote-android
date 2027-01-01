@@ -182,6 +182,7 @@ object ControllerHandshake {
                 put("auth", authMode)
                 put("name", controllerName)
                 put("viewOnly", viewOnly)
+                put("supportsAdpcmAudio", true)
             },
         )
 

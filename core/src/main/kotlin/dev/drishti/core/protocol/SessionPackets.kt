@@ -11,6 +11,7 @@ enum class PacketKind(val code: Int) {
     FileChunk(4),
     ClipboardImage(5),
     Audio(6),
+    AudioAdpcm(7),
 }
 
 data class VideoFramePacket(
@@ -125,6 +126,7 @@ sealed interface SessionPacket {
     data class ClipboardImage(val png: ByteArray) : SessionPacket
     data class FileChunk(val chunk: FileChunkPacket) : SessionPacket
     data class Audio(val pcm: ByteArray) : SessionPacket
+    data class AudioAdpcm(val data: ByteArray) : SessionPacket
 }
 
 object SessionPacketCodec {
@@ -155,6 +157,13 @@ object SessionPacketCodec {
         return wrap(PacketKind.Audio, pcm)
     }
 
+    fun encodeAudioAdpcm(adpcm: ByteArray): ByteArray {
+        require(AudioAdpcmCodec.isValidEncodedChunk(adpcm)) {
+            "Audio ADPCM chunk is not a valid compressed block."
+        }
+        return wrap(PacketKind.AudioAdpcm, adpcm)
+    }
+
     fun decode(plaintext: ByteArray): SessionPacket? {
         if (plaintext.isEmpty() || plaintext.size > MAX_PLAINTEXT_BYTES) {
             return null
@@ -170,6 +179,8 @@ object SessionPacketCodec {
             PacketKind.FileChunk.code -> FileChunkPacket.tryDecode(payload)?.let { SessionPacket.FileChunk(it) }
             PacketKind.Audio.code ->
                 if (AudioRules.isValidChunk(payload)) SessionPacket.Audio(payload) else null
+            PacketKind.AudioAdpcm.code ->
+                if (AudioAdpcmCodec.isValidEncodedChunk(payload)) SessionPacket.AudioAdpcm(payload) else null
             else -> null
         }
     }

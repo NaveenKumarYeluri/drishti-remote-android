@@ -2,6 +2,7 @@ package dev.drishti.core.session
 
 import dev.drishti.core.crypto.Srp
 import dev.drishti.core.crypto.SrpVerifier
+import dev.drishti.core.protocol.AudioAdpcmCodec
 import dev.drishti.core.protocol.AudioRules
 import dev.drishti.core.protocol.ClipboardRules
 import dev.drishti.core.protocol.ControlMessage
@@ -147,6 +148,7 @@ class HostIntegrationTests {
         unattendedVerifier: SrpVerifier? = null,
         fileReceiver: HostFileReceiveSink? = null,
         audioSupported: Boolean = false,
+        audioAdpcmSupported: Boolean = false,
     ): HostFixture {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val consentRequests = CopyOnWriteArrayList<HostConsentRequest>()
@@ -178,6 +180,7 @@ class HostIntegrationTests {
                     clipboard = clipboard,
                     fileReceiver = fileReceiver,
                     audioSupported = audioSupported,
+                    audioAdpcmSupported = audioAdpcmSupported && result.supportsAdpcmAudio,
                     onChat = { chats += it },
                 )
                 hostSession.complete(session)
@@ -1099,6 +1102,47 @@ class HostIntegrationTests {
             withTimeout(5_000) { viewOnlyFixture.hostEnd.await() }
         } finally {
             viewOnlyFixture.close()
+        }
+    }
+
+    @Test
+    fun adpcmAudioIsNegotiatedAndDecodedByController(): Unit = runBlocking {
+        val pcm = ByteArray(AudioRules.CHUNK_BYTES)
+        val buffer = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (frame in 0 until AudioRules.CHUNK_BYTES / AudioRules.FRAME_BYTES) {
+            buffer.putShort((10000 * kotlin.math.sin(2 * Math.PI * frame / 40)).toInt().toShort())
+            buffer.putShort((7000 * kotlin.math.cos(2 * Math.PI * frame / 55)).toInt().toShort())
+        }
+        val fixture = startHost(clipboardText = null, audioSupported = true, audioAdpcmSupported = true)
+        try {
+            val result = connect(fixture)
+            assertTrue(result.success, "Expected success but got ${result.errorCode}: ${result.errorMessage}")
+            val session = assertNotNull(result.session)
+            val handshake = withTimeout(5_000) { fixture.hostHandshake.await() }
+            assertTrue(handshake.supportsAdpcmAudio)
+            assertTrue(session.info.supportsAudio)
+            assertEquals(AudioAdpcmCodec.CODEC_ADPCM, session.info.audioCodec)
+            assertTrue(session.info.supportsAdpcmAudio)
+
+            val hostSession = withTimeout(5_000) { fixture.hostSession.await() }
+            val received = CopyOnWriteArrayList<ByteArray>()
+            val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val collector = collectorScope.launch {
+                session.audioChunks.collect { received += it }
+            }
+            delay(100)
+            hostSession.sendAudio(pcm)
+            withTimeout(5_000) {
+                while (received.isEmpty()) delay(20)
+            }
+            val expected = AudioAdpcmCodec.decodeChunk(AudioAdpcmCodec.encodeChunk(pcm))
+            assertContentEquals(expected!!, received.first())
+            collector.cancel()
+            collectorScope.cancel()
+            session.disconnect()
+            withTimeout(5_000) { fixture.hostEnd.await() }
+        } finally {
+            fixture.close()
         }
     }
 

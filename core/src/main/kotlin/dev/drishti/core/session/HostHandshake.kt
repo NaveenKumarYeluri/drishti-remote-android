@@ -43,6 +43,7 @@ data class HostHandshakeResult(
     val controllerName: String = "",
     val viewOnly: Boolean = false,
     val authMode: String = ControlTypes.AUTH_CODE,
+    val supportsAdpcmAudio: Boolean = false,
 ) {
     companion object {
         fun fail(code: String, message: String? = null): HostHandshakeResult =
@@ -213,6 +214,7 @@ object HostHandshake {
                 controllerName = hello.controllerName,
                 viewOnly = hello.viewOnly,
                 authMode = hello.authMode,
+                supportsAdpcmAudio = hello.supportsAdpcmAudio,
             )
         } catch (e: CancellationException) {
             throw e
@@ -229,6 +231,7 @@ object HostHandshake {
         val authMode: String,
         val controllerName: String,
         val viewOnly: Boolean,
+        val supportsAdpcmAudio: Boolean,
     )
 
     private data class Proof(val a: ByteArray, val m1: ByteArray)
@@ -256,12 +259,14 @@ object HostHandshake {
         val authMode = string(obj, "auth") ?: ""
         val controllerName = sanitizeName(string(obj, "name"))
         val viewOnly = boolean(obj, "viewOnly") ?: false
+        val supportsAdpcmAudio = boolean(obj, "supportsAdpcmAudio") ?: false
         return HelloResult.Success(
             Hello(
                 version = version,
                 authMode = authMode,
                 controllerName = controllerName,
                 viewOnly = viewOnly,
+                supportsAdpcmAudio = supportsAdpcmAudio,
             ),
         )
     }

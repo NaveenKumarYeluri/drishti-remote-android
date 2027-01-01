@@ -94,6 +94,7 @@ data class ControlMessage(
     val supportsClipboard: Boolean? = null,
     val supportsFileTransfer: Boolean? = null,
     val supportsAudio: Boolean? = null,
+    val audioCodec: String? = null,
     val protocolVersion: Int? = null,
 
     // display + stream control
@@ -148,7 +149,7 @@ object ControlMessageCodec {
     private val canonicalFields: Map<String, String> = listOf(
         "type", "name", "version", "hostName", "platform", "auth",
         "displays", "viewOnly", "supportsClipboard", "supportsFileTransfer", "supportsAudio",
-        "protocolVersion",
+        "audioCodec", "protocolVersion",
         "display", "maxFps", "quality", "scale", "paused",
         "nx", "ny", "button", "down", "vk", "extended", "text", "delta",
         "id", "timestampMs", "hostTimeMs",

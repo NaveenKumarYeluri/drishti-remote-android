@@ -1,6 +1,7 @@
 package dev.drishti.core.session
 
 import dev.drishti.core.crypto.SecureChannelException
+import dev.drishti.core.protocol.AudioAdpcmCodec
 import dev.drishti.core.protocol.ChatMessage
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ChatSendResult
@@ -80,8 +81,12 @@ data class ControllerSessionInfo(
     val supportsClipboard: Boolean = false,
     val supportsFileTransfer: Boolean = false,
     val supportsAudio: Boolean = false,
+    val audioCodec: String = AudioAdpcmCodec.CODEC_PCM,
     val protocolVersion: Int? = null,
-)
+) {
+    val supportsAdpcmAudio: Boolean
+        get() = audioCodec == AudioAdpcmCodec.CODEC_ADPCM
+}
 
 /** Result of opening a [ControllerSession]. */
 data class ControllerSessionResult(
@@ -308,6 +313,13 @@ class ControllerSession private constructor(
                             _audioChunks.tryEmit(packet.pcm)
                         }
                     }
+                    is SessionPacket.AudioAdpcm -> {
+                        if (info.supportsAudio && info.supportsAdpcmAudio) {
+                            AudioAdpcmCodec.decodeChunk(packet.data)?.let { pcm ->
+                                _audioChunks.tryEmit(pcm)
+                            }
+                        }
+                    }
                     is SessionPacket.Control -> {
                         val message = packet.message
                         when (message.type) {
@@ -528,6 +540,13 @@ class ControllerSession private constructor(
                 supportsFileTransfer = !effectiveViewOnly && (sessionInfo.supportsFileTransfer ?: false),
                 // Audio is playback only, so it stays available in view-only sessions.
                 supportsAudio = sessionInfo.supportsAudio ?: false,
+                audioCodec = if ((sessionInfo.supportsAudio ?: false) &&
+                    sessionInfo.audioCodec.equals(AudioAdpcmCodec.CODEC_ADPCM, ignoreCase = true)
+                ) {
+                    AudioAdpcmCodec.CODEC_ADPCM
+                } else {
+                    AudioAdpcmCodec.CODEC_PCM
+                },
                 protocolVersion = sessionInfo.protocolVersion,
             )
 
