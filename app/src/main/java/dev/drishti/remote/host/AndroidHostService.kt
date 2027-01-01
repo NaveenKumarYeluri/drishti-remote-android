@@ -109,6 +109,15 @@ class AndroidHostService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_TOGGLE_RECORDING -> {
+                val activeEngine = engine
+                if (activeEngine == null) {
+                    stopHosting()
+                } else {
+                    activeEngine.toggleHostRecording()
+                }
+                return START_NOT_STICKY
+            }
             ACTION_SEND_CHAT -> {
                 val activeEngine = engine
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
@@ -247,6 +256,10 @@ class AndroidHostService : Service() {
 
                     state.activeSessions.isNotEmpty() && state.unreadChatCount > 0 -> {
                         "Hosting \u2022 ${state.unreadChatCount} unread chat \u2014 open Drishti Remote"
+                    }
+
+                    state.hostRecording.isRecording && state.isRunning -> {
+                        "Hosting \u2022 ${state.hostRecording.indicatorText} \u2022 recording host screen"
                     }
 
                     state.activeSessions.isNotEmpty() -> {
@@ -390,6 +403,7 @@ class AndroidHostService : Service() {
         const val ACTION_RETRY_FILE = "dev.drishti.remote.action.HOST_RETRY_FILE"
         const val ACTION_DISMISS_FAILED_FILE = "dev.drishti.remote.action.HOST_DISMISS_FAILED_FILE"
         const val ACTION_CHECK_RELAY = "dev.drishti.remote.action.HOST_CHECK_RELAY"
+        const val ACTION_TOGGLE_RECORDING = "dev.drishti.remote.action.HOST_TOGGLE_RECORDING"
         const val ACTION_SEND_CHAT = "dev.drishti.remote.action.HOST_SEND_CHAT"
         const val EXTRA_RESULT_CODE = "host_result_code"
         const val EXTRA_RESULT_DATA = "host_result_data"
@@ -459,6 +473,19 @@ class AndroidHostService : Service() {
                 context.startService(
                     Intent(context, AndroidHostService::class.java).apply {
                         action = ACTION_CHECK_RELAY
+                    },
+                )
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Starts or stops local recording of the host screen while hosting. */
+        fun toggleHostRecording(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, AndroidHostService::class.java).apply {
+                        action = ACTION_TOGGLE_RECORDING
                     },
                 )
             } catch (_: Exception) {

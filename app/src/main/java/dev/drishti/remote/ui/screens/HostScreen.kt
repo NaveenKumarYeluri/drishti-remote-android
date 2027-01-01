@@ -307,6 +307,34 @@ fun HostScreen(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
+                        val hostRecording = hostState.hostRecording
+                        InfoRow(
+                            label = "HOST RECORDING",
+                            value = if (hostRecording.isRecording) {
+                                "Recording host screen \u2022 ${hostRecording.indicatorText}"
+                            } else {
+                                "Not recording"
+                            },
+                        )
+                        OutlinedButton(
+                            onClick = { AndroidHostService.toggleHostRecording(context) },
+                            enabled = hostState.isRunning && hostRecording.canRecord,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (hostRecording.isRecording) "Stop recording" else "Record host screen")
+                        }
+                        Text(
+                            text = "Host recordings are saved locally in Settings \u2192 Recordings in the same .drishtirec format (video-only; export MP4 from there).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        hostState.hostRecordingNotice?.takeIf { it.isNotBlank() }?.let { notice ->
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (hostState.activeSessions.isNotEmpty()) {
                             Text(
                                 text = "ACTIVE SESSIONS",

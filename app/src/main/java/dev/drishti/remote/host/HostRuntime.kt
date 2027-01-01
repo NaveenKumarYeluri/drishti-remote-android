@@ -4,6 +4,7 @@ import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.session.HostConsentRequest
 import dev.drishti.core.session.HostFileOfferRequest
 import dev.drishti.remote.data.HostRules
+import dev.drishti.remote.recording.RecordingUiState
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -133,6 +134,8 @@ data class HostUiState(
     val audioSharing: Boolean = false,
     val chatThreads: Map<String, HostChatThreadUi> = emptyMap(),
     val chatNotice: String? = null,
+    val hostRecording: RecordingUiState = RecordingUiState(),
+    val hostRecordingNotice: String? = null,
 ) {
     val activeSessionCount: Int
         get() = activeSessions.size

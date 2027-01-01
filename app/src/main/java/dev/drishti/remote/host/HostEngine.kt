@@ -32,6 +32,8 @@ import dev.drishti.remote.data.SessionOutcomes
 import dev.drishti.remote.data.SessionRecord
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.AppRecordings
+import dev.drishti.remote.recording.SessionRecordingManager
 import dev.drishti.remote.transfer.ContentUriFileSource
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -48,6 +50,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -88,6 +91,10 @@ class HostEngine(
     private val input = AndroidHostInput()
     private val clipboard = AndroidHostClipboard(appContext)
     private val fileReceiver = AndroidHostFileReceive(appContext)
+    private val hostRecording = SessionRecordingManager(
+        recordingsDirectory = AppRecordings.defaultDirectory(appContext),
+        appVersion = BuildConfig.VERSION_NAME,
+    )
     private val settingsStore = SettingsStore.from(appContext)
     private val unattendedVerifier = HostUnattended.parse(
         config.unattendedSalt,
@@ -456,6 +463,28 @@ class HostEngine(
             )
         }
 
+        hostRecording.onConnected(effectiveHostName)
+        scope.launch {
+            hostRecording.state.collect { recording ->
+                HostRuntime.update { state ->
+                    if (state.isRunning) state.copy(hostRecording = recording) else state
+                }
+            }
+        }
+        scope.launch {
+            hostRecording.messages.collect { notice ->
+                HostRuntime.update { state ->
+                    if (state.isRunning) state.copy(hostRecordingNotice = notice) else state
+                }
+            }
+        }
+        scope.launch {
+            while (running) {
+                delay(1_000L)
+                hostRecording.refreshIndicator()
+            }
+        }
+
         val newCapture = HostScreenCapture(
             context = appContext,
             resultCode = config.resultCode,
@@ -605,6 +634,7 @@ class HostEngine(
             // ignored
         }
         capture = null
+        hostRecording.dispose()
         HostRuntime.resetStopped(config.deviceId, effectiveHostName)
         HostRuntime.update { it.copy(errorMessage = message) }
         scope.cancel()
@@ -1034,7 +1064,17 @@ class HostEngine(
         }
     }
 
+    /** Starts or stops recording this device's host screen to a local `.drishtirec` file. */
+    fun toggleHostRecording() {
+        if (!running) {
+            return
+        }
+        hostRecording.toggle()
+    }
+
     private suspend fun broadcastFrame(frame: VideoFramePacket) {
+        // Host recording is local and independent of connected controllers.
+        hostRecording.recordFrame(frame)
         val active = sessions.values.map { it.session }
         if (active.isEmpty()) {
             return
@@ -1203,6 +1243,7 @@ class HostEngine(
             // ignored
         }
         capture = null
+        hostRecording.dispose()
         HostRuntime.resetStopped(config.deviceId, effectiveHostName)
         scope.cancel()
     }
