@@ -980,6 +980,7 @@ Ordered cross-platform plan; mirrored in the Windows repo's `docs/ROADMAP.md`.
    - Status (2027-01-01): initial support on Windows repo — shared Avalonia/headless app builds for `net11.0`, native X11 capture/input, Wayland `grim` capture + `/dev/uinput` input, text clipboard via CLI tools, XDG autostart, Linux CI build/publish/smoke job and Linux release tar. Remaining: xdg-desktop-portal/PipeWire Wayland capture, per-monitor selection, Linux audio, clipboard images/files, Wayland non-ASCII text, Linux updater, live Linux hardware QA. Android unchanged.
 5. **Media and performance** — compressed audio codecs (Opus), H.264/AV1 hardware encoding,
    WebRTC transport option, recording export (Android MP4) and Android-host recording.
+   - Status (2027-01-01): initial Windows/Linux slice — built-in recording player can export `.drishtirec` to standard Motion JPEG AVI (`RecordingAviExporter`, 3 tests); Android MP4 export, Android-host recording, Opus, H.264/AV1, WebRTC, and variable-rate containers remain. Android unchanged.
 6. **Security and release hardening** — external audit, SPAKE2/Noise + post-quantum exploration,
    Windows binary/update code signing, SHA-pinned Actions, dependency review, parser/relay fuzzing.
 7. **UX and platform extras** — QR pairing, controller-to-controller sessions/multi-viewer polish,
