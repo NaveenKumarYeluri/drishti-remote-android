@@ -132,10 +132,13 @@ the clipboard, and transfer files, with end-to-end encryption.
   and mono/stereo formats with a 48 kHz stereo converter fallback, logs start/stop failures, and
   warns in the Host tab when audio sharing is not active; Android 10+ and capturable media/game
   playback are required (apps can opt out of playback capture).
-- **Session recording and playback** - local video-only `.drishtirec` recordings with REC
-  indicator, auto-save, Settings list with a configurable latest-N limit (5, 10, 25, or custom
-  1–500; older recordings stay in the folder), Play, Share, and delete with confirmation, in-app
-  player and FileProvider sharing.
+- **Session recording, MP4 export, and playback** - local video-only `.drishtirec` recordings
+  from the viewer **Record** button and from the Android host **Host** tab (**Record host screen**),
+  with REC indicator, auto-save, Settings list with a configurable latest-N limit (5, 10, 25, or
+  custom 1–500; older recordings stay in the folder), Play, Share, and delete with confirmation,
+  in-app player and FileProvider sharing. Each recording can be exported to an H.264 MP4 with
+  **Export MP4** (Android `MediaCodec` + `MediaMuxer`, video-only, up to 1920 px even dimensions,
+  progress/Cancel, saved through the system file picker).
 - **Host system audio playback and sharing** - optional host **Share system audio** (Windows, or
   Android 10+ hosts via Host tab playback capture with `RECORD_AUDIO`); 48 kHz stereo PCM over
   packet kind 6, Mute/Unmute in the viewer, Android audio-focus pause/duck/resume handling,

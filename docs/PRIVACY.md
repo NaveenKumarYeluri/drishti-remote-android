@@ -14,7 +14,7 @@ before the `v0.1.0` release.
 | Downloaded update + pending automatic release metadata | App-private SharedPreferences `drishti_updates` and `cacheDir/updates` | Metadata only (version, URLs, size, SHA-256, staged file path). Cleared when stale or installed. |
 | Diagnostics logs | App-private `filesDir/logs` (5 files x 512 KB) | Local only; exported only when the user picks a destination through the system file picker. Deletable by age, latest-N count, individually, or all from Settings. |
 | Received files | `Downloads/DrishtiRemote` via MediaStore (API 29+) or Downloads + `WRITE_EXTERNAL_STORAGE` (API 26-28) | Controller: only after accepting an offer (or auto-accepting for the session) or enabling clipboard auto-sync. Host: files sent by an approved controller session (regular file offers prompt Accept/Decline unless auto-accepted for the session or enabled in the host setting; copied-file clipboard batches always auto-accept); resumable partials stage in app-private `filesDir/transfer-partials`. Contents are never logged. |
-| Session recordings (`.drishtirec`) | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings` | Only when the user taps **Record** in the viewer. Unencrypted, local-only `.drishtirec` files containing received remote JPEG video frames only ? never chat, clipboard text/images/files, or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable from Settings, removed on uninstall. |
+| Session recordings (`.drishtirec`) and MP4 exports | App-specific external `files/Movies/DrishtiRemote/Recordings` (`getExternalFilesDir(DIRECTORY_MOVIES)`), fallback `filesDir/recordings`; MP4 export stages a `.part` temp file in the app cache | Only when the user taps **Record** in the viewer or **Record host screen** on the Host tab. Unencrypted, local-only `.drishtirec` files containing remote JPEG video frames (viewer) or this device's captured host JPEG frames (host) only, never chat, clipboard text/images/files, audio or file-transfer contents. Not announced to the host and allowed in view-only sessions; capture only with consent. Viewer recordings are shared only when the user taps **Share** (FileProvider URI grant), playable/shared/deletable/exportable from Settings, removed on uninstall. **Export MP4** runs locally with `MediaCodec`/`MediaMuxer` (video-only), writes a temporary `.part` file in app cache, then copies it to the destination the user picks in the system file picker (SAF, no extra storage permission) and deletes the temp file. |
 | Chat transcript | Memory only (max 200 lines) | Never persisted or logged; cleared when the session ends. |
 | Host system audio | Memory only (streamed PCM) | Played through Android `AudioTrack`; when this device hosts with opt-in **Share system audio** (Android 10+), captured media/game playback buffers in memory and is encoded only into the encrypted session packets. Never written to disk, recordings, clipboard or logs. No microphone access or recording permission for controller playback. |
 | File-transfer resume-key cache | Memory only (LRU, max 32 entries) | SHA-256 resume hashes keyed by SAF URI + file size + positive last-modified timestamp; never persisted or logged; cleared when the process ends or entries are evicted. |
@@ -91,7 +91,14 @@ output; an Android 10+ host with opt-in **Share system audio** captures only med
   Users should protect/delete files they no longer need; uninstalling the app removes them.
 - Logging never includes frame contents; save/start notices contain the local file path in UI
   transient messages (matches Windows) and logs record only frame counts and short error text.
-- No new permissions, analytics or network traffic were added for recording.
+- No new permissions, analytics or network traffic were added for recording. MP4 export is
+  local-only (Android `MediaCodec` H.264 + `MediaMuxer`), stages a cache `.part` file that is
+  deleted on success/cancel/failure, and writes the finished video only to the SAF destination
+  chosen by the user; no audio is included.
+- Android-host recording is opt-in from the Host tab (**Record host screen**) while hosting. It
+  writes the same local-only `.drishtirec` files with this device's captured screen JPEG frames,
+  never chat/clipboard/file contents or audio, is not announced to controllers, and stops/saves
+  automatically when hosting stops. The Host privacy notes above otherwise still apply.
 
 ## Host system audio privacy (Milestone 7)
 
