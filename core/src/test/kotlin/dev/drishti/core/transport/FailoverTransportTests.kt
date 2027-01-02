@@ -10,6 +10,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -193,6 +194,11 @@ class FailoverTransportTests {
             val after = withTimeout(4_000) { b.receive() }
             assertEquals("after", assertIs<TransportFrame.Text>(after).value)
             assertTrue(a.isUsingFallback)
+            withTimeout(2_000) {
+                while (!b.isUsingFallback) {
+                    delay(10)
+                }
+            }
             assertTrue(b.isUsingFallback)
             assertEquals(TransportKind.Relay, b.kind)
         } finally {
