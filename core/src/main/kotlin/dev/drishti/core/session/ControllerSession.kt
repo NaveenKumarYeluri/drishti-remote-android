@@ -320,6 +320,8 @@ class ControllerSession private constructor(
                             }
                         }
                     }
+                    is SessionPacket.MicrophoneAudio,
+                    is SessionPacket.MicrophoneAudioAdpcm -> Unit
                     is SessionPacket.Control -> {
                         val message = packet.message
                         when (message.type) {
