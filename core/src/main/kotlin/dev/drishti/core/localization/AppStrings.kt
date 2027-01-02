@@ -24,10 +24,20 @@ object AppStrings {
         "action.disconnect" to "Disconnect",
         "action.show_qr" to "Show pairing QR",
         "action.paste_pairing_link" to "Paste pairing link",
+        "action.send_file" to "Send file",
+        "action.chat" to "Chat",
+        "action.allow" to "Allow",
+        "action.deny" to "Deny",
+        "action.close" to "Close",
+        "action.start_hosting" to "Start hosting",
+        "action.stop_hosting" to "Stop hosting",
         "settings.language" to "Language",
         "settings.language_hint" to "Choose the display language for navigation and common controls.",
         "settings.theme" to "Theme",
         "settings.accent_color" to "Accent color",
+        "settings.view_only" to "View only",
+        "qr.include_code" to "Include one-time code",
+        "qr.copy_link" to "Copy link",
     )
 
     private val hindi: Map<String, String> = mapOf(
@@ -40,10 +50,20 @@ object AppStrings {
         "action.disconnect" to "डिस्कनेक्ट करें",
         "action.show_qr" to "पेयरिंग QR दिखाएँ",
         "action.paste_pairing_link" to "पेयरिंग लिंक पेस्ट करें",
+        "action.send_file" to "फ़ाइल भेजें",
+        "action.chat" to "चैट",
+        "action.allow" to "अनुमति दें",
+        "action.deny" to "अस्वीकार करें",
+        "action.close" to "बंद करें",
+        "action.start_hosting" to "होस्टिंग शुरू करें",
+        "action.stop_hosting" to "होस्टिंग रोकें",
         "settings.language" to "भाषा",
         "settings.language_hint" to "नेविगेशन और मुख्य नियंत्रणों की भाषा चुनें।",
         "settings.theme" to "थीम",
         "settings.accent_color" to "एक्सेंट रंग",
+        "settings.view_only" to "केवल देखें",
+        "qr.include_code" to "वन-टाइम कोड शामिल करें",
+        "qr.copy_link" to "लिंक कॉपी करें",
     )
 
     val keys: Set<String> get() = english.keys
