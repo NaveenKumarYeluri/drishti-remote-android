@@ -2,22 +2,28 @@ package dev.drishti.remote.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +54,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +70,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.net.PairingInfo
+import dev.drishti.core.net.PairingLink
+import dev.drishti.core.net.QrCodeEncoder
+import dev.drishti.core.net.QrCodeMatrix
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.data.SessionFormat
@@ -103,6 +116,7 @@ fun HostScreen(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
     var openChatSessionId by remember { mutableStateOf<String?>(null) }
+    var showQrDialog by remember { mutableStateOf(false) }
     LaunchedEffect(hostState.activeSessions, hostState.isRunning) {
         val openId = openChatSessionId
         if (!hostState.isRunning || (openId != null && hostState.activeSessions.none { it.id == openId })) {
@@ -253,6 +267,14 @@ fun HostScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (HostRules.isValidDeviceId(hostState.deviceId) || hostState.localAddresses.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { showQrDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Show pairing QR")
+                            }
+                        }
                         InfoRow(
                             label = "Direct TCP",
                             value = if (hostState.directListening) {
@@ -665,6 +687,179 @@ fun HostScreen(
                 onSend = { text -> AndroidHostService.sendChat(context, activeChatId, text) },
                 onDraftChanged = { HostRuntime.clearChatError(activeChatId) },
             )
+        }
+    }
+
+    if (showQrDialog && hostState.isRunning) {
+        val relayUrl = HostRules.normalizeRelayUrl(settings.hostRelayUrl)?.takeIf { it.isNotBlank() }
+        val hostName = HostRules.normalizeHostName(settings.hostName, HostEngine.defaultHostName())
+        HostQrPairingDialog(
+            deviceId = hostState.deviceId.takeIf { HostRules.isValidDeviceId(it) },
+            hostName = hostName,
+            relayUrl = relayUrl,
+            directAddress = hostState.localAddresses.firstOrNull(),
+            oneTimeCode = hostState.oneTimeCode,
+            onDismiss = { showQrDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun HostQrPairingDialog(
+    deviceId: String?,
+    hostName: String,
+    relayUrl: String?,
+    directAddress: String?,
+    oneTimeCode: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var includeCode by rememberSaveable { mutableStateOf(false) }
+    var copyStatus by remember { mutableStateOf<String?>(null) }
+
+    val pairingLink = remember(deviceId, hostName, relayUrl, directAddress, oneTimeCode, includeCode) {
+        try {
+            PairingLink.build(
+                PairingInfo(
+                    deviceId = deviceId,
+                    name = hostName,
+                    relayUrl = relayUrl,
+                    directAddress = directAddress,
+                    code = if (includeCode) oneTimeCode else null,
+                ),
+                includeCode = includeCode,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val matrix = remember(pairingLink) {
+        pairingLink?.let {
+            try {
+                QrCodeEncoder.encode(it)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pairing QR code") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Scan with Drishti Remote on another device to fill in connection details.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (matrix != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(220.dp)
+                            .background(Color.White, RoundedCornerShape(12.dp))
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QrCodeCanvas(matrix = matrix, modifier = Modifier.fillMaxSize().aspectRatio(1f))
+                    }
+                } else {
+                    Text(
+                        text = "No valid device ID or direct address is ready yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = deviceId?.let { "Device ID: ${HostRules.formatDeviceId(it)}" } ?: "Direct LAN only",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        text = relayUrl?.let { "Relay: $it" } ?: "Relay: off",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = directAddress?.let { "Direct: $it" } ?: "Direct: off",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ToggleRow(
+                    title = "Include one-time code",
+                    description = "Off by default. Unattended passwords are never included.",
+                    checked = includeCode,
+                    onCheckedChange = {
+                        includeCode = it
+                        copyStatus = null
+                    },
+                )
+                copyStatus?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = pairingLink != null,
+                onClick = {
+                    val link = pairingLink ?: return@TextButton
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Drishti pairing link", link))
+                        copyStatus = if (includeCode) {
+                            "Pairing link (with one-time code) copied."
+                        } else {
+                            "Pairing link copied."
+                        }
+                    } else {
+                        copyStatus = "Could not access the clipboard."
+                    }
+                },
+            ) {
+                Text("Copy link")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
+}
+
+@Composable
+private fun QrCodeCanvas(matrix: QrCodeMatrix, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        drawRect(color = Color.White)
+        val quietZone = 4
+        val totalModules = matrix.size + quietZone * 2
+        val side = minOf(size.width, size.height)
+        val moduleSize = side / totalModules
+        val offsetX = (size.width - moduleSize * totalModules) / 2f
+        val offsetY = (size.height - moduleSize * totalModules) / 2f
+        for (y in 0 until matrix.size) {
+            for (x in 0 until matrix.size) {
+                if (!matrix[x, y]) continue
+                drawRect(
+                    color = Color.Black,
+                    topLeft = Offset(offsetX + (x + quietZone) * moduleSize, offsetY + (y + quietZone) * moduleSize),
+                    size = Size(moduleSize + 0.35f, moduleSize + 0.35f),
+                )
+            }
         }
     }
 }

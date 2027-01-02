@@ -1,5 +1,7 @@
 package dev.drishti.remote.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.horizontalScroll
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.crypto.OneTimeCode
+import dev.drishti.core.net.PairingLink
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.remote.data.AddressBookRules
 import dev.drishti.remote.data.ConnectRules
@@ -83,6 +86,8 @@ fun ConnectScreen(
     sessionViewModel: SessionViewModel,
     settingsViewModel: SettingsViewModel,
     modifier: Modifier = Modifier,
+    pendingPairingLink: String? = null,
+    onPairingLinkConsumed: () -> Unit = {},
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
@@ -102,6 +107,7 @@ fun ConnectScreen(
     var viewOnly by rememberSaveable { mutableStateOf(false) }
     var saveDevice by rememberSaveable { mutableStateOf(true) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var pairingNotice by remember { mutableStateOf<String?>(null) }
     var savedSearch by rememberSaveable { mutableStateOf("") }
     var groupFilter by rememberSaveable { mutableStateOf(AddressBookRules.ALL) }
     var editingDevice by remember { mutableStateOf<SavedDevice?>(null) }
@@ -127,6 +133,48 @@ fun ConnectScreen(
     val discoveredPcs by discovery.devices.collectAsStateWithLifecycle()
     val discoveryRunning by discovery.running.collectAsStateWithLifecycle()
     val discoveryError by discovery.error.collectAsStateWithLifecycle()
+
+    fun applyPairingLink(raw: String?): Boolean {
+        val info = PairingLink.tryParse(raw)
+        if (info == null) {
+            pairingNotice = null
+            validationError = "No valid drishti-pair://v1 pairing link found."
+            return false
+        }
+        if (!info.deviceId.isNullOrEmpty()) {
+            routeName = ConnectionRoute.Relay.name
+            deviceId = info.deviceId!!
+            if (!info.relayUrl.isNullOrBlank()) {
+                relayUrl = info.relayUrl!!
+            }
+        } else if (!info.directAddress.isNullOrEmpty()) {
+            routeName = ConnectionRoute.Direct.name
+            directAddress = info.directAddress!!
+        }
+        if (!info.code.isNullOrEmpty()) {
+            authMode = ControlTypes.AUTH_CODE
+            secret = ""
+            val formatted = OneTimeCode.format(info.code!!)
+            codeSecret = TextFieldValue(text = formatted, selection = TextRange(formatted.length))
+        } else {
+            secret = ""
+            codeSecret = TextFieldValue("")
+        }
+        validationError = null
+        val label = info.name?.takeIf { it.isNotBlank() } ?: info.deviceId ?: info.directAddress.orEmpty()
+        pairingNotice = if (!info.code.isNullOrEmpty()) {
+            "Pairing link loaded for $label (one-time code filled)."
+        } else {
+            "Pairing link loaded for $label. Enter the one-time code or password to connect."
+        }
+        return true
+    }
+
+    LaunchedEffect(pendingPairingLink) {
+        val raw = pendingPairingLink ?: return@LaunchedEffect
+        applyPairingLink(raw)
+        onPairingLinkConsumed()
+    }
 
     fun useSaved(device: SavedDevice) {
         routeName = device.route.name
@@ -223,7 +271,7 @@ fun ConnectScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Connect",
                     style = MaterialTheme.typography.headlineMedium,
@@ -235,6 +283,23 @@ fun ConnectScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)?.coerceToText(context)?.toString()
+                        applyPairingLink(text)
+                    },
+                ) {
+                    Text("Paste pairing link")
+                }
+                pairingNotice?.let { notice ->
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
 

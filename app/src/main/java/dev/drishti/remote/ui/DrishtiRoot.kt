@@ -66,6 +66,8 @@ fun DrishtiRoot(
     sessionViewModel: SessionViewModel,
     openUpdatesRequest: Boolean = false,
     onUpdatesRequestHandled: () -> Unit = {},
+    pendingPairingLink: String? = null,
+    onPairingLinkHandled: () -> Unit = {},
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
@@ -97,6 +99,11 @@ fun DrishtiRoot(
         if (openUpdatesRequest) {
             selectedName = DrishtiDestination.Settings.name
             onUpdatesRequestHandled()
+        }
+    }
+    LaunchedEffect(pendingPairingLink) {
+        if (pendingPairingLink != null) {
+            selectedName = DrishtiDestination.Connect.name
         }
     }
 
@@ -134,6 +141,8 @@ fun DrishtiRoot(
                             onOpenConnect = { select(DrishtiDestination.Connect) },
                             settingsViewModel = settingsViewModel,
                             sessionViewModel = sessionViewModel,
+                            pendingPairingLink = pendingPairingLink,
+                            onPairingLinkHandled = onPairingLinkHandled,
                         )
                     }
                 } else {
@@ -159,6 +168,8 @@ fun DrishtiRoot(
                                 onOpenConnect = { select(DrishtiDestination.Connect) },
                                 settingsViewModel = settingsViewModel,
                                 sessionViewModel = sessionViewModel,
+                                pendingPairingLink = pendingPairingLink,
+                                onPairingLinkHandled = onPairingLinkHandled,
                             )
                         }
                     }
@@ -273,6 +284,8 @@ private fun DestinationContent(
     onOpenConnect: () -> Unit,
     settingsViewModel: SettingsViewModel,
     sessionViewModel: SessionViewModel,
+    pendingPairingLink: String? = null,
+    onPairingLinkHandled: () -> Unit = {},
 ) {
     when (destination) {
         DrishtiDestination.Home -> HomeScreen(modifier = modifier, onOpenConnect = onOpenConnect)
@@ -285,6 +298,8 @@ private fun DestinationContent(
             sessionViewModel = sessionViewModel,
             settingsViewModel = settingsViewModel,
             modifier = modifier,
+            pendingPairingLink = pendingPairingLink,
+            onPairingLinkConsumed = onPairingLinkHandled,
         )
 
         DrishtiDestination.Sessions -> SessionsScreen(
