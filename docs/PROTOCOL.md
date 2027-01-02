@@ -81,14 +81,21 @@ with the legacy single-socket `DRP1` path.
   peer's `abort` echo before falling back (preserving any non-P2P frames consumed during
   negotiation via replay). Legacy version 1 peers use 13-byte `DRP1` probes and plain commits over
   a single IPv4-preferred socket.
+- **Post-SRP token re-keying:** when the controller sends `supportsP2PRekey: true` in SRP `hello`
+  and the session runs over a UDP/failover transport, the host replies `p2pRekey: true` in `ok` and
+  both peers rotate the 64-bit `DRU1` session token to the big-endian `long` from
+  `HKDF-SHA256(ikm=K, salt=32 zero bytes, info="drishti/p2p-token/v1" || uint64_be(oldToken), len=8)`.
+  Pre-rekey `DATA`/`ACK`/`KEEP_ALIVE` packets remain accepted until the first packet bearing the
+  new token arrives (which clears `previousSessionToken`); `bye` is rejected on the deprecated
+  pre-SRP token. Legacy peers without `supportsP2PRekey`/`p2pRekey` keep the initial token.
 - `DRU1` reliable UDP datagrams (<= 1200 bytes): 16-byte header (`DRU1`, type `1` data / `2` ack /
   `3` bye / `4` keepalive, flags bit 0 = binary, 2 reserved, 64-bit BE session token). Data
 - `DRF1` mid-session failover wrapper (when both peers offer version 3 `failover:true`): each
   session text/binary frame is sent as a binary frame on the underlying transport with a 14-byte
   header: magic `DRF1`, type (1 text, 2 binary, 3 ack), reserved 0, 8-byte big-endian sequence,
   then payload. ACKs carry the next expected sequence with no payload; receivers deliver in
-  order, drop duplicates (re-acking current state), buffer at most 512 frames/64 MiB out of order,
-  and send cumulative ACKs. Senders retain unacknowledged frames (up to 512 frames/64 MiB) and on
+  order, drop duplicates (re-acking current state), buffer at most 512 frames/16 MiB out of order,
+  and send cumulative ACKs. Senders retain unacknowledged frames (up to 512 frames/16 MiB) and on
   ~4 s without ACK progress, a send failure, or unexpected UDP close switch to the retained relay,
   silently abort the UDP socket without sending `bye` (`UdpTransport.abort()`), and replay from
   the last cumulative ACK. A received graceful UDP `bye` also triggers relay failover while the
@@ -121,12 +128,18 @@ uppercase) or unattended password as typed (`auth: "password"`). Group: RFC 3526
 (group 14), g = 2, SHA-256, PAD = 256-byte big-endian unsigned.
 
 1. Controller -> host (text):
-   `{"t":"hello","v":1,"auth":"code"|"password","name":"<trimmed, max 64, default Controller>","viewOnly":false}`
-2. Host -> controller (text): `{"t":"challenge","salt":"<b64 16B>","b":"<b64 256B>"}` or
-   `{"t":"error","code":"...","message":"..."}`.
+   `{"t":"hello","v":1,"auth":"code"|"password","name":"<trimmed, max 64, default Controller>","viewOnly":false,"supportsAdpcmAudio":true,"supportsP2PRekey":true,"supportedKdfs":["pbkdf2-sha256-v1","sha256-v1"]}`
+2. Host -> controller (text):
+   `{"t":"challenge","salt":"<b64 16B>","b":"<b64 256B>","kdf":"pbkdf2-sha256-v1"?,"kdfIterations":210000?}`
+   or `{"t":"error","code":"...","message":"..."}`. Unattended passwords use `pbkdf2-sha256-v1`
+   (omitted for legacy `sha256-v1` verifiers and rotating one-time codes); legacy clients that do
+   not advertise `pbkdf2-sha256-v1` receive `version_unsupported`.
 3. Controller -> host (text): `{"t":"proof","a":"<b64 256B>","m1":"<b64 32B>"}`.
-   Host replies `{"t":"error","code":"auth_failed",...}` and closes on failure.
-4. Host -> controller (text): `{"t":"ok","m2":"<b64 32B>"}`. Verify M2 before proceeding.
+   Host replies `{"t":"error","code":"auth_failed",...}` and closes on failure (with per-peer
+   lockout after repeated failures and OTP rotation after 5 consecutive failed `code` attempts).
+4. Host -> controller (text): `{"t":"ok","m2":"<b64 32B>","p2pRekey":true?}`. Verify M2 before
+   proceeding. When `p2pRekey` is `true` on a UDP/failover transport, both sides rotate the `DRU1`
+   session token using `K`.
 5. Both sides switch to AES-256-GCM session packets. Controller waits up to 90 s for the first
    encrypted control message:
    - `accepted {viewOnly}` -> success; negotiated view-only = `accepted.viewOnly`.
@@ -136,7 +149,9 @@ SRP formulas (all hashes SHA-256, `|` = concatenation):
 
 ```
 k  = H(N | PAD(g))
-x  = H(salt | H(I | ":" | P))
+x  = H(salt | H(I | ":" | P))                                        (sha256-v1)
+x  = PBKDF2-HMAC-SHA256(ascii(hex_lower(H(I | ":" | P))), salt,
+                        iterations, 32)                              (pbkdf2-sha256-v1)
 v  = g^x mod N
 A  = g^a mod N                         a = random 32-byte scalar > 1
 B  = (k*v + g^b) mod N                 b = random 32-byte scalar > 1
@@ -148,6 +163,16 @@ M2 = H(PAD(A) | M1 | K)
 c2h = HKDF-SHA256(ikm=K, salt=32 zero bytes, info="drishti/c2h/v1", len=32)
 h2c = HKDF-SHA256(ikm=K, salt=32 zero bytes, info="drishti/h2c/v1", len=32)
 ```
+
+PBKDF2 defaults to `210,000` iterations (`10,000..1,000,000` allowed). Stored unattended
+verifiers use `pbkdf2-sha256-v1:<iterations>:<base64>` (legacy unprefixed Base64 parses as
+`sha256-v1`); Android additionally encrypts the stored verifier at rest with an Android Keystore
+AES-256-GCM key (`ks1:` prefix).
+
+Scheme-less relay URLs default to `wss://` for public hostnames/IPs and `ws://` for loopback,
+`.local`, and private/link-local LAN addresses (`127.*`, `10.*`, `172.16-31.*`, `192.168.*`,
+`169.254.*`, `::1`, `fc00::/7`, `fe80::/10`). Explicit `ws://`, `wss://`, `http://`, and
+`https://` remain supported.
 
 Handshake timeout 20 s; approval timeout 90 s (host UI shows 60 s). Error codes and user-facing
 messages live in `HandshakeErrors`.
