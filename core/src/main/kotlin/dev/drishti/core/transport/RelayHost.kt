@@ -60,7 +60,7 @@ class RelayHostConnection private constructor(
         fun buildHostUrl(relayUrl: String): String {
             val trimmed = relayUrl.trim()
             require(trimmed.isNotEmpty()) { "Relay URL is required." }
-            val withScheme = if (trimmed.contains("://")) trimmed else "ws://$trimmed"
+            val withScheme = if (trimmed.contains("://")) trimmed else "${defaultRelayScheme(trimmed)}://$trimmed"
             val uri = try {
                 URI(withScheme)
             } catch (e: Exception) {

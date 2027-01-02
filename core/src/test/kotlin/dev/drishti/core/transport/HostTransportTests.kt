@@ -19,6 +19,10 @@ class HostTransportTests {
         assertEquals("ws://relay.example.com:47800/ws/host", buildHostUrl("ws://relay.example.com:47800"))
         assertEquals("wss://relay.example.com/ws/host", buildHostUrl("https://relay.example.com/ws/control"))
         assertEquals("ws://host:47800/ws/host", buildHostUrl("http://host:47800/ws/host"))
+        assertEquals("wss://relay.example.com:47800/ws/host", buildHostUrl("relay.example.com:47800"))
+        assertEquals("ws://192.168.1.5:47800/ws/host", buildHostUrl("192.168.1.5:47800"))
+        assertEquals("ws://127.0.0.1:47800/ws/host", buildHostUrl("127.0.0.1:47800"))
+        assertEquals("ws://[::1]:47800/ws/host", buildHostUrl("[::1]:47800"))
         assertEquals("ws://relay.example.com/ws/host?x=1", buildHostUrl("ws://relay.example.com?x=1"))
         assertFailsWith<IllegalArgumentException> { buildHostUrl("ftp://host") }
         assertFailsWith<IllegalArgumentException> { buildHostUrl("   ") }

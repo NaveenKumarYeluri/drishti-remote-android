@@ -367,8 +367,20 @@ class RelaySessionUrlTests {
             RelaySession.buildControlUrl("ws://host/ws/control/"),
         )
         assertEquals(
-            "ws://relay.example.com:47800/ws/control",
+            "wss://relay.example.com:47800/ws/control",
             RelaySession.buildControlUrl("relay.example.com:47800"),
+        )
+        assertEquals(
+            "ws://192.168.1.5:47800/ws/control",
+            RelaySession.buildControlUrl("192.168.1.5:47800"),
+        )
+        assertEquals(
+            "ws://localhost:47800/ws/control",
+            RelaySession.buildControlUrl("localhost:47800"),
+        )
+        assertEquals(
+            "ws://relay.local:47800/ws/control",
+            RelaySession.buildControlUrl("relay.local:47800"),
         )
         assertEquals(
             "ws://host/ws/control?x=1",

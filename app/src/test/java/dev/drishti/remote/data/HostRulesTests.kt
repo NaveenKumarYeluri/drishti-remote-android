@@ -33,6 +33,8 @@ class HostRulesTests {
 
         assertEquals("", HostRules.normalizeRelayUrl(" "))
         assertEquals("wss://relay.example.com", HostRules.normalizeRelayUrl("https://relay.example.com/ws/host"))
+        assertEquals("wss://relay.example.com:47800", HostRules.normalizeRelayUrl("relay.example.com:47800"))
+        assertEquals("ws://192.168.1.5:47800", HostRules.normalizeRelayUrl("192.168.1.5:47800"))
         assertEquals("ws://192.168.1.5:47800", HostRules.normalizeRelayUrl("ws://192.168.1.5:47800/ws/control"))
         assertNull(HostRules.normalizeRelayUrl("ftp://relay.example.com"))
         assertNotNull(HostRules.relayUrlError("not a url"))
