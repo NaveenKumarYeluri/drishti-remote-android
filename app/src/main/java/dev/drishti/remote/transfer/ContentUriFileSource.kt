@@ -51,10 +51,32 @@ class ContentUriFileSource(
                     }
                 }
                 val target = File(directory, "upload-${System.nanoTime()}.tmp")
-                openRaw().use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                try {
+                    openRaw().use { input ->
+                        FileOutputStream(target).use { output ->
+                            val buffer = ByteArray(dev.drishti.core.protocol.FileTransferRules.CHUNK_SIZE)
+                            var copied = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                copied += read
+                                if (copied > dev.drishti.core.protocol.FileTransferRules.MAX_FILE_SIZE) {
+                                    throw IOException("Selected file exceeds the 2 GB limit.")
+                                }
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                    target
+                } catch (e: Exception) {
+                    try {
+                        target.delete()
+                    } catch (_: Exception) {
+                        // Best effort cleanup.
+                    }
+                    throw e
                 }
-                target
             } catch (_: Exception) {
                 null
             }

@@ -317,8 +317,8 @@ class SessionViewModel(
         if (connectJob?.isActive == true || active != null) {
             return
         }
-        val suppliedSecret = newSecret?.trim().orEmpty()
-        val attempt = if (suppliedSecret.isEmpty()) {
+        val suppliedSecret = newSecret.orEmpty()
+        val attempt = if (suppliedSecret.isBlank()) {
             request
         } else {
             val normalized = if (request.authMode == ControlTypes.AUTH_CODE) {
@@ -1266,10 +1266,19 @@ class SessionViewModel(
             return null
         }
         return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(frame.data, 0, frame.data.size, bounds)
+            val actualWidth = bounds.outWidth
+            val actualHeight = bounds.outHeight
+            if (actualWidth <= 0 || actualHeight <= 0 ||
+                actualWidth > MAX_RAW_JPEG_DIMENSION || actualHeight > MAX_RAW_JPEG_DIMENSION
+            ) {
+                return null
+            }
             val options = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
                 var sample = 1
-                val longest = maxOf(frame.width, frame.height)
+                val longest = maxOf(actualWidth, actualHeight)
                 if (longest > MAX_DECODE_DIMENSION) {
                     while (longest / sample > MAX_DECODE_DIMENSION) {
                         sample *= 2
@@ -1526,6 +1535,7 @@ class SessionViewModel(
 
         private const val STATS_TICK_MS = 500L
         private const val MAX_DECODE_DIMENSION = 2560
+        private const val MAX_RAW_JPEG_DIMENSION = 16_384
         private const val MAX_CLIPBOARD_CHARS = 1024 * 1024
         private const val PREPARING_NOTICE_THRESHOLD_BYTES = 8L * 1024 * 1024
 

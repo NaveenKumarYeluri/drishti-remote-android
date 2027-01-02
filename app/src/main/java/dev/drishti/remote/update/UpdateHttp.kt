@@ -10,6 +10,7 @@ object UpdateHttp {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            .followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .build()
     }

@@ -82,7 +82,7 @@ object AndroidReceiveTargets {
                 }
                 offset = 0L
             }
-            return ResumableAndroidTarget(appContext, partial, safeName, offset)
+            return ResumableAndroidTarget(appContext, partial, safeName, offset, key)
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             createMediaStoreTarget(appContext, safeName)
@@ -247,6 +247,7 @@ object AndroidReceiveTargets {
         private val partial: File,
         private val offeredName: String,
         override val resumeOffset: Long,
+        private val expectedResumeKey: String,
     ) : FileTransferTarget {
         override val fileName: String = offeredName
         private var stream: FileOutputStream? = null
@@ -290,6 +291,25 @@ object AndroidReceiveTargets {
                 partial.length()
             } catch (_: Exception) {
                 throw IOException("Could not read the partial transfer file.")
+            }
+            val actualHash = try {
+                FileInputStream(partial).use { input ->
+                    FileTransferRules.computeResumeKey(input)
+                }
+            } catch (_: Exception) {
+                throw IOException("Could not verify the partial transfer file.")
+            }
+            if (!actualHash.equals(expectedResumeKey, ignoreCase = true)) {
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // Best effort cleanup of a corrupted partial.
+                }
+                finished = true
+                throw IOException("The received file failed integrity verification.")
+            }
+            if (isCanceled()) {
+                throw FileTransferCanceledException()
             }
             val finalTarget = createFinalTarget(context, offeredName)
                 ?: throw IOException("Could not create the download.")
