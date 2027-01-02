@@ -141,13 +141,18 @@ object HostHandshake {
                 return HostHandshakeResult.fail(HandshakeErrors.CONNECTIONS_DISABLED)
                     .copy(controllerName = hello.controllerName)
             }
-            transport.sendText(
-                buildJsonObject {
-                    put("t", "challenge")
-                    put("salt", Base64.getEncoder().encodeToString(srp.salt))
-                    put("b", Base64.getEncoder().encodeToString(srp.B))
-                }.toString(),
-            )
+            try {
+                transport.sendText(
+                    buildJsonObject {
+                        put("t", "challenge")
+                        put("salt", Base64.getEncoder().encodeToString(srp.salt))
+                        put("b", Base64.getEncoder().encodeToString(srp.B))
+                    }.toString(),
+                )
+            } catch (_: IOException) {
+                return HostHandshakeResult.fail(HandshakeErrors.CONNECTION_CLOSED)
+                    .copy(controllerName = hello.controllerName)
+            }
 
             val proof = try {
                 withTimeout(handshakeTimeoutMs) { readProof(transport) }
@@ -158,15 +163,21 @@ object HostHandshake {
             }
             if (proof == null || !srp.verifyClientProof(proof.a, proof.m1)) {
                 sendWireError(transport, HandshakeErrors.AUTH_FAILED, "Authentication failed.")
-                return HostHandshakeResult.fail(HandshakeErrors.AUTH_FAILED).copy(controllerName = hello.controllerName)
+                return HostHandshakeResult.fail(HandshakeErrors.AUTH_FAILED)
+                    .copy(controllerName = hello.controllerName, authMode = hello.authMode)
             }
 
-            transport.sendText(
-                buildJsonObject {
-                    put("t", "ok")
-                    put("m2", Base64.getEncoder().encodeToString(srp.hostEvidence))
-                }.toString(),
-            )
+            try {
+                transport.sendText(
+                    buildJsonObject {
+                        put("t", "ok")
+                        put("m2", Base64.getEncoder().encodeToString(srp.hostEvidence))
+                    }.toString(),
+                )
+            } catch (_: IOException) {
+                return HostHandshakeResult.fail(HandshakeErrors.CONNECTION_CLOSED)
+                    .copy(controllerName = hello.controllerName)
+            }
             val (c2h, h2c) = Srp.deriveSessionKeys(srp.sessionKey)
             val hostChannel = SecureChannel(h2c, c2h)
             val active = SecureSession(transport, hostChannel)
@@ -208,6 +219,10 @@ object HostHandshake {
                     .copy(controllerName = hello.controllerName)
             }
             handedOff = true
+            (transport as? dev.drishti.core.transport.TcpTransport)?.let { tcp ->
+                tcp.setReadTimeout(0)
+                tcp.setMaxReceiveFrameBytes(dev.drishti.core.transport.TcpTransport.MAX_FRAME_BYTES)
+            }
             return HostHandshakeResult(
                 success = true,
                 session = active,

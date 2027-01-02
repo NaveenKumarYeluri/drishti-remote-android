@@ -29,22 +29,24 @@ data class VideoFramePacket(
         const val HEADER_SIZE = 29 // 4+4+4+4+1+4+8
         const val MAX_DIMENSION = 32768
 
-        fun tryDecode(payload: ByteArray): VideoFramePacket? {
-            if (payload.size < HEADER_SIZE) {
+        fun tryDecode(payload: ByteArray): VideoFramePacket? = tryDecode(payload, 0)
+
+        internal fun tryDecode(payload: ByteArray, offset: Int): VideoFramePacket? {
+            if (payload.size - offset < HEADER_SIZE) {
                 return null
             }
-            val buffer = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
-            val width = buffer.getInt(0)
-            val height = buffer.getInt(4)
+            val buffer = ByteBuffer.wrap(payload, offset, payload.size - offset).order(ByteOrder.LITTLE_ENDIAN)
+            val width = buffer.getInt(offset)
+            val height = buffer.getInt(offset + 4)
             if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
                 return null
             }
-            val x = buffer.getInt(8)
-            val y = buffer.getInt(12)
-            val format = payload[16].toInt() and 0xFF
-            val frameId = buffer.getInt(17)
-            val timestampMs = buffer.getLong(21)
-            val data = payload.copyOfRange(HEADER_SIZE, payload.size)
+            val x = buffer.getInt(offset + 8)
+            val y = buffer.getInt(offset + 12)
+            val format = payload[offset + 16].toInt() and 0xFF
+            val frameId = buffer.getInt(offset + 17)
+            val timestampMs = buffer.getLong(offset + 21)
+            val data = payload.copyOfRange(offset + HEADER_SIZE, payload.size)
             return VideoFramePacket(
                 width = width,
                 height = height,
@@ -86,23 +88,25 @@ data class FileChunkPacket(
     companion object {
         const val HEADER_SIZE = 24 // 16-byte .NET GUID + 8-byte offset
 
-        fun tryDecode(payload: ByteArray): FileChunkPacket? {
-            if (payload.size < HEADER_SIZE) {
+        fun tryDecode(payload: ByteArray): FileChunkPacket? = tryDecode(payload, 0)
+
+        internal fun tryDecode(payload: ByteArray, offset: Int): FileChunkPacket? {
+            if (payload.size - offset < HEADER_SIZE) {
                 return null
             }
-            val transferId = UuidWire.fromDotNetBytes(payload, 0)
+            val transferId = UuidWire.fromDotNetBytes(payload, offset)
             if (transferId.mostSignificantBits == 0L && transferId.leastSignificantBits == 0L) {
                 return null
             }
-            val offset = ByteBuffer.wrap(payload, 16, 8).order(ByteOrder.LITTLE_ENDIAN).getLong()
-            if (offset < 0) {
+            val chunkOffset = ByteBuffer.wrap(payload, offset + 16, 8).order(ByteOrder.LITTLE_ENDIAN).getLong()
+            if (chunkOffset < 0) {
                 return null
             }
-            val data = payload.copyOfRange(HEADER_SIZE, payload.size)
+            val data = payload.copyOfRange(offset + HEADER_SIZE, payload.size)
             if (data.isEmpty() || data.size > FileTransferRules.CHUNK_SIZE) {
                 return null
             }
-            return FileChunkPacket(transferId, offset, data)
+            return FileChunkPacket(transferId, chunkOffset, data)
         }
     }
 
@@ -169,18 +173,27 @@ object SessionPacketCodec {
             return null
         }
         val kind = plaintext[0].toInt() and 0xFF
-        val payload = plaintext.copyOfRange(1, plaintext.size)
+        val payloadLength = plaintext.size - 1
         return when (kind) {
-            PacketKind.Control.code -> ControlMessageCodec.deserialize(payload)?.let { SessionPacket.Control(it) }
-            PacketKind.Clipboard.code -> SessionPacket.ClipboardText(String(payload, Charsets.UTF_8))
-            PacketKind.ClipboardImage.code ->
+            PacketKind.Control.code ->
+                ControlMessageCodec.deserialize(String(plaintext, 1, payloadLength, Charsets.UTF_8))
+                    ?.let { SessionPacket.Control(it) }
+            PacketKind.Clipboard.code ->
+                SessionPacket.ClipboardText(String(plaintext, 1, payloadLength, Charsets.UTF_8))
+            PacketKind.ClipboardImage.code -> {
+                val payload = plaintext.copyOfRange(1, plaintext.size)
                 if (ClipboardRules.isValidImage(payload)) SessionPacket.ClipboardImage(payload) else null
-            PacketKind.VideoFrame.code -> VideoFramePacket.tryDecode(payload)?.let { SessionPacket.Video(it) }
-            PacketKind.FileChunk.code -> FileChunkPacket.tryDecode(payload)?.let { SessionPacket.FileChunk(it) }
-            PacketKind.Audio.code ->
+            }
+            PacketKind.VideoFrame.code -> VideoFramePacket.tryDecode(plaintext, 1)?.let { SessionPacket.Video(it) }
+            PacketKind.FileChunk.code -> FileChunkPacket.tryDecode(plaintext, 1)?.let { SessionPacket.FileChunk(it) }
+            PacketKind.Audio.code -> {
+                val payload = plaintext.copyOfRange(1, plaintext.size)
                 if (AudioRules.isValidChunk(payload)) SessionPacket.Audio(payload) else null
-            PacketKind.AudioAdpcm.code ->
+            }
+            PacketKind.AudioAdpcm.code -> {
+                val payload = plaintext.copyOfRange(1, plaintext.size)
                 if (AudioAdpcmCodec.isValidEncodedChunk(payload)) SessionPacket.AudioAdpcm(payload) else null
+            }
             else -> null
         }
     }

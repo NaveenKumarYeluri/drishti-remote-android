@@ -83,17 +83,29 @@ class SecureSession internal constructor(
      * [SecureChannelException] if a frame fails authentication.
      */
     suspend fun receive(): SessionPacket? {
+        var unexpectedTextFrames = 0
         while (true) {
             val frame = transport.receive() ?: return null
             when (frame) {
-                is TransportFrame.Text -> continue // No plaintext is accepted after the handshake.
+                is TransportFrame.Text -> {
+                    unexpectedTextFrames += 1
+                    if (unexpectedTextFrames > MAX_POST_HANDSHAKE_TEXT_FRAMES) {
+                        throw SecureChannelException("Too many unexpected plaintext frames after handshake.")
+                    }
+                    continue // No plaintext is accepted after the handshake.
+                }
                 is TransportFrame.Binary -> {
+                    unexpectedTextFrames = 0
                     val plaintext = channel.open(frame.data)
                     val packet = SessionPacketCodec.decode(plaintext) ?: continue
                     return packet
                 }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_POST_HANDSHAKE_TEXT_FRAMES = 16
     }
 
     /** Best-effort graceful close: sends an encrypted disconnect notice, then closes the transport. */

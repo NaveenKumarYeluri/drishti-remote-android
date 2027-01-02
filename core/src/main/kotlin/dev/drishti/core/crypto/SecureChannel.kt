@@ -1,7 +1,5 @@
 package dev.drishti.core.crypto
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.GeneralSecurityException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -33,15 +31,25 @@ class SecureChannel(sendKey: ByteArray, receiveKey: ByteArray) : AutoCloseable {
 
     private val sendKeyBytes: ByteArray = sendKey.copyOf()
     private val receiveKeyBytes: ByteArray = receiveKey.copyOf()
+    private val sendKeySpec: SecretKeySpec
+    private val receiveKeySpec: SecretKeySpec
+    private val sealCipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val openCipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val sendNonce = ByteArray(NONCE_SIZE)
+    private val receiveNonce = ByteArray(NONCE_SIZE)
     private val sealLock = Any()
     private val openLock = Any()
     private var sent: ULong = 0uL
     private var received: ULong = 0uL
+
+    @Volatile
     private var closed = false
 
     init {
         require(sendKey.size == KEY_SIZE) { "Send key must be $KEY_SIZE bytes." }
         require(receiveKey.size == KEY_SIZE) { "Receive key must be $KEY_SIZE bytes." }
+        sendKeySpec = SecretKeySpec(sendKeyBytes, "AES")
+        receiveKeySpec = SecretKeySpec(receiveKeyBytes, "AES")
     }
 
     val sendCounter: ULong
@@ -56,16 +64,15 @@ class SecureChannel(sendKey: ByteArray, receiveKey: ByteArray) : AutoCloseable {
         synchronized(sealLock) {
             check(!closed) { "Secure channel is closed." }
             check(sent != ULong.MAX_VALUE) { "Secure channel nonce space exhausted." }
-            val nonce = buildNonce(sent)
+            writeNonce(sendNonce, sent)
             val output = try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(
+                sealCipher.init(
                     Cipher.ENCRYPT_MODE,
-                    SecretKeySpec(sendKeyBytes, "AES"),
-                    GCMParameterSpec(TAG_BITS, nonce),
+                    sendKeySpec,
+                    GCMParameterSpec(TAG_BITS, sendNonce),
                 )
                 // SunJCE returns ciphertext || tag for GCM; do not append the tag again.
-                cipher.doFinal(plaintext)
+                sealCipher.doFinal(plaintext)
             } catch (e: GeneralSecurityException) {
                 throw SecureChannelException("Failed to encrypt frame.", e)
             }
@@ -81,15 +88,14 @@ class SecureChannel(sendKey: ByteArray, receiveKey: ByteArray) : AutoCloseable {
         synchronized(openLock) {
             check(!closed) { "Secure channel is closed." }
             check(received != ULong.MAX_VALUE) { "Secure channel nonce space exhausted." }
-            val nonce = buildNonce(received)
+            writeNonce(receiveNonce, received)
             val plaintext = try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(
+                openCipher.init(
                     Cipher.DECRYPT_MODE,
-                    SecretKeySpec(receiveKeyBytes, "AES"),
-                    GCMParameterSpec(TAG_BITS, nonce),
+                    receiveKeySpec,
+                    GCMParameterSpec(TAG_BITS, receiveNonce),
                 )
-                cipher.doFinal(sealedData)
+                openCipher.doFinal(sealedData)
             } catch (e: GeneralSecurityException) {
                 throw SecureChannelException(
                     "Encrypted frame failed authentication or was replayed/out of order.",
@@ -103,13 +109,25 @@ class SecureChannel(sendKey: ByteArray, receiveKey: ByteArray) : AutoCloseable {
 
     override fun close() {
         synchronized(sealLock) {
-            closed = true
+            synchronized(openLock) {
+                closed = true
+                sendKeyBytes.fill(0)
+                receiveKeyBytes.fill(0)
+                sendNonce.fill(0)
+                receiveNonce.fill(0)
+            }
         }
     }
 
-    private fun buildNonce(counter: ULong): ByteArray {
-        val nonce = ByteArray(NONCE_SIZE)
-        ByteBuffer.wrap(nonce, 4, 8).order(ByteOrder.BIG_ENDIAN).putLong(counter.toLong())
-        return nonce
+    private fun writeNonce(dest: ByteArray, counter: ULong) {
+        val value = counter.toLong()
+        dest[4] = (value ushr 56).toByte()
+        dest[5] = (value ushr 48).toByte()
+        dest[6] = (value ushr 40).toByte()
+        dest[7] = (value ushr 32).toByte()
+        dest[8] = (value ushr 24).toByte()
+        dest[9] = (value ushr 16).toByte()
+        dest[10] = (value ushr 8).toByte()
+        dest[11] = value.toByte()
     }
 }
