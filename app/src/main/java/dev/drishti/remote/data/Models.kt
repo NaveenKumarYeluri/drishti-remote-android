@@ -15,6 +15,21 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+/** Accent color preset used when Android dynamic color is unavailable or turned off. */
+enum class AccentColor(val label: String) {
+    Indigo("Indigo"),
+    Blue("Blue"),
+    Teal("Teal"),
+    Emerald("Emerald"),
+    Rose("Rose"),
+    Amber("Amber");
+
+    companion object {
+        fun fromName(value: String?): AccentColor =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: Indigo
+    }
+}
+
 /** How a connection reaches the host. */
 @Serializable
 enum class ConnectionRoute(val label: String) {
@@ -289,6 +304,7 @@ data class UpdatePreferences(
 data class AppSettings(
     val controllerName: String = DEFAULT_CONTROLLER_NAME,
     val theme: ThemeMode = ThemeMode.System,
+    val accentColor: AccentColor = AccentColor.Indigo,
     val dynamicColor: Boolean = true,
     val stream: StreamDefaults = StreamDefaults(),
     /** Opt-in: keep the phone and host text clipboards in sync during sessions. */

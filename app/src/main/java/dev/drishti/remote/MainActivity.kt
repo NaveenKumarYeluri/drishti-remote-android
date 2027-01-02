@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
             DrishtiTheme(
                 themeMode = settings.theme,
                 dynamicColor = settings.dynamicColor,
+                accentColor = settings.accentColor,
             ) {
                 DrishtiRoot(
                     settingsViewModel = settingsViewModel,

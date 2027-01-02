@@ -57,6 +57,7 @@ import dev.drishti.core.transport.ProxyRules
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SessionFormat
+import dev.drishti.remote.data.AccentColor
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
@@ -198,6 +199,28 @@ fun SettingsScreen(
                     onCheckedChange = viewModel::setDynamicColor,
                     enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                 )
+                Text(
+                    text = "Accent color",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Used when Dynamic color is off or on Android 11 and older.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AccentColor.entries.forEach { accent ->
+                        FilterChip(
+                            selected = settings.accentColor == accent,
+                            onClick = { viewModel.setAccentColor(accent) },
+                            label = { Text(accent.label) },
+                        )
+                    }
+                }
             }
         }
 
