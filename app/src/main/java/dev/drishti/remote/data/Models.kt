@@ -1,5 +1,6 @@
 package dev.drishti.remote.data
 
+import dev.drishti.core.localization.AppStrings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -14,8 +15,6 @@ enum class ThemeMode(val label: String) {
             entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: System
     }
 }
-
-import dev.drishti.core.localization.AppStrings
 
 /** Display language selection stored in settings. */
 enum class AppLanguage(val label: String, val code: String) {
