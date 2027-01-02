@@ -18,6 +18,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -117,7 +118,21 @@ object HostHandshake {
 
             val requiresApproval = !isPassword
             val verifier = if (isPassword) {
-                unattendedVerifier!!
+                val configured = unattendedVerifier!!
+                if (configured.kdf == Srp.KDF_PBKDF2_SHA256_V1 &&
+                    Srp.KDF_PBKDF2_SHA256_V1 !in hello.supportedKdfs
+                ) {
+                    sendWireError(
+                        transport,
+                        HandshakeErrors.VERSION_UNSUPPORTED,
+                        "Please update your client to connect with this host's unattended password.",
+                    )
+                    return HostHandshakeResult.fail(
+                        HandshakeErrors.VERSION_UNSUPPORTED,
+                        "Please update your client to connect with this host's unattended password.",
+                    ).copy(controllerName = hello.controllerName, authMode = hello.authMode)
+                }
+                configured
             } else {
                 if (normalizedCode.isEmpty()) {
                     sendWireError(
@@ -147,6 +162,10 @@ object HostHandshake {
                         put("t", "challenge")
                         put("salt", Base64.getEncoder().encodeToString(srp.salt))
                         put("b", Base64.getEncoder().encodeToString(srp.B))
+                        if (verifier.kdf == Srp.KDF_PBKDF2_SHA256_V1) {
+                            put("kdf", verifier.kdf)
+                            put("kdfIterations", verifier.kdfIterations)
+                        }
                     }.toString(),
                 )
             } catch (_: IOException) {
@@ -247,6 +266,7 @@ object HostHandshake {
         val controllerName: String,
         val viewOnly: Boolean,
         val supportsAdpcmAudio: Boolean,
+        val supportedKdfs: Set<String>,
     )
 
     private data class Proof(val a: ByteArray, val m1: ByteArray)
@@ -275,6 +295,7 @@ object HostHandshake {
         val controllerName = sanitizeName(string(obj, "name"))
         val viewOnly = boolean(obj, "viewOnly") ?: false
         val supportsAdpcmAudio = boolean(obj, "supportsAdpcmAudio") ?: false
+        val supportedKdfs = stringArray(obj, "supportedKdfs")
         return HelloResult.Success(
             Hello(
                 version = version,
@@ -282,6 +303,7 @@ object HostHandshake {
                 controllerName = controllerName,
                 viewOnly = viewOnly,
                 supportsAdpcmAudio = supportsAdpcmAudio,
+                supportedKdfs = supportedKdfs,
             ),
         )
     }
@@ -338,6 +360,18 @@ object HostHandshake {
     private fun boolean(obj: JsonObject, key: String): Boolean? {
         val element = obj[key] as? JsonPrimitive ?: return null
         return element.booleanOrNull
+    }
+
+    private fun stringArray(obj: JsonObject, key: String): Set<String> {
+        val array = obj[key] as? JsonArray ?: return emptySet()
+        val result = HashSet<String>()
+        for (item in array) {
+            val primitive = item as? JsonPrimitive ?: continue
+            if (primitive.isString && primitive.content.isNotBlank()) {
+                result.add(primitive.content)
+            }
+        }
+        return result
     }
 
     private fun tryFromBase64(value: String?): ByteArray? {

@@ -4,10 +4,17 @@ import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-/** A stored SRP verifier (salt + v = g^x mod N). No plaintext password is retained. */
-class SrpVerifier(val salt: ByteArray, val verifier: ByteArray)
+/** A stored SRP verifier (salt + v = g^x mod N + KDF metadata). No plaintext password is retained. */
+class SrpVerifier(
+    val salt: ByteArray,
+    val verifier: ByteArray,
+    val kdf: String = Srp.KDF_SHA256_V1,
+    val kdfIterations: Int = 0,
+)
 
 /**
  * SRP-6a over the RFC 3526 2048-bit MODP group (group 14) with SHA-256.
@@ -21,6 +28,13 @@ object Srp {
     const val SALT_SIZE = 16
     const val KEY_SIZE = 32
     const val PUBLIC_KEY_SIZE = 256
+    const val KDF_SHA256_V1 = "sha256-v1"
+    const val KDF_PBKDF2_SHA256_V1 = "pbkdf2-sha256-v1"
+    const val DEFAULT_PBKDF2_ITERATIONS = 210_000
+    const val MIN_PBKDF2_ITERATIONS = 10_000
+    const val MAX_PBKDF2_ITERATIONS = 1_000_000
+
+    val SUPPORTED_KDFS: List<String> = listOf(KDF_PBKDF2_SHA256_V1, KDF_SHA256_V1)
 
     // RFC 3526, 2048-bit MODP Group (group 14).
     private const val PRIME_HEX =
@@ -50,15 +64,23 @@ object Srp {
     /** k = H(N | PAD(g)) as an integer. */
     val kMultiplier: BigInteger = BigInteger(1, kMultiplierBytes)
 
-    /** Creates a verifier for a secret. For unattended access, persist only the returned salt + verifier. */
-    fun createVerifier(identity: String, secret: String, salt: ByteArray? = null): SrpVerifier {
+    /** Creates a verifier for a secret. For unattended access, prefer [KDF_PBKDF2_SHA256_V1] and persist only salt + verifier + KDF metadata. */
+    fun createVerifier(
+        identity: String,
+        secret: String,
+        salt: ByteArray? = null,
+        kdf: String = KDF_SHA256_V1,
+        kdfIterations: Int = 0,
+    ): SrpVerifier {
         require(identity.isNotEmpty()) { "Identity must not be empty." }
         require(secret.isNotEmpty()) { "Secret must not be empty." }
+        val normalizedKdf = normalizeKdf(kdf)
+        val iterations = resolveKdfIterations(normalizedKdf, kdfIterations)
         val saltBytes = salt ?: randomBytes(SALT_SIZE)
         require(saltBytes.size >= 8) { "Salt must be at least 8 bytes." }
-        val x = computeX(identity, secret, saltBytes)
+        val x = computeX(identity, secret, saltBytes, normalizedKdf, iterations)
         val v = G.modPow(x, N)
-        return SrpVerifier(saltBytes.copyOf(), pad(v))
+        return SrpVerifier(saltBytes.copyOf(), pad(v), normalizedKdf, iterations)
     }
 
     /** Checks a candidate secret against a stored verifier without keeping SRP state. */
@@ -67,8 +89,30 @@ object Srp {
         if (secret.isEmpty() || verifier.salt.size < 8 || verifier.verifier.size != PUBLIC_KEY_SIZE) {
             return false
         }
-        val candidate = createVerifier(identity, secret, verifier.salt)
+        val candidate = try {
+            createVerifier(identity, secret, verifier.salt, verifier.kdf, verifier.kdfIterations)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
         return MessageDigest.isEqual(candidate.verifier, verifier.verifier)
+    }
+
+    internal fun normalizeKdf(kdf: String?): String = when {
+        kdf.isNullOrBlank() || kdf == KDF_SHA256_V1 -> KDF_SHA256_V1
+        kdf == KDF_PBKDF2_SHA256_V1 -> KDF_PBKDF2_SHA256_V1
+        else -> throw IllegalArgumentException("Unsupported SRP KDF.")
+    }
+
+    internal fun resolveKdfIterations(kdf: String, iterations: Int): Int = when (kdf) {
+        KDF_SHA256_V1 -> 0
+        KDF_PBKDF2_SHA256_V1 -> {
+            val resolved = if (iterations == 0) DEFAULT_PBKDF2_ITERATIONS else iterations
+            require(resolved in MIN_PBKDF2_ITERATIONS..MAX_PBKDF2_ITERATIONS) {
+                "Invalid SRP KDF iteration count."
+            }
+            resolved
+        }
+        else -> throw IllegalArgumentException("Unsupported SRP KDF.")
     }
 
     /** Derives AES-256 keys for each direction from the SRP session key material. */
@@ -78,14 +122,46 @@ object Srp {
         return c2h to h2c
     }
 
-    internal fun computeX(identity: String, secret: String, salt: ByteArray): BigInteger {
+    internal fun computeX(
+        identity: String,
+        secret: String,
+        salt: ByteArray,
+        kdf: String = KDF_SHA256_V1,
+        kdfIterations: Int = 0,
+    ): BigInteger {
         val inner = sha256(
             identity.toByteArray(Charsets.UTF_8),
             byteArrayOf(0x3A),
             secret.toByteArray(Charsets.UTF_8),
         )
-        val outer = sha256(salt, inner)
+        val normalizedKdf = normalizeKdf(kdf)
+        val outer = when (normalizedKdf) {
+            KDF_SHA256_V1 -> sha256(salt, inner)
+            KDF_PBKDF2_SHA256_V1 -> {
+                val iterations = resolveKdfIterations(normalizedKdf, kdfIterations)
+                val chars = toHexLower(inner).toCharArray()
+                val spec = PBEKeySpec(chars, salt, iterations, KEY_SIZE * 8)
+                try {
+                    SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+                } finally {
+                    spec.clearPassword()
+                    chars.fill('\u0000')
+                }
+            }
+            else -> throw IllegalArgumentException("Unsupported SRP KDF.")
+        }
         return BigInteger(1, outer)
+    }
+
+    private fun toHexLower(bytes: ByteArray): String {
+        val digits = "0123456789abcdef"
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = digits[v ushr 4]
+            out[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(out)
     }
 
     /** Big-endian unsigned encoding left-padded with zeros to [length] bytes. */
@@ -210,8 +286,13 @@ class SrpClientSession(
     val A: ByteArray
         get() = Srp.pad(aPublic)
 
-    /** Computes M1 and the expected host proof M2 from the host's salt and public key B. */
-    fun computeProof(salt: ByteArray, bBytes: ByteArray): ByteArray {
+    /** Computes M1 and the expected host proof M2 from the host's salt, public key B, and optional KDF params. */
+    fun computeProof(
+        salt: ByteArray,
+        bBytes: ByteArray,
+        kdf: String = Srp.KDF_SHA256_V1,
+        kdfIterations: Int = 0,
+    ): ByteArray {
         check(sessionKeyBytes == null) { "SRP proof was already computed for this session." }
         require(salt.size >= 8) { "Invalid SRP salt." }
         require(bBytes.isNotEmpty() && bBytes.size <= Srp.PUBLIC_KEY_SIZE + 8) { "Invalid SRP host public key." }
@@ -219,7 +300,7 @@ class SrpClientSession(
         val b = BigInteger(1, bBytes).mod(Srp.N)
         require(b != BigInteger.ZERO && b != BigInteger.ONE) { "Invalid SRP host public key value." }
 
-        val x = Srp.computeX(identity, secret, salt)
+        val x = Srp.computeX(identity, secret, salt, kdf, kdfIterations)
         val v = Srp.G.modPow(x, Srp.N)
         val aBytes = Srp.pad(aPublic)
         val bPadded = Srp.pad(b)

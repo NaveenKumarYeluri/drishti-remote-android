@@ -124,6 +124,39 @@ class SrpTests {
     }
 
     @Test
+    fun pbkdf2VerifierRoundTripsAndRejectsWrongKdfOrIterations() {
+        val salt = ByteArray(16) { (it + 3).toByte() }
+        val verifier = Srp.createVerifier(
+            identity = "drishti",
+            secret = "correct horse battery staple",
+            salt = salt,
+            kdf = Srp.KDF_PBKDF2_SHA256_V1,
+            kdfIterations = Srp.MIN_PBKDF2_ITERATIONS,
+        )
+        assertEquals(Srp.KDF_PBKDF2_SHA256_V1, verifier.kdf)
+        assertEquals(Srp.MIN_PBKDF2_ITERATIONS, verifier.kdfIterations)
+        assertTrue(Srp.verifySecret(verifier, "drishti", "correct horse battery staple"))
+        assertFalse(Srp.verifySecret(verifier, "drishti", "wrong"))
+
+        val legacy = Srp.createVerifier("drishti", "correct horse battery staple", salt, Srp.KDF_SHA256_V1)
+        assertFalse(verifier.verifier.contentEquals(legacy.verifier))
+
+        val host = SrpHostSession(verifier)
+        val client = SrpClientSession("drishti", "correct horse battery staple")
+        val m1 = client.computeProof(host.salt, host.B, verifier.kdf, verifier.kdfIterations)
+        assertTrue(host.verifyClientProof(client.A, m1))
+        assertTrue(client.verifyHostProof(host.hostEvidence))
+        assertContentEquals(client.sessionKey, host.sessionKey)
+
+        assertFailsWith<IllegalArgumentException> {
+            Srp.createVerifier("drishti", "secret", salt, Srp.KDF_PBKDF2_SHA256_V1, 100)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Srp.createVerifier("drishti", "secret", salt, "unknown-kdf", 0)
+        }
+    }
+
+    @Test
     fun hkdfMatchesRfc5869TestCase1() {
         val ikm = ByteArray(22) { 0x0b }
         val salt = hex("000102030405060708090a0b0c")

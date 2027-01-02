@@ -23,30 +23,63 @@ object HostUnattended {
     }
 
     fun createVerifier(password: String): SrpVerifier =
-        Srp.createVerifier(Srp.DEFAULT_IDENTITY, password)
+        Srp.createVerifier(
+            identity = Srp.DEFAULT_IDENTITY,
+            secret = password,
+            kdf = Srp.KDF_PBKDF2_SHA256_V1,
+            kdfIterations = Srp.DEFAULT_PBKDF2_ITERATIONS,
+        )
 
     fun encodeSalt(verifier: SrpVerifier): String =
         Base64.getEncoder().encodeToString(verifier.salt)
 
-    fun encodeVerifier(verifier: SrpVerifier): String =
-        Base64.getEncoder().encodeToString(verifier.verifier)
+    fun encodeVerifier(verifier: SrpVerifier): String {
+        val encoded = Base64.getEncoder().encodeToString(verifier.verifier)
+        return if (verifier.kdf == Srp.KDF_PBKDF2_SHA256_V1) {
+            "${verifier.kdf}:${verifier.kdfIterations}:$encoded"
+        } else {
+            encoded
+        }
+    }
 
     fun sanitizeStored(value: String?): String =
         value?.trim().orEmpty().take(MAX_STORED_LENGTH)
 
-    fun parse(saltBase64: String?, verifierBase64: String?): SrpVerifier? {
+    fun parse(saltBase64: String?, verifierEncoded: String?): SrpVerifier? {
         val saltText = saltBase64?.trim().orEmpty()
-        val verifierText = verifierBase64?.trim().orEmpty()
+        val verifierText = verifierEncoded?.trim().orEmpty()
         if (saltText.isEmpty() || verifierText.isEmpty()) {
             return null
         }
         return try {
             val salt = Base64.getDecoder().decode(saltText)
-            val verifier = Base64.getDecoder().decode(verifierText)
-            if (salt.size < 8 || verifier.size != Srp.PUBLIC_KEY_SIZE) {
+            if (salt.size < 8) {
                 return null
             }
-            SrpVerifier(salt, verifier)
+            val kdf: String
+            val iterations: Int
+            val base64Part: String
+            if (verifierText.startsWith("${Srp.KDF_PBKDF2_SHA256_V1}:")) {
+                val parts = verifierText.split(':', limit = 3)
+                if (parts.size != 3) {
+                    return null
+                }
+                kdf = parts[0]
+                iterations = parts[1].toIntOrNull() ?: return null
+                if (iterations !in Srp.MIN_PBKDF2_ITERATIONS..Srp.MAX_PBKDF2_ITERATIONS) {
+                    return null
+                }
+                base64Part = parts[2]
+            } else {
+                kdf = Srp.KDF_SHA256_V1
+                iterations = 0
+                base64Part = verifierText
+            }
+            val verifier = Base64.getDecoder().decode(base64Part)
+            if (verifier.size != Srp.PUBLIC_KEY_SIZE) {
+                return null
+            }
+            SrpVerifier(salt, verifier, kdf, iterations)
         } catch (_: Exception) {
             null
         }

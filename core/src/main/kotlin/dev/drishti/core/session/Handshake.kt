@@ -17,8 +17,11 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 object HandshakeErrors {
     const val INVALID_REQUEST = "invalid_request"
@@ -183,6 +186,11 @@ object ControllerHandshake {
                 put("name", controllerName)
                 put("viewOnly", viewOnly)
                 put("supportsAdpcmAudio", true)
+                putJsonArray("supportedKdfs") {
+                    for (kdf in Srp.SUPPORTED_KDFS) {
+                        add(kdf)
+                    }
+                }
             },
         )
 
@@ -196,11 +204,18 @@ object ControllerHandshake {
         }
         val salt = tryFromBase64(getString(challenge, "salt")) ?: return PhaseOne.Failure(HandshakeErrors.PROTOCOL_ERROR)
         val bBytes = tryFromBase64(getString(challenge, "b")) ?: return PhaseOne.Failure(HandshakeErrors.PROTOCOL_ERROR)
+        val kdf = getString(challenge, "kdf") ?: Srp.KDF_SHA256_V1
+        val kdfIterations = getInt(challenge, "kdfIterations") ?: 0
+        if (kdf == Srp.KDF_PBKDF2_SHA256_V1 &&
+            kdfIterations !in Srp.MIN_PBKDF2_ITERATIONS..Srp.MAX_PBKDF2_ITERATIONS
+        ) {
+            return PhaseOne.Failure(HandshakeErrors.PROTOCOL_ERROR)
+        }
 
         // 2. Compute the proof.
         val clientSrp = SrpClientSession(Srp.DEFAULT_IDENTITY, secret)
         val m1 = try {
-            clientSrp.computeProof(salt, bBytes)
+            clientSrp.computeProof(salt, bBytes, kdf, kdfIterations)
         } catch (_: IllegalArgumentException) {
             return PhaseOne.Failure(HandshakeErrors.PROTOCOL_ERROR)
         } catch (_: IllegalStateException) {
@@ -256,6 +271,11 @@ object ControllerHandshake {
     private fun getString(obj: JsonObject, name: String): String? {
         val element = obj[name] as? JsonPrimitive ?: return null
         return if (element.isString) element.content else null
+    }
+
+    private fun getInt(obj: JsonObject, name: String): Int? {
+        val element = obj[name] as? JsonPrimitive ?: return null
+        return if (element.isString) null else element.intOrNull
     }
 
     private fun tryFromBase64(value: String?): ByteArray? {
