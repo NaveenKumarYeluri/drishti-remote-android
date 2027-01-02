@@ -102,6 +102,7 @@ private data class HostStartRequest(
     val unattendedSalt: String,
     val unattendedVerifier: String,
     val shareAudio: Boolean,
+    val shareMicrophone: Boolean,
     val enableP2P: Boolean,
     val captureMaxDimension: Int,
     val autoAcceptFiles: Boolean,
@@ -179,6 +180,7 @@ fun HostScreen(
                 unattendedSalt = request.unattendedSalt,
                 unattendedVerifier = request.unattendedVerifier,
                 shareAudio = request.shareAudio,
+                shareMicrophone = request.shareMicrophone,
                 enableP2P = request.enableP2P,
                 captureMaxDimension = request.captureMaxDimension,
                 autoAcceptFiles = request.autoAcceptFiles,
@@ -326,6 +328,15 @@ fun HostScreen(
                         } else if (settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             Text(
                                 text = "System audio sharing is not active for this hosting run. Allow audio capture and restart hosting to share system audio.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (hostState.microphoneSharing) {
+                            InfoRow(label = "Microphone", value = "Sharing microphone live")
+                        } else if (settings.hostShareMicrophone) {
+                            Text(
+                                text = "Microphone sharing is not active for this hosting run. Allow microphone permission and restart hosting.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -643,6 +654,7 @@ fun HostScreen(
                                 unattendedSalt = settings.hostUnattendedSalt,
                                 unattendedVerifier = settings.hostUnattendedVerifier,
                                 shareAudio = settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+                                shareMicrophone = settings.hostShareMicrophone,
                                 enableP2P = settings.hostEnableP2P,
                                 captureMaxDimension = HostRules.normalizeCaptureMaxDimension(settings.hostCaptureMaxDimension),
                                 autoAcceptFiles = settings.hostAutoAcceptFiles,
@@ -1054,6 +1066,24 @@ private fun HostAudioCard(
             ) {
                 Text("Allow audio capture")
             }
+        }
+        ToggleRow(
+            title = "Share microphone (opt-in)",
+            description = "Stream this device's microphone to controllers separately from system audio (off by default). Requires explicit microphone permission; never recorded or logged. Changes apply next hosting start.",
+            checked = settings.hostShareMicrophone,
+            onCheckedChange = { enabled ->
+                if (enabled && !permissionGranted) {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                settingsViewModel.setHostShareMicrophone(enabled)
+            },
+        )
+        if (settings.hostShareMicrophone && !permissionGranted) {
+            Text(
+                text = "Microphone permission is required to share microphone audio.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }

@@ -132,6 +132,7 @@ data class HostUiState(
     val failedFileSend: HostFailedFileSendUi? = null,
     val fileSendNotice: String? = null,
     val audioSharing: Boolean = false,
+    val microphoneSharing: Boolean = false,
     val chatThreads: Map<String, HostChatThreadUi> = emptyMap(),
     val chatNotice: String? = null,
     val hostRecording: RecordingUiState = RecordingUiState(),

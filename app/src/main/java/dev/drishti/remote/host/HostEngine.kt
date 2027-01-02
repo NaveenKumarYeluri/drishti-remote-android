@@ -75,6 +75,7 @@ class HostEngine(
         val unattendedSalt: String = "",
         val unattendedVerifier: String = "",
         val shareAudio: Boolean = false,
+        val shareMicrophone: Boolean = false,
         val enableP2P: Boolean = true,
         val captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
         val autoAcceptFiles: Boolean = false,
@@ -87,6 +88,7 @@ class HostEngine(
         val connectedAtMs: Long,
         val videoQueue: Channel<VideoFramePacket>,
         val audioQueue: Channel<ByteArray>,
+        val micQueue: Channel<ByteArray>,
         val senderJob: Job,
     )
 
@@ -131,6 +133,9 @@ class HostEngine(
     private var audioCapture: HostAudioCapture? = null
     private var audioJob: Job? = null
     private var audioChannel: Channel<ByteArray>? = null
+    private var micCapture: HostMicrophoneCapture? = null
+    private var micJob: Job? = null
+    private var micChannel: Channel<ByteArray>? = null
     private var tcpServer: HostTcpServer? = null
     private var announcer: LanDiscoveryAnnouncer? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -381,6 +386,7 @@ class HostEngine(
         val entry = sessions[sessionId] ?: return false
         entry.videoQueue.close()
         entry.audioQueue.close()
+        entry.micQueue.close()
         entry.senderJob.cancel()
         return try {
             entry.session.abort()
@@ -554,6 +560,9 @@ class HostEngine(
                 AppLog.info("Host", "System audio sharing requires Android 10 or newer.")
             }
         }
+        if (config.shareMicrophone) {
+            startMicrophoneCapture()
+        }
 
         scheduleCodeRotation()
         startDirectServer()
@@ -627,6 +636,74 @@ class HostEngine(
         AppLog.info("Host", "Host system audio sharing started.")
     }
 
+    private fun startMicrophoneCapture() {
+        val channel = Channel<ByteArray>(
+            capacity = AUDIO_QUEUE_CAPACITY,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        micChannel = channel
+        micJob = scope.launch {
+            for (pcm in channel) {
+                broadcastMicrophoneAudio(pcm)
+            }
+        }
+        val capture = HostMicrophoneCapture(
+            context = appContext,
+            onChunk = { pcm -> channel.trySend(pcm) },
+            onFailure = { reason ->
+                AppLog.warn("Host", "Host microphone capture stopped: $reason")
+                HostRuntime.update { state ->
+                    if (state.isRunning) state.copy(microphoneSharing = false) else state
+                }
+            },
+        )
+        val started = try {
+            capture.start()
+        } catch (e: Exception) {
+            AppLog.warn("Host", "Host microphone capture start failed (${e.javaClass.simpleName}).")
+            false
+        }
+        if (!started) {
+            try {
+                capture.stop()
+            } catch (_: Exception) {
+                // ignored
+            }
+            micJob?.cancel()
+            micJob = null
+            try {
+                channel.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            micChannel = null
+            return
+        }
+        micCapture = capture
+        HostRuntime.update { if (it.isRunning) it.copy(microphoneSharing = true) else it }
+        AppLog.info("Host", "Host microphone sharing started.")
+    }
+
+    private fun stopMicrophoneCapture() {
+        val active = micCapture
+        micCapture = null
+        try {
+            active?.stop()
+        } catch (_: Exception) {
+            // ignored
+        }
+        micJob?.cancel()
+        micJob = null
+        val channel = micChannel
+        micChannel = null
+        try {
+            channel?.close()
+        } catch (_: Exception) {
+            // ignored
+        }
+        HostRuntime.update { if (it.microphoneSharing) it.copy(microphoneSharing = false) else it }
+    }
+
     private fun stopAudioCapture() {
         val capture = audioCapture
         audioCapture = null
@@ -654,6 +731,7 @@ class HostEngine(
         codeRotateJob?.cancel()
         codeRotateJob = null
         stopAudioCapture()
+        stopMicrophoneCapture()
         relayJob?.cancel()
         relayJob = null
         try {
@@ -1001,6 +1079,7 @@ class HostEngine(
                 },
                 audioSupported = audioCapture?.isRunning == true,
                 audioAdpcmSupported = handshake.supportsAdpcmAudio,
+                microphoneSupported = micCapture?.isRunning == true,
                 onChat = { message ->
                     HostRuntime.appendChatMessage(
                         sessionId = sessionId,
@@ -1050,6 +1129,10 @@ class HostEngine(
                 capacity = AUDIO_QUEUE_CAPACITY,
                 onBufferOverflow = BufferOverflow.DROP_OLDEST,
             )
+            val micQueue = Channel<ByteArray>(
+                capacity = AUDIO_QUEUE_CAPACITY,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+            )
             val senderJob = scope.launch {
                 val videoSender = launch {
                     for (frame in videoQueue) {
@@ -1073,11 +1156,23 @@ class HostEngine(
                         }
                     }
                 }
+                val micSender = launch {
+                    for (pcm in micQueue) {
+                        try {
+                            session.sendMicrophoneAudio(pcm)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
                 try {
                     videoSender.join()
                 } finally {
                     videoSender.cancel()
                     audioSender.cancel()
+                    micSender.cancel()
                 }
             }
             val entry = ActiveSessionEntry(
@@ -1086,6 +1181,7 @@ class HostEngine(
                 connectedAtMs = System.currentTimeMillis(),
                 videoQueue = videoQueue,
                 audioQueue = audioQueue,
+                micQueue = micQueue,
                 senderJob = senderJob,
             )
             sessions[sessionId] = entry
@@ -1117,6 +1213,7 @@ class HostEngine(
                 notifyViewerCountChanged(excludeSessionId = sessionId, hadMultipleViewers = hadMultiple)
                 entry.videoQueue.close()
                 entry.audioQueue.close()
+                entry.micQueue.close()
                 entry.senderJob.cancel()
                 if (activeFileReceiveSession === sessionHolder) {
                     activeFileReceiveSession = null
@@ -1215,6 +1312,16 @@ class HostEngine(
         }
         for (entry in active) {
             entry.audioQueue.trySend(pcm)
+        }
+    }
+
+    private fun broadcastMicrophoneAudio(pcm: ByteArray) {
+        val active = sessions.values.toList()
+        if (active.isEmpty()) {
+            return
+        }
+        for (entry in active) {
+            entry.micQueue.trySend(pcm)
         }
     }
 
@@ -1369,6 +1476,7 @@ class HostEngine(
         codeRotateJob?.cancel()
         codeRotateJob = null
         stopAudioCapture()
+        stopMicrophoneCapture()
         val sendJob = synchronized(fileSendLock) {
             val active = fileSendJob
             fileSendJob = null

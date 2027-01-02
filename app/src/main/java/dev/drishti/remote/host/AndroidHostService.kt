@@ -159,6 +159,11 @@ class AndroidHostService : Service() {
         val unattendedSalt = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_SALT))
         val unattendedVerifier = HostUnattended.sanitizeStored(intent.getStringExtra(EXTRA_UNATTENDED_VERIFIER))
         val shareAudio = intent.getBooleanExtra(EXTRA_SHARE_AUDIO, false)
+        val shareMicrophone = intent.getBooleanExtra(EXTRA_SHARE_MICROPHONE, false)
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.RECORD_AUDIO,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val enableP2P = intent.getBooleanExtra(EXTRA_ENABLE_P2P, true)
         val captureMaxDimension = HostRules.normalizeCaptureMaxDimension(
             intent.getIntExtra(EXTRA_CAPTURE_MAX_DIMENSION, HostRules.DEFAULT_CAPTURE_MAX_DIMENSION),
@@ -167,10 +172,14 @@ class AndroidHostService : Service() {
         HostRuntime.markStarting(deviceId, hostName, port, relayUrl)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                var serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                if (shareMicrophone && hasMicPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    serviceTypes = serviceTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
                 startForeground(
                     NOTIFICATION_ID,
                     buildNotification("Starting host\u2026"),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                    serviceTypes,
                 )
             } else {
                 startForeground(NOTIFICATION_ID, buildNotification("Starting host\u2026"))
@@ -201,6 +210,7 @@ class AndroidHostService : Service() {
                 unattendedSalt = unattendedSalt,
                 unattendedVerifier = unattendedVerifier,
                 shareAudio = shareAudio,
+                shareMicrophone = shareMicrophone,
                 enableP2P = enableP2P,
                 captureMaxDimension = captureMaxDimension,
                 autoAcceptFiles = autoAcceptFiles,
@@ -273,7 +283,8 @@ class AndroidHostService : Service() {
                     }
 
                     state.activeSessions.isNotEmpty() -> {
-                        "Hosting \u2022 ${state.activeSessions.size} controller(s) connected"
+                        val micSuffix = if (state.microphoneSharing) " \u2022 Microphone active" else ""
+                        "Hosting \u2022 ${state.activeSessions.size} controller(s) connected$micSuffix"
                     }
 
                     state.relayConnected -> "Hosting \u2022 waiting for a controller (relay connected)"
@@ -426,6 +437,7 @@ class AndroidHostService : Service() {
         const val EXTRA_UNATTENDED_SALT = "host_unattended_salt"
         const val EXTRA_UNATTENDED_VERIFIER = "host_unattended_verifier"
         const val EXTRA_SHARE_AUDIO = "host_share_audio"
+        const val EXTRA_SHARE_MICROPHONE = "host_share_microphone"
         const val EXTRA_ENABLE_P2P = "host_enable_p2p"
         const val EXTRA_CAPTURE_MAX_DIMENSION = "host_capture_max_dimension"
         const val EXTRA_AUTO_ACCEPT_FILES = "host_auto_accept_files"
@@ -446,6 +458,7 @@ class AndroidHostService : Service() {
             unattendedSalt: String = "",
             unattendedVerifier: String = "",
             shareAudio: Boolean = false,
+            shareMicrophone: Boolean = false,
             enableP2P: Boolean = true,
             captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
             autoAcceptFiles: Boolean = false,
@@ -463,6 +476,7 @@ class AndroidHostService : Service() {
                 putExtra(EXTRA_UNATTENDED_SALT, unattendedSalt)
                 putExtra(EXTRA_UNATTENDED_VERIFIER, unattendedVerifier)
                 putExtra(EXTRA_SHARE_AUDIO, shareAudio)
+                putExtra(EXTRA_SHARE_MICROPHONE, shareMicrophone)
                 putExtra(EXTRA_ENABLE_P2P, enableP2P)
                 putExtra(EXTRA_CAPTURE_MAX_DIMENSION, HostRules.normalizeCaptureMaxDimension(captureMaxDimension))
                 putExtra(EXTRA_AUTO_ACCEPT_FILES, autoAcceptFiles)
