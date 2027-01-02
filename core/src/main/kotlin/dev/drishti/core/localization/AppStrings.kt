@@ -38,6 +38,21 @@ object AppStrings {
         "settings.view_only" to "View only",
         "qr.include_code" to "Include one-time code",
         "qr.copy_link" to "Copy link",
+        "audio.mute" to "Mute",
+        "audio.unmute" to "Unmute",
+        "audio.mic_live" to "Mic live",
+        "audio.mic_muted" to "Mic muted",
+        "audio.talk_start" to "Talk",
+        "audio.talk_stop" to "Mic off",
+        "audio.share_system" to "Share system audio",
+        "audio.share_mic" to "Share microphone (opt-in)",
+        "audio.accept_controller_mic" to "Allow controller microphone (opt-in)",
+        "settings.export_quality" to "Export quality",
+        "status.connected" to "Connected",
+        "status.view_only" to "View only",
+        "status.recording" to "Recording",
+        "status.direct_p2p" to "Direct P2P",
+        "status.relay" to "Relay",
     )
 
     private val hindi: Map<String, String> = mapOf(
@@ -64,6 +79,21 @@ object AppStrings {
         "settings.view_only" to "केवल देखें",
         "qr.include_code" to "वन-टाइम कोड शामिल करें",
         "qr.copy_link" to "लिंक कॉपी करें",
+        "audio.mute" to "म्यूट करें",
+        "audio.unmute" to "अनम्यूट करें",
+        "audio.mic_live" to "माइक चालू",
+        "audio.mic_muted" to "माइक म्यूट",
+        "audio.talk_start" to "बोलें",
+        "audio.talk_stop" to "माइक बंद",
+        "audio.share_system" to "सिस्टम ऑडियो साझा करें",
+        "audio.share_mic" to "माइक्रोफ़ोन साझा करें (ऐच्छिक)",
+        "audio.accept_controller_mic" to "कंट्रोलर माइक्रोफ़ोन की अनुमति दें (ऐच्छिक)",
+        "settings.export_quality" to "निर्यात गुणवत्ता",
+        "status.connected" to "कनेक्टेड",
+        "status.view_only" to "केवल देखें",
+        "status.recording" to "रिकॉर्डिंग",
+        "status.direct_p2p" to "डायरेक्ट P2P",
+        "status.relay" to "रिले",
     )
 
     val keys: Set<String> get() = english.keys
