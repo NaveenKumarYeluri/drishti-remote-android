@@ -118,6 +118,16 @@ class AndroidHostService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_DISCONNECT_SESSION -> {
+                val activeEngine = engine
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
+                if (activeEngine != null && !sessionId.isNullOrBlank()) {
+                    activeEngine.disconnectSession(sessionId)
+                } else if (activeEngine == null) {
+                    stopHosting()
+                }
+                return START_NOT_STICKY
+            }
             ACTION_SEND_CHAT -> {
                 val activeEngine = engine
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
@@ -405,6 +415,7 @@ class AndroidHostService : Service() {
         const val ACTION_CHECK_RELAY = "dev.drishti.remote.action.HOST_CHECK_RELAY"
         const val ACTION_TOGGLE_RECORDING = "dev.drishti.remote.action.HOST_TOGGLE_RECORDING"
         const val ACTION_SEND_CHAT = "dev.drishti.remote.action.HOST_SEND_CHAT"
+        const val ACTION_DISCONNECT_SESSION = "dev.drishti.remote.action.HOST_DISCONNECT_SESSION"
         const val EXTRA_RESULT_CODE = "host_result_code"
         const val EXTRA_RESULT_DATA = "host_result_data"
         const val EXTRA_DEVICE_ID = "host_device_id"
@@ -462,6 +473,20 @@ class AndroidHostService : Service() {
         fun stop(context: Context) {
             try {
                 context.stopService(Intent(context, AndroidHostService::class.java))
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+
+        /** Disconnects a single active controller session while keeping hosting alive. */
+        fun disconnectSession(context: Context, sessionId: String) {
+            try {
+                context.startService(
+                    Intent(context, AndroidHostService::class.java).apply {
+                        action = ACTION_DISCONNECT_SESSION
+                        putExtra(EXTRA_SESSION_ID, sessionId)
+                    },
+                )
             } catch (_: Exception) {
                 // Best effort.
             }

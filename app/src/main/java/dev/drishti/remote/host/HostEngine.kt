@@ -376,6 +376,40 @@ class HostEngine(
         }
     }
 
+    /** Disconnects a single active controller session without affecting other connected viewers. */
+    fun disconnectSession(sessionId: String): Boolean {
+        val entry = sessions[sessionId] ?: return false
+        entry.videoQueue.close()
+        entry.audioQueue.close()
+        entry.senderJob.cancel()
+        return try {
+            entry.session.abort()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun notifyViewerCountChanged(excludeSessionId: String? = null, hadMultipleViewers: Boolean = false) {
+        val count = sessions.size
+        if (count == 0) return
+        val notice = when {
+            count >= 2 -> "$count viewers are now connected to this host."
+            hadMultipleViewers && count == 1 -> "You are now the only viewer connected to this host."
+            else -> return
+        }
+        sessions.forEach { (id, entry) ->
+            if (id == excludeSessionId) return@forEach
+            scope.launch {
+                try {
+                    entry.session.sendNotice(notice)
+                } catch (_: Exception) {
+                    // Best-effort notice.
+                }
+            }
+        }
+    }
+
     /** Retries the most recent failed/canceled host-to-controller file send. */
     fun retryFileSend() {
         val retry = lastFailedFileSend ?: return
@@ -1055,6 +1089,7 @@ class HostEngine(
                 senderJob = senderJob,
             )
             sessions[sessionId] = entry
+            notifyViewerCountChanged()
             (activeTransport as? FailoverAwareTransport)?.onSwitchedToFallback = {
                 label = "Relay"
                 entry.transportLabel = "Relay"
@@ -1077,7 +1112,9 @@ class HostEngine(
                 endReason = "host_error"
                 AppLog.warn("Host", "Session failed (${e.javaClass.simpleName}).")
             } finally {
+                val hadMultiple = sessions.size >= 2
                 sessions.remove(sessionId)
+                notifyViewerCountChanged(excludeSessionId = sessionId, hadMultipleViewers = hadMultiple)
                 entry.videoQueue.close()
                 entry.audioQueue.close()
                 entry.senderJob.cancel()

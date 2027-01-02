@@ -400,6 +400,12 @@ fun HostScreen(
                                         }
                                     }
                                 }
+                                OutlinedButton(
+                                    onClick = { AndroidHostService.disconnectSession(context, session.id) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Disconnect ${session.controllerName}")
+                                }
                             }
                             val activeReceive = hostState.activeFileReceive
                             if (activeReceive != null) {
