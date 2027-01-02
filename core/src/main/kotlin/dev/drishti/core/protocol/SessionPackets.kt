@@ -44,6 +44,9 @@ data class VideoFramePacket(
             val x = buffer.getInt(offset + 8)
             val y = buffer.getInt(offset + 12)
             val format = payload[offset + 16].toInt() and 0xFF
+            if (format != FORMAT_JPEG) {
+                return null
+            }
             val frameId = buffer.getInt(offset + 17)
             val timestampMs = buffer.getLong(offset + 21)
             val data = payload.copyOfRange(offset + HEADER_SIZE, payload.size)
