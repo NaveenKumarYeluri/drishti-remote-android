@@ -215,7 +215,7 @@ class UdpTransport internal constructor(
             throw IOException("UDP transport is closed.")
         }
         synchronized(lock) {
-            outgoing.addLast(OutgoingMessage(binary, payload))
+            outgoing.addLast(OutgoingMessage(binary, payload, sessionToken))
         }
         wake.trySend(Unit)
     }
@@ -340,6 +340,7 @@ class UdpTransport internal constructor(
                             fragmentIndex = currentFragmentIndex,
                             fragmentCount = currentFragCount,
                             binary = message.binary,
+                            token = message.token,
                             payload = message.payload,
                             offset = offset,
                             length = length,
@@ -619,12 +620,13 @@ class UdpTransport internal constructor(
         fragmentIndex: Int,
         fragmentCount: Int,
         binary: Boolean,
+        token: Long,
         payload: ByteArray,
         offset: Int,
         length: Int,
     ): ByteArray {
         val packet = ByteArray(DATA_HEADER_SIZE + length)
-        writeHeader(packet, PACKET_DATA, if (binary) FLAG_BINARY else 0)
+        writeHeader(packet, PACKET_DATA, if (binary) FLAG_BINARY else 0, token)
         val buffer = ByteBuffer.wrap(packet)
         buffer.putInt(16, (seq and MASK32).toInt())
         buffer.putInt(20, (messageId and MASK32).toInt())
@@ -652,13 +654,13 @@ class UdpTransport internal constructor(
         return packet
     }
 
-    private fun writeHeader(packet: ByteArray, type: Int, flags: Int) {
+    private fun writeHeader(packet: ByteArray, type: Int, flags: Int, token: Long = sessionToken) {
         magic.copyInto(packet, 0)
         packet[4] = type.toByte()
         packet[5] = flags.toByte()
         packet[6] = 0
         packet[7] = 0
-        ByteBuffer.wrap(packet).putLong(8, sessionToken)
+        ByteBuffer.wrap(packet).putLong(8, token)
     }
 
     private fun isBefore32(a: Long, b: Long): Boolean = ((a - b).toInt()) < 0
@@ -679,7 +681,7 @@ class UdpTransport internal constructor(
 
     private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
-    private data class OutgoingMessage(val binary: Boolean, val payload: ByteArray)
+    private data class OutgoingMessage(val binary: Boolean, val payload: ByteArray, val token: Long)
 
     private class InFlightFragment(
         val seq: Long,
