@@ -137,10 +137,23 @@ object RecordingMp4Rules {
 }
 
 /** Options for MP4 export: preserve original frame timing or constant rate, and resolution cap. */
+/** Encoding bitrate preset for MP4 export. */
+enum class RecordingExportQuality(val label: String, val bitsPerPixel: Long, val minBitRate: Long, val maxBitRate: Long) {
+    Compact("Compact", 2L, 500_000L, 4_000_000L),
+    Balanced("Balanced", 4L, 1_000_000L, 8_000_000L),
+    High("High", 8L, 2_000_000L, 16_000_000L),
+}
+
 data class RecordingMp4ExportOptions(
     val variableFrameRate: Boolean = true,
     val maxDimension: Int = RecordingMp4Rules.MAX_DIMENSION,
+    val quality: RecordingExportQuality = RecordingExportQuality.Balanced,
 ) {
     val normalizedMaxDimension: Int
         get() = RecordingMp4Rules.normalizeMaxDimension(maxDimension)
+
+    fun targetBitRate(width: Int, height: Int): Int =
+        (width.toLong() * height * quality.bitsPerPixel)
+            .coerceIn(quality.minBitRate, quality.maxBitRate)
+            .toInt()
 }

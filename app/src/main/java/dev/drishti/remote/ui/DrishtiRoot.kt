@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.localization.AppStrings
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.host.HostConsentUi
 import dev.drishti.remote.host.HostFileOfferUi
@@ -52,12 +53,12 @@ import dev.drishti.remote.ui.screens.SessionsScreen
 import dev.drishti.remote.ui.screens.SettingsScreen
 import dev.drishti.remote.ui.screens.ViewerScreen
 
-enum class DrishtiDestination(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Filled.Home),
-    Host("Host", Icons.Filled.Place),
-    Connect("Connect", Icons.Filled.Add),
-    Sessions("Sessions", Icons.Filled.List),
-    Settings("Settings", Icons.Filled.Settings),
+enum class DrishtiDestination(val labelKey: String, val icon: ImageVector) {
+    Home("nav.home", Icons.Filled.Home),
+    Host("nav.host", Icons.Filled.Place),
+    Connect("nav.connect", Icons.Filled.Add),
+    Sessions("nav.sessions", Icons.Filled.List),
+    Settings("nav.settings", Icons.Filled.Settings),
 }
 
 @Composable
@@ -70,7 +71,9 @@ fun DrishtiRoot(
     onPairingLinkHandled: () -> Unit = {},
 ) {
     val sessionState by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    val settingsState by settingsViewModel.settings.collectAsStateWithLifecycle()
     val hostState by HostRuntime.state.collectAsStateWithLifecycle()
+    val languageCode = settingsState.language.code
     // Keep the screen awake while a remote session is connected or this device is hosting.
     // Hosting also holds a partial wake lock in AndroidHostService so background/off-screen
     // sessions keep their CPU and network alive.
@@ -129,7 +132,7 @@ fun DrishtiRoot(
                                         selected = destination == selected,
                                         onClick = { select(destination) },
                                         icon = { Icon(destination.icon, contentDescription = null) },
-                                        label = { Text(destination.label) },
+                                        label = { Text(AppStrings.get(destination.labelKey, languageCode)) },
                                     )
                                 }
                             }
@@ -153,7 +156,7 @@ fun DrishtiRoot(
                                     selected = destination == selected,
                                     onClick = { select(destination) },
                                     icon = { Icon(destination.icon, contentDescription = null) },
-                                    label = { Text(destination.label) },
+                                    label = { Text(AppStrings.get(destination.labelKey, languageCode)) },
                                 )
                             }
                         }

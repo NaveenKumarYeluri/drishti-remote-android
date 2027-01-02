@@ -58,9 +58,11 @@ import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SessionFormat
 import dev.drishti.remote.data.AccentColor
+import dev.drishti.remote.data.AppLanguage
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.logging.AppLog
+import dev.drishti.remote.recording.RecordingExportQuality
 import dev.drishti.remote.recording.RecordingMp4ExportOptions
 import dev.drishti.remote.recording.RecordingMp4Rules
 import dev.drishti.remote.recording.RecordingPlayerController
@@ -108,6 +110,8 @@ fun SettingsScreen(
     var pendingMp4ExportOptions by remember { mutableStateOf(RecordingMp4ExportOptions()) }
     var exportVariableFrameRate by rememberSaveable { mutableStateOf(true) }
     var exportMaxDimension by rememberSaveable { mutableStateOf(RecordingMp4Rules.MAX_DIMENSION) }
+    var exportQualityName by rememberSaveable { mutableStateOf(RecordingExportQuality.Balanced.name) }
+    val exportQuality = RecordingExportQuality.valueOf(exportQualityName)
     var deleteCandidate by remember { mutableStateOf<RecordingRow?>(null) }
     var logDeleteRequest by remember { mutableStateOf<LogDeleteRequest?>(null) }
     LaunchedEffect(Unit) {
@@ -218,6 +222,23 @@ fun SettingsScreen(
                             selected = settings.accentColor == accent,
                             onClick = { viewModel.setAccentColor(accent) },
                             label = { Text(accent.label) },
+                        )
+                    }
+                }
+                Text(
+                    text = "Language",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppLanguage.entries.forEach { language ->
+                        FilterChip(
+                            selected = settings.language == language,
+                            onClick = { viewModel.setLanguage(language) },
+                            label = { Text(language.label) },
                         )
                     }
                 }
@@ -556,6 +577,18 @@ fun SettingsScreen(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RecordingExportQuality.entries.forEach { quality ->
+                        FilterChip(
+                            selected = exportQuality == quality,
+                            onClick = { exportQualityName = quality.name },
+                            label = { Text(quality.label) },
+                        )
+                    }
+                }
                 Text(
                     text = "Exports re-encode frames with H.264; Original timing keeps the recording's frame spacing, while Constant rate averages frames evenly.",
                     style = MaterialTheme.typography.bodySmall,
@@ -663,6 +696,7 @@ fun SettingsScreen(
                                         pendingMp4ExportOptions = RecordingMp4ExportOptions(
                                             variableFrameRate = exportVariableFrameRate,
                                             maxDimension = exportMaxDimension,
+                                            quality = exportQuality,
                                         )
                                         exportMp4Launcher.launch(RecordingMp4Rules.mp4FileName(row.fileName))
                                     },

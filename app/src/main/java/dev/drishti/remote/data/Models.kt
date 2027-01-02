@@ -15,6 +15,21 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+import dev.drishti.core.localization.AppStrings
+
+/** Display language selection stored in settings. */
+enum class AppLanguage(val label: String, val code: String) {
+    System("System", AppStrings.LANGUAGE_SYSTEM),
+    English("English", AppStrings.LANGUAGE_ENGLISH),
+    Hindi("हिन्दी (Hindi)", AppStrings.LANGUAGE_HINDI);
+
+    companion object {
+        fun fromName(value: String?): AppLanguage =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) || it.code.equals(value, ignoreCase = true) }
+                ?: System
+    }
+}
+
 /** Accent color preset used when Android dynamic color is unavailable or turned off. */
 enum class AccentColor(val label: String) {
     Indigo("Indigo"),
@@ -305,6 +320,7 @@ data class AppSettings(
     val controllerName: String = DEFAULT_CONTROLLER_NAME,
     val theme: ThemeMode = ThemeMode.System,
     val accentColor: AccentColor = AccentColor.Indigo,
+    val language: AppLanguage = AppLanguage.System,
     val dynamicColor: Boolean = true,
     val stream: StreamDefaults = StreamDefaults(),
     /** Opt-in: keep the phone and host text clipboards in sync during sessions. */

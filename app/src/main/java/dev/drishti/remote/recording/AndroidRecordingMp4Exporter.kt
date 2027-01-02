@@ -79,7 +79,7 @@ object AndroidRecordingMp4Exporter {
         )
         val endTimestampUs = RecordingMp4Rules.endTimestampUs(timestampsUs.last(), fps)
         val bytesPerFrame = width * height * 3 / 2
-        val bitRate = (width.toLong() * height * 4).coerceIn(1_000_000L, 8_000_000L).toInt()
+        val bitRate = options.targetBitRate(width, height)
 
         val destination = outputFile.absoluteFile
         val parent = destination.parentFile

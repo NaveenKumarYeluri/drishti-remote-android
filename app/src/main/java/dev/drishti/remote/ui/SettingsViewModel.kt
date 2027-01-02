@@ -14,6 +14,7 @@ import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SavedDevice
 import dev.drishti.remote.data.SettingsStore
 import dev.drishti.remote.data.AccentColor
+import dev.drishti.remote.data.AppLanguage
 import dev.drishti.remote.data.ThemeMode
 import dev.drishti.remote.data.UpdateFrequency
 import dev.drishti.remote.host.HostUnattended
@@ -500,6 +501,10 @@ class SettingsViewModel(
 
     fun setAccentColor(color: AccentColor) {
         viewModelScope.launch { store.setAccentColor(color) }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch { store.setLanguage(language) }
     }
 
     fun setDynamicColor(enabled: Boolean) {

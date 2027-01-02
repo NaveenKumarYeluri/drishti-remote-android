@@ -56,6 +56,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         update { it.copy(accentColor = color) }
     }
 
+    suspend fun setLanguage(language: AppLanguage) {
+        update { it.copy(language = language) }
+    }
+
     suspend fun setDynamicColor(enabled: Boolean) {
         update { it.copy(dynamicColor = enabled) }
     }
@@ -212,6 +216,7 @@ private object Keys {
     val CONTROLLER_NAME = stringPreferencesKey("controller_name")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val ACCENT_COLOR = stringPreferencesKey("accent_color")
+    val LANGUAGE = stringPreferencesKey("language")
     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
 
     val STREAM_QUALITY = intPreferencesKey("stream_quality")
@@ -269,6 +274,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         controllerName = normalizeControllerName(this[Keys.CONTROLLER_NAME]),
         theme = ThemeMode.fromName(this[Keys.THEME_MODE]),
         accentColor = AccentColor.fromName(this[Keys.ACCENT_COLOR]),
+        language = AppLanguage.fromName(this[Keys.LANGUAGE]),
         dynamicColor = this[Keys.DYNAMIC_COLOR] ?: true,
         stream = stream,
         clipboardAutoSync = this[Keys.CLIPBOARD_AUTO_SYNC] ?: false,
@@ -309,6 +315,7 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.CONTROLLER_NAME] = normalizeControllerName(settings.controllerName)
     this[Keys.THEME_MODE] = settings.theme.name
     this[Keys.ACCENT_COLOR] = settings.accentColor.name
+    this[Keys.LANGUAGE] = settings.language.name
     this[Keys.DYNAMIC_COLOR] = settings.dynamicColor
 
     val stream = settings.stream.normalized()
