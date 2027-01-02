@@ -186,18 +186,27 @@ object HostHandshake {
                     .copy(controllerName = hello.controllerName, authMode = hello.authMode)
             }
 
+            val shouldRekeyP2P = hello.supportsP2PRekey &&
+                transport is dev.drishti.core.transport.RekeyableUdpTransport
             try {
                 transport.sendText(
                     buildJsonObject {
                         put("t", "ok")
                         put("m2", Base64.getEncoder().encodeToString(srp.hostEvidence))
+                        if (shouldRekeyP2P) {
+                            put("p2pRekey", true)
+                        }
                     }.toString(),
                 )
             } catch (_: IOException) {
                 return HostHandshakeResult.fail(HandshakeErrors.CONNECTION_CLOSED)
                     .copy(controllerName = hello.controllerName)
             }
-            val (c2h, h2c) = Srp.deriveSessionKeys(srp.sessionKey)
+            val srpKey = srp.sessionKey
+            if (shouldRekeyP2P) {
+                (transport as? dev.drishti.core.transport.RekeyableUdpTransport)?.rekeySessionToken(srpKey)
+            }
+            val (c2h, h2c) = Srp.deriveSessionKeys(srpKey)
             val hostChannel = SecureChannel(h2c, c2h)
             val active = SecureSession(transport, hostChannel)
             session = active
@@ -266,6 +275,7 @@ object HostHandshake {
         val controllerName: String,
         val viewOnly: Boolean,
         val supportsAdpcmAudio: Boolean,
+        val supportsP2PRekey: Boolean,
         val supportedKdfs: Set<String>,
     )
 
@@ -295,6 +305,7 @@ object HostHandshake {
         val controllerName = sanitizeName(string(obj, "name"))
         val viewOnly = boolean(obj, "viewOnly") ?: false
         val supportsAdpcmAudio = boolean(obj, "supportsAdpcmAudio") ?: false
+        val supportsP2PRekey = boolean(obj, "supportsP2PRekey") ?: false
         val supportedKdfs = stringArray(obj, "supportedKdfs")
         return HelloResult.Success(
             Hello(
@@ -303,6 +314,7 @@ object HostHandshake {
                 controllerName = controllerName,
                 viewOnly = viewOnly,
                 supportsAdpcmAudio = supportsAdpcmAudio,
+                supportsP2PRekey = supportsP2PRekey,
                 supportedKdfs = supportedKdfs,
             ),
         )

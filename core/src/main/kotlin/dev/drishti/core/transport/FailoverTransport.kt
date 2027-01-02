@@ -26,7 +26,7 @@ internal class FailoverTransport(
     private val primary: Transport,
     private val fallback: Transport,
     failoverTimeoutMs: Long = 4_000L,
-) : Transport, FailoverAwareTransport {
+) : Transport, FailoverAwareTransport, RekeyableUdpTransport {
     companion object {
         private const val FRAME_TEXT: Byte = 1
         private const val FRAME_BINARY: Byte = 2
@@ -102,6 +102,10 @@ internal class FailoverTransport(
 
     /** Invoked once when the direct UDP path is abandoned in favor of the relay. */
     override var onSwitchedToFallback: (() -> Unit)? = null
+
+    override fun rekeySessionToken(srpSessionKey: ByteArray) {
+        (primary as? RekeyableUdpTransport)?.rekeySessionToken(srpSessionKey)
+    }
 
     val isUsingFallback: Boolean
         get() = usingFallback

@@ -122,6 +122,22 @@ object Srp {
         return c2h to h2c
     }
 
+    /** Derives a post-SRP 64-bit UDP P2P session token bound to the SRP session key and initial relay token. */
+    fun deriveP2PToken(srpKey: ByteArray, previousToken: Long): Long {
+        val prefix = "drishti/p2p-token/v1".toByteArray(Charsets.US_ASCII)
+        val info = ByteArray(prefix.size + 8)
+        prefix.copyInto(info, 0)
+        for (i in 0 until 8) {
+            info[prefix.size + i] = (previousToken ushr (56 - i * 8)).toByte()
+        }
+        val derived = hkdfSha256(srpKey, info, length = 8)
+        var token = 0L
+        for (i in 0 until 8) {
+            token = (token shl 8) or (derived[i].toLong() and 0xFFL)
+        }
+        return token
+    }
+
     internal fun computeX(
         identity: String,
         secret: String,

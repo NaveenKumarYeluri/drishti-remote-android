@@ -102,9 +102,9 @@ class UdpTransport internal constructor(
     private val socket: UdpDatagramSocket,
     private val remoteAddress: InetAddress,
     private val remotePort: Int,
-    private val sessionToken: Long,
+    @Volatile private var sessionToken: Long,
     private val options: UdpTransportOptions = UdpTransportOptions(),
-) : Transport {
+) : Transport, RekeyableUdpTransport {
     companion object {
         const val MAX_DATAGRAM_BYTES = 1200
         const val MAX_FRAME_BYTES = TcpTransport.MAX_FRAME_BYTES
@@ -149,10 +149,21 @@ class UdpTransport internal constructor(
     val isClosed: Boolean
         get() = closed.get()
 
+    @Volatile
+    private var previousSessionToken: Long? = null
+
     /** True when the peer sent the graceful UDP `bye` control packet. */
     @Volatile
     var peerClosedGracefully: Boolean = false
         private set
+
+    override fun rekeySessionToken(srpSessionKey: ByteArray) {
+        synchronized(lock) {
+            val oldToken = sessionToken
+            previousSessionToken = oldToken
+            sessionToken = dev.drishti.core.crypto.Srp.deriveP2PToken(srpSessionKey, oldToken)
+        }
+    }
 
     private val closed = AtomicBoolean(false)
     private val inboundCompleted = AtomicBoolean(false)
@@ -378,10 +389,23 @@ class UdpTransport internal constructor(
             return false
         }
         val buffer = ByteBuffer.wrap(data)
-        if (buffer.getLong(8) != sessionToken) {
+        val packetToken = buffer.getLong(8)
+        val type = data[4].toInt() and 0xFF
+        val tokenAccepted = synchronized(lock) {
+            val currentToken = sessionToken
+            val previousToken = previousSessionToken
+            if (packetToken == currentToken) {
+                if (previousToken != null) {
+                    previousSessionToken = null
+                }
+                true
+            } else {
+                previousToken != null && packetToken == previousToken && type != PACKET_BYE
+            }
+        }
+        if (!tokenAccepted) {
             return false
         }
-        val type = data[4].toInt() and 0xFF
         val flags = data[5].toInt() and 0xFF
         return when (type) {
             PACKET_DATA -> {

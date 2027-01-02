@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -186,6 +187,7 @@ object ControllerHandshake {
                 put("name", controllerName)
                 put("viewOnly", viewOnly)
                 put("supportsAdpcmAudio", true)
+                put("supportsP2PRekey", true)
                 putJsonArray("supportedKdfs") {
                     for (kdf in Srp.SUPPORTED_KDFS) {
                         add(kdf)
@@ -242,7 +244,11 @@ object ControllerHandshake {
             return PhaseOne.Failure(HandshakeErrors.AUTH_FAILED)
         }
 
-        val (c2h, h2c) = Srp.deriveSessionKeys(clientSrp.sessionKey)
+        val srpKey = clientSrp.sessionKey
+        if (getBoolean(okObj, "p2pRekey") == true) {
+            (transport as? dev.drishti.core.transport.RekeyableUdpTransport)?.rekeySessionToken(srpKey)
+        }
+        val (c2h, h2c) = Srp.deriveSessionKeys(srpKey)
         return PhaseOne.Success(SecureSession(transport, SecureChannel(c2h, h2c)))
     }
 
@@ -276,6 +282,11 @@ object ControllerHandshake {
     private fun getInt(obj: JsonObject, name: String): Int? {
         val element = obj[name] as? JsonPrimitive ?: return null
         return if (element.isString) null else element.intOrNull
+    }
+
+    private fun getBoolean(obj: JsonObject, name: String): Boolean? {
+        val element = obj[name] as? JsonPrimitive ?: return null
+        return element.booleanOrNull
     }
 
     private fun tryFromBase64(value: String?): ByteArray? {

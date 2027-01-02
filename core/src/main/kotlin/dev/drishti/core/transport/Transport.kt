@@ -48,5 +48,10 @@ interface FailoverAwareTransport {
     var onSwitchedToFallback: (() -> Unit)?
 }
 
+/** UDP-backed transport whose packet token can be rotated to an SRP-derived token after authentication. */
+interface RekeyableUdpTransport {
+    fun rekeySessionToken(srpSessionKey: ByteArray)
+}
+
 /** A relay signaling or connection failure. Extends IOException so handshake code maps it to connection_closed. */
 class RelayException(val code: String, message: String) : IOException(message)
