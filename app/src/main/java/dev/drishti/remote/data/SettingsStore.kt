@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.drishti.core.transport.ProxyRules
 import dev.drishti.remote.host.HostUnattended
+import dev.drishti.remote.host.HostVerifierCipher
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -277,7 +278,9 @@ private fun Preferences.toAppSettings(): AppSettings {
         proxyUrl = ProxyRules.normalizeProxyUrl(this[Keys.PROXY_URL]).orEmpty(),
         hostPort = HostRules.normalizePort(this[Keys.HOST_PORT]),
         hostUnattendedSalt = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_SALT]),
-        hostUnattendedVerifier = HostUnattended.sanitizeStored(this[Keys.HOST_UNATTENDED_VERIFIER]),
+        hostUnattendedVerifier = HostUnattended.sanitizeStored(
+            HostVerifierCipher.decrypt(this[Keys.HOST_UNATTENDED_VERIFIER].orEmpty()),
+        ),
         hostShareAudio = this[Keys.HOST_SHARE_AUDIO] ?: false,
         hostEnableP2P = this[Keys.HOST_ENABLE_P2P] ?: true,
         hostCaptureMaxDimension = HostRules.normalizeCaptureMaxDimension(
@@ -334,7 +337,9 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[Keys.PROXY_URL] = ProxyRules.normalizeProxyUrl(settings.proxyUrl).orEmpty()
     this[Keys.HOST_PORT] = HostRules.normalizePort(settings.hostPort)
     this[Keys.HOST_UNATTENDED_SALT] = HostUnattended.sanitizeStored(settings.hostUnattendedSalt)
-    this[Keys.HOST_UNATTENDED_VERIFIER] = HostUnattended.sanitizeStored(settings.hostUnattendedVerifier)
+    this[Keys.HOST_UNATTENDED_VERIFIER] = HostVerifierCipher.encrypt(
+        HostUnattended.sanitizeStored(settings.hostUnattendedVerifier),
+    )
     this[Keys.HOST_SHARE_AUDIO] = settings.hostShareAudio
     this[Keys.HOST_ENABLE_P2P] = settings.hostEnableP2P
     this[Keys.HOST_CAPTURE_MAX_DIMENSION] = HostRules.normalizeCaptureMaxDimension(

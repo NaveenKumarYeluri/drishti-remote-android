@@ -22,6 +22,7 @@ import dev.drishti.core.transport.FailoverAwareTransport
 import dev.drishti.core.transport.ProxyRules
 import dev.drishti.core.transport.RelayException
 import dev.drishti.core.transport.RelayHostConnection
+import dev.drishti.core.transport.TcpTransport
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.upgradeHostRelayToP2P
 import dev.drishti.remote.BuildConfig
@@ -84,7 +85,19 @@ class HostEngine(
         val session: HostSession,
         var transportLabel: String,
         val connectedAtMs: Long,
+        val videoQueue: Channel<VideoFramePacket>,
+        val audioQueue: Channel<ByteArray>,
+        val senderJob: Job,
     )
+
+    private class AuthAttemptState(
+        var failures: Int = 0,
+        var lockedUntilMs: Long = 0L,
+    )
+
+    private val authRateLock = Any()
+    private val authAttempts = HashMap<String, AuthAttemptState>()
+    private var consecutiveCodeFailures = 0
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -730,6 +743,11 @@ class HostEngine(
             }
         }
         try {
+            if (config.relayUrl.trim().startsWith("ws://", ignoreCase = true) ||
+                config.relayUrl.trim().startsWith("http://", ignoreCase = true)
+            ) {
+                AppLog.warn("Host", "Relay URL uses cleartext ws://; metadata is not TLS-protected.")
+            }
             val connection = RelayHostConnection.open(
                 relayUrl = config.relayUrl,
                 deviceId = config.deviceId,
@@ -823,6 +841,29 @@ class HostEngine(
             }
             return
         }
+        val rateKey = if (transportLabel == "Relay") {
+            "relay"
+        } else {
+            (transport as? TcpTransport)?.remoteEndPoint?.substringBeforeLast(':') ?: "direct"
+        }
+        if (isAuthLocked(rateKey)) {
+            AppLog.warn("Host", "Connection throttled due to repeated failed authentication attempts.")
+            try {
+                transport.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            return
+        }
+        if (sessions.size >= MAX_ACTIVE_SESSIONS) {
+            AppLog.info("Host", "Rejected incoming controller: maximum active sessions reached.")
+            try {
+                transport.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            return
+        }
         try {
             var activeTransport = transport
             var label = transportLabel
@@ -860,12 +901,16 @@ class HostEngine(
             )
             val secure = handshake.session
             if (!handshake.success || secure == null) {
+                if (handshake.errorCode == dev.drishti.core.session.HandshakeErrors.AUTH_FAILED) {
+                    recordAuthFailure(rateKey, handshake.authMode)
+                }
                 AppLog.info(
                     "Host",
                     "Controller connection rejected (${handshake.errorCode ?: "unknown"}).",
                 )
                 return
             }
+            recordAuthSuccess(rateKey)
             if (!running) {
                 try {
                     secure.dispose()
@@ -966,10 +1011,48 @@ class HostEngine(
                 },
             )
             sessionHolder = session
+            val videoQueue = Channel<VideoFramePacket>(Channel.CONFLATED)
+            val audioQueue = Channel<ByteArray>(
+                capacity = AUDIO_QUEUE_CAPACITY,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+            )
+            val senderJob = scope.launch {
+                val videoSender = launch {
+                    for (frame in videoQueue) {
+                        try {
+                            session.sendVideoFrame(frame)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
+                val audioSender = launch {
+                    for (pcm in audioQueue) {
+                        try {
+                            session.sendAudio(pcm)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
+                try {
+                    videoSender.join()
+                } finally {
+                    videoSender.cancel()
+                    audioSender.cancel()
+                }
+            }
             val entry = ActiveSessionEntry(
                 session = session,
                 transportLabel = label,
                 connectedAtMs = System.currentTimeMillis(),
+                videoQueue = videoQueue,
+                audioQueue = audioQueue,
+                senderJob = senderJob,
             )
             sessions[sessionId] = entry
             (activeTransport as? FailoverAwareTransport)?.onSwitchedToFallback = {
@@ -995,6 +1078,9 @@ class HostEngine(
                 AppLog.warn("Host", "Session failed (${e.javaClass.simpleName}).")
             } finally {
                 sessions.remove(sessionId)
+                entry.videoQueue.close()
+                entry.audioQueue.close()
+                entry.senderJob.cancel()
                 if (activeFileReceiveSession === sessionHolder) {
                     activeFileReceiveSession = null
                 }
@@ -1076,50 +1162,99 @@ class HostEngine(
     private suspend fun broadcastFrame(frame: VideoFramePacket) {
         // Host recording is local and independent of connected controllers.
         hostRecording.recordFrame(frame)
+        val active = sessions.values.toList()
+        if (active.isEmpty()) {
+            return
+        }
+        for (entry in active) {
+            entry.videoQueue.trySend(frame)
+        }
+    }
+
+    private fun broadcastAudio(pcm: ByteArray) {
+        val active = sessions.values.toList()
+        if (active.isEmpty()) {
+            return
+        }
+        for (entry in active) {
+            entry.audioQueue.trySend(pcm)
+        }
+    }
+
+    private fun broadcastDisplays(displays: List<DisplayInfo>) {
         val active = sessions.values.map { it.session }
         if (active.isEmpty()) {
             return
         }
         for (session in active) {
-            try {
-                session.sendVideoFrame(frame)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // A closed session must not affect capture for other controllers.
+            scope.launch {
+                try {
+                    session.updateDisplays(displays)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A closed session must not affect display updates for other controllers.
+                }
             }
         }
     }
 
-    private suspend fun broadcastAudio(pcm: ByteArray) {
-        val active = sessions.values.map { it.session }
-        if (active.isEmpty()) {
-            return
-        }
-        for (session in active) {
-            try {
-                session.sendAudio(pcm)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // A closed session must not affect audio sharing for other controllers.
+    private fun isAuthLocked(key: String): Boolean {
+        val now = System.currentTimeMillis()
+        return synchronized(authRateLock) {
+            val state = authAttempts[key] ?: return@synchronized false
+            if (state.lockedUntilMs > now) {
+                true
+            } else {
+                if (state.lockedUntilMs != 0L) {
+                    state.lockedUntilMs = 0L
+                }
+                false
             }
         }
     }
 
-    private suspend fun broadcastDisplays(displays: List<DisplayInfo>) {
-        val active = sessions.values.map { it.session }
-        if (active.isEmpty()) {
-            return
-        }
-        for (session in active) {
-            try {
-                session.updateDisplays(displays)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // A closed session must not affect display updates for other controllers.
+    private fun recordAuthFailure(key: String, authMode: String) {
+        val now = System.currentTimeMillis()
+        val rotateCode = synchronized(authRateLock) {
+            if (authAttempts.size >= MAX_RATE_LIMIT_KEYS && !authAttempts.containsKey(key)) {
+                authAttempts.entries.removeIf { it.value.lockedUntilMs in 1..now }
+                if (authAttempts.size >= MAX_RATE_LIMIT_KEYS) {
+                    authAttempts.clear()
+                }
             }
+            val state = authAttempts.getOrPut(key) { AuthAttemptState() }
+            state.failures += 1
+            if (state.failures >= AUTH_LOCKOUT_THRESHOLD) {
+                val backoffMs = when {
+                    state.failures >= AUTH_LOCKOUT_THRESHOLD * 3 -> 60_000L
+                    state.failures >= AUTH_LOCKOUT_THRESHOLD * 2 -> 15_000L
+                    else -> 5_000L
+                }
+                state.lockedUntilMs = now + backoffMs
+            }
+            if (authMode != dev.drishti.core.protocol.ControlTypes.AUTH_PASSWORD) {
+                consecutiveCodeFailures += 1
+                if (consecutiveCodeFailures >= AUTH_LOCKOUT_THRESHOLD) {
+                    consecutiveCodeFailures = 0
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        if (rotateCode) {
+            AppLog.info("Host", "Rotating one-time code after repeated failed attempts.")
+            rotateOneTimeCode()
+        }
+    }
+
+    private fun recordAuthSuccess(key: String) {
+        synchronized(authRateLock) {
+            authAttempts.remove(key)
+            consecutiveCodeFailures = 0
         }
     }
 
@@ -1232,12 +1367,16 @@ class HostEngine(
         val active = sessions.values.toList()
         sessions.clear()
         active.forEach { entry ->
+            entry.videoQueue.close()
+            entry.audioQueue.close()
+            entry.senderJob.cancel()
             try {
                 entry.session.abort()
             } catch (_: Exception) {
                 // ignored
             }
         }
+        clipboard.clearCache()
         try {
             capture?.stop()
         } catch (_: Exception) {
@@ -1275,6 +1414,9 @@ class HostEngine(
         const val HOST_APPROVAL_TIMEOUT_MS = 60_000L
         const val HOST_P2P_TIMEOUT_MS = 3_000L
         private const val AUDIO_QUEUE_CAPACITY = 32
+        private const val MAX_ACTIVE_SESSIONS = 8
+        private const val AUTH_LOCKOUT_THRESHOLD = 5
+        private const val MAX_RATE_LIMIT_KEYS = 128
 
         fun defaultHostName(): String {
             val model = try {

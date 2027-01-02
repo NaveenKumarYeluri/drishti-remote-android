@@ -151,6 +151,7 @@ object HostRuntime {
 
     private val decisions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val consentLock = Any()
+    private var pendingConsentId: String? = null
     private val fileOfferLock = Any()
     private var pendingFileOfferId: String? = null
     private var pendingFileOfferSessionId: String? = null
@@ -351,8 +352,17 @@ object HostRuntime {
     suspend fun askConsent(request: HostConsentRequest, timeoutMs: Long): Boolean {
         val id = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<Boolean>()
-        synchronized(consentLock) {
-            decisions[id] = deferred
+        val accepted = synchronized(consentLock) {
+            if (pendingConsentId != null) {
+                false
+            } else {
+                pendingConsentId = id
+                decisions[id] = deferred
+                true
+            }
+        }
+        if (!accepted) {
+            return false
         }
         val expiresAt = System.currentTimeMillis() + timeoutMs
         _state.update { current ->
@@ -383,7 +393,12 @@ object HostRuntime {
                 false
             }
         } finally {
-            decisions.remove(id)
+            synchronized(consentLock) {
+                if (pendingConsentId == id) {
+                    pendingConsentId = null
+                }
+                decisions.remove(id)
+            }
             _state.update { current ->
                 if (current.pendingConsent?.id == id) {
                     current.copy(
@@ -403,7 +418,13 @@ object HostRuntime {
     }
 
     fun respondConsent(id: String, allow: Boolean) {
-        decisions.remove(id)?.complete(allow)
+        val deferred = synchronized(consentLock) {
+            if (pendingConsentId == id) {
+                pendingConsentId = null
+            }
+            decisions.remove(id)
+        }
+        deferred?.complete(allow)
     }
 
     /**
@@ -491,6 +512,7 @@ object HostRuntime {
 
     private fun denyPendingConsent() {
         val pending = synchronized(consentLock) {
+            pendingConsentId = null
             val entries = decisions.entries.toList()
             decisions.clear()
             entries

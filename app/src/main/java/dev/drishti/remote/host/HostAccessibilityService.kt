@@ -51,7 +51,7 @@ class HostAccessibilityService : AccessibilityService() {
      * global, volume or media action. Returns true when the event was recognized.
      */
     fun handleKey(vk: Int, down: Boolean): Boolean {
-        synchronized(keyLock) {
+        val modifiers = synchronized(keyLock) {
             val modifier = HostKeyMapper.modifierFor(vk)
             if (modifier != null) {
                 keyModifiers = HostKeyMapper.withModifier(keyModifiers, modifier, down)
@@ -60,10 +60,11 @@ class HostAccessibilityService : AccessibilityService() {
             if (!down) {
                 return false
             }
-            val focus = focusedEditableNode()
-            val action = HostKeyMapper.mapKey(vk, keyModifiers, focus != null) ?: return false
-            return applyKeyAction(action, focus)
+            keyModifiers
         }
+        val focus = focusedEditableNode()
+        val action = HostKeyMapper.mapKey(vk, modifiers, focus != null) ?: return false
+        return applyKeyAction(action, focus)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
