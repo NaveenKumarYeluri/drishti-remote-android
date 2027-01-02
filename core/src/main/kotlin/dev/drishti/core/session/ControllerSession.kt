@@ -2,6 +2,7 @@ package dev.drishti.core.session
 
 import dev.drishti.core.crypto.SecureChannelException
 import dev.drishti.core.protocol.AudioAdpcmCodec
+import dev.drishti.core.protocol.AudioRules
 import dev.drishti.core.protocol.ChatMessage
 import dev.drishti.core.protocol.ChatRules
 import dev.drishti.core.protocol.ChatSendResult
