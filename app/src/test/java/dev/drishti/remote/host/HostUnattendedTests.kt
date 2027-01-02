@@ -51,6 +51,6 @@ class HostUnattendedTests {
         )
         assertEquals("", HostUnattended.sanitizeStored(null))
         assertEquals("abc", HostUnattended.sanitizeStored("  abc  "))
-        assertEquals(512, HostUnattended.sanitizeStored("x".repeat(600)).length)
+        assertEquals(1024, HostUnattended.sanitizeStored("x".repeat(1200)).length)
     }
 }
