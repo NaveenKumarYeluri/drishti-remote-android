@@ -70,6 +70,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.drishti.core.localization.AppStrings
 import dev.drishti.core.net.PairingInfo
 import dev.drishti.core.net.PairingLink
 import dev.drishti.core.net.QrCodeEncoder
@@ -272,7 +273,7 @@ fun HostScreen(
                                 onClick = { showQrDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Show pairing QR")
+                                Text(AppStrings.get("action.show_qr", settings.language.code))
                             }
                         }
                         InfoRow(
@@ -404,7 +405,7 @@ fun HostScreen(
                                     onClick = { AndroidHostService.disconnectSession(context, session.id) },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("Disconnect ${session.controllerName}")
+                                    Text("${AppStrings.get("action.disconnect", settings.language.code)} ${session.controllerName}")
                                 }
                             }
                             val activeReceive = hostState.activeFileReceive

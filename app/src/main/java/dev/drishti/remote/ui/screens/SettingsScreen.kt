@@ -57,6 +57,7 @@ import dev.drishti.core.transport.ProxyRules
 import dev.drishti.remote.BuildConfig
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.SessionFormat
+import dev.drishti.core.localization.AppStrings
 import dev.drishti.remote.data.AccentColor
 import dev.drishti.remote.data.AppLanguage
 import dev.drishti.remote.data.ThemeMode
@@ -180,7 +181,7 @@ fun SettingsScreen(
         item {
             SectionCard(title = "Appearance", icon = Icons.Filled.Settings) {
                 Text(
-                    text = "Theme",
+                    text = AppStrings.get("settings.theme", settings.language.code),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -204,7 +205,7 @@ fun SettingsScreen(
                     enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                 )
                 Text(
-                    text = "Accent color",
+                    text = AppStrings.get("settings.accent_color", settings.language.code),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -226,9 +227,14 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    text = "Language",
+                    text = AppStrings.get("settings.language", settings.language.code),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = AppStrings.get("settings.language_hint", settings.language.code),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),

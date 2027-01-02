@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.drishti.core.crypto.OneTimeCode
+import dev.drishti.core.localization.AppStrings
 import dev.drishti.core.net.PairingLink
 import dev.drishti.core.protocol.ControlTypes
 import dev.drishti.remote.data.AddressBookRules
@@ -291,7 +292,7 @@ fun ConnectScreen(
                         applyPairingLink(text)
                     },
                 ) {
-                    Text("Paste pairing link")
+                    Text(AppStrings.get("action.paste_pairing_link", settings.language.code))
                 }
                 pairingNotice?.let { notice ->
                     Text(
