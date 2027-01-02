@@ -120,74 +120,76 @@ object AndroidRecordingMp4Exporter {
             var trackIndex = -1
             var idlePolls = 0
 
-            while (!outputDone) {
-                if (isCancelled()) {
-                    throw RecordingMp4ExportCancelledException()
-                }
-
-                if (!inputDone) {
-                    val inputIndex = encoder.dequeueInputBuffer(10_000L)
-                    if (inputIndex >= 0) {
-                        if (frameIndex < frames.size) {
-                            val argb = decodeFrame(recording, frameIndex, width, height)
-                            val inputImage = encoder.getInputImage(inputIndex)
-                                ?: throw RecordingMp4ExportException("The H.264 encoder did not provide an input image.")
-                            fillYuvImage(inputImage, argb, width, height)
-                            val presentationTimeUs = timestampsUs[frameIndex]
-                            encoder.queueInputBuffer(inputIndex, 0, bytesPerFrame, presentationTimeUs, 0)
-                            frameIndex++
-                            onProgress((frameIndex * 100 / frames.size).coerceIn(0, 100))
-                            idlePolls = 0
-                        } else {
-                            encoder.queueInputBuffer(
-                                inputIndex,
-                                0,
-                                0,
-                                endTimestampUs,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
-                        }
-                    }
-                }
-
-                val outputIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
-                when {
-                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (muxerStarted) {
-                            throw RecordingMp4ExportException("The H.264 encoder changed format unexpectedly.")
-                        }
-                        trackIndex = mediaMuxer.addTrack(encoder.outputFormat)
-                        mediaMuxer.start()
-                        muxerStarted = true
-                        idlePolls = 0
+            recording.openFrameReader().use { reader ->
+                while (!outputDone) {
+                    if (isCancelled()) {
+                        throw RecordingMp4ExportCancelledException()
                     }
 
-                    outputIndex >= 0 -> {
-                        val outputBuffer = encoder.getOutputBuffer(outputIndex)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                            bufferInfo.size = 0
-                        }
-                        if (bufferInfo.size > 0) {
-                            if (!muxerStarted || outputBuffer == null) {
-                                throw RecordingMp4ExportException("The MP4 muxer is not ready.")
+                    if (!inputDone) {
+                        val inputIndex = encoder.dequeueInputBuffer(10_000L)
+                        if (inputIndex >= 0) {
+                            if (frameIndex < frames.size) {
+                                val argb = decodeFrame(reader, frameIndex, width, height)
+                                val inputImage = encoder.getInputImage(inputIndex)
+                                    ?: throw RecordingMp4ExportException("The H.264 encoder did not provide an input image.")
+                                fillYuvImage(inputImage, argb, width, height)
+                                val presentationTimeUs = timestampsUs[frameIndex]
+                                encoder.queueInputBuffer(inputIndex, 0, bytesPerFrame, presentationTimeUs, 0)
+                                frameIndex++
+                                onProgress((frameIndex * 100 / frames.size).coerceIn(0, 100))
+                                idlePolls = 0
+                            } else {
+                                encoder.queueInputBuffer(
+                                    inputIndex,
+                                    0,
+                                    0,
+                                    endTimestampUs,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                                )
+                                inputDone = true
                             }
-                            outputBuffer.position(bufferInfo.offset)
-                            outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                            mediaMuxer.writeSampleData(trackIndex, outputBuffer, bufferInfo)
                         }
-                        encoder.releaseOutputBuffer(outputIndex, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            outputDone = true
-                        }
-                        idlePolls = 0
                     }
 
-                    else -> {
-                        if (inputDone) {
-                            idlePolls++
-                            if (idlePolls > 1000) {
-                                throw RecordingMp4ExportException("The video encoder did not finish in time.")
+                    val outputIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    when {
+                        outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (muxerStarted) {
+                                throw RecordingMp4ExportException("The H.264 encoder changed format unexpectedly.")
+                            }
+                            trackIndex = mediaMuxer.addTrack(encoder.outputFormat)
+                            mediaMuxer.start()
+                            muxerStarted = true
+                            idlePolls = 0
+                        }
+
+                        outputIndex >= 0 -> {
+                            val outputBuffer = encoder.getOutputBuffer(outputIndex)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                                bufferInfo.size = 0
+                            }
+                            if (bufferInfo.size > 0) {
+                                if (!muxerStarted || outputBuffer == null) {
+                                    throw RecordingMp4ExportException("The MP4 muxer is not ready.")
+                                }
+                                outputBuffer.position(bufferInfo.offset)
+                                outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                                mediaMuxer.writeSampleData(trackIndex, outputBuffer, bufferInfo)
+                            }
+                            encoder.releaseOutputBuffer(outputIndex, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputDone = true
+                            }
+                            idlePolls = 0
+                        }
+
+                        else -> {
+                            if (inputDone) {
+                                idlePolls++
+                                if (idlePolls > 1000) {
+                                    throw RecordingMp4ExportException("The video encoder did not finish in time.")
+                                }
                             }
                         }
                     }
@@ -236,13 +238,27 @@ object AndroidRecordingMp4Exporter {
     }
 
     private fun decodeFrame(
-        recording: SessionRecordingFile,
+        reader: SessionRecordingFile.FrameReader,
         index: Int,
         targetWidth: Int,
         targetHeight: Int,
     ): IntArray {
-        val data = recording.readFrameData(index)
-        val decoded = BitmapFactory.decodeByteArray(data, 0, data.size)
+        val data = reader.readFrameData(index)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+            bounds.outWidth > MAX_DECODE_DIMENSION || bounds.outHeight > MAX_DECODE_DIMENSION
+        ) {
+            throw RecordingMp4ExportException("A video frame has unsupported dimensions.")
+        }
+        var sample = 1
+        val maxSide = maxOf(targetWidth, targetHeight) * 2
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (longest / sample > maxSide) {
+            sample *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = BitmapFactory.decodeByteArray(data, 0, data.size, decodeOptions)
             ?: throw RecordingMp4ExportException("Could not decode a video frame.")
 
         var source = decoded
@@ -293,11 +309,24 @@ object AndroidRecordingMp4Exporter {
         writePlane(planes[2], yuv, ySize + chromaSize, chromaWidth, chromaHeight)
     }
 
+    private const val MAX_DECODE_DIMENSION = 16_384
+
     private fun writePlane(plane: Image.Plane, data: ByteArray, offset: Int, columns: Int, rows: Int) {
         val buffer = plane.buffer
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
         val limit = buffer.limit()
+        if (pixelStride == 1) {
+            for (row in 0 until rows) {
+                val sourceRow = offset + row * columns
+                val bufferRow = row * rowStride
+                if (bufferRow >= limit) break
+                val count = minOf(columns, limit - bufferRow)
+                buffer.position(bufferRow)
+                buffer.put(data, sourceRow, count)
+            }
+            return
+        }
         for (row in 0 until rows) {
             val sourceRow = offset + row * columns
             val bufferRow = row * rowStride

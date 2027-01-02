@@ -21,6 +21,7 @@ import dev.drishti.core.protocol.DisplayInfo
 import dev.drishti.core.protocol.VideoFramePacket
 import dev.drishti.core.session.HostStreamConfig
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -72,6 +73,7 @@ class HostScreenCapture(
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var frameChannel: Channel<Bitmap>? = null
+    private val bitmapPool = ConcurrentLinkedQueue<Bitmap>()
     private var encoderJob: Job? = null
     private var frameId: Int = 0
     private var lastEncodedAtMs: Long = 0L
@@ -142,7 +144,10 @@ class HostScreenCapture(
                 return false
             }
             imageReader = reader
-            val channel = Channel<Bitmap>(Channel.CONFLATED)
+            val channel = Channel<Bitmap>(
+                capacity = Channel.CONFLATED,
+                onUndeliveredElement = { bitmap -> releaseBitmap(bitmap) },
+            )
             frameChannel = channel
             attachReaderListener(reader, width, height, channel, captureHandler)
 
@@ -306,6 +311,7 @@ class HostScreenCapture(
     }
 
     private suspend fun encodeLoop(channel: Channel<Bitmap>) {
+        val output = ByteArrayOutputStream(64 * 1024)
         for (bitmap in channel) {
             try {
                 if (stopped) {
@@ -322,13 +328,16 @@ class HostScreenCapture(
                 }
                 lastEncodedAtMs = now
                 val scaled = scaleBitmap(bitmap, current.scale)
-                val output = ByteArrayOutputStream()
+                output.reset()
                 val ok = try {
                     scaled.compress(Bitmap.CompressFormat.JPEG, current.quality.coerceIn(30, 95), output)
                 } catch (_: Exception) {
                     false
                 }
                 if (!ok) {
+                    if (scaled !== bitmap) {
+                        scaled.recycle()
+                    }
                     continue
                 }
                 val packet = VideoFramePacket(
@@ -352,9 +361,7 @@ class HostScreenCapture(
                     // A closed session must not stop capture for other controllers.
                 }
             } finally {
-                if (!bitmap.isRecycled) {
-                    bitmap.recycle()
-                }
+                releaseBitmap(bitmap)
             }
         }
     }
@@ -450,6 +457,7 @@ class HostScreenCapture(
         } catch (_: Exception) {
             // ignored
         }
+        drainBitmapPool()
     }
 
     private fun cleanupProjection() {
@@ -502,6 +510,39 @@ class HostScreenCapture(
         stopped = true
     }
 
+    private fun acquireBitmap(width: Int, height: Int): Bitmap {
+        while (true) {
+            val candidate = bitmapPool.poll() ?: break
+            if (!candidate.isRecycled && candidate.width == width && candidate.height == height) {
+                return candidate
+            }
+            if (!candidate.isRecycled) {
+                candidate.recycle()
+            }
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun releaseBitmap(bitmap: Bitmap) {
+        if (bitmap.isRecycled) {
+            return
+        }
+        if (stopped || bitmapPool.size >= BITMAP_POOL_SIZE) {
+            bitmap.recycle()
+            return
+        }
+        bitmapPool.offer(bitmap)
+    }
+
+    private fun drainBitmapPool() {
+        while (true) {
+            val candidate = bitmapPool.poll() ?: break
+            if (!candidate.isRecycled) {
+                candidate.recycle()
+            }
+        }
+    }
+
     private fun imageToBitmap(image: Image, width: Int, height: Int): Bitmap {
         val plane = image.planes[0]
         val buffer = plane.buffer
@@ -509,18 +550,20 @@ class HostScreenCapture(
         val rowStride = plane.rowStride
         val rowPadding = rowStride - pixelStride * width
         val paddedWidth = width + if (pixelStride > 0) rowPadding / pixelStride else 0
-        val padded = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+        val padded = acquireBitmap(paddedWidth, height)
+        buffer.rewind()
         padded.copyPixelsFromBuffer(buffer)
         if (paddedWidth == width) {
             return padded
         }
         val cropped = Bitmap.createBitmap(padded, 0, 0, width, height)
-        padded.recycle()
+        releaseBitmap(padded)
         return cropped
     }
 
     companion object {
         const val DEFAULT_CAPTURE_DIMENSION = 1920
+        private const val BITMAP_POOL_SIZE = 2
         private const val MIN_CAPTURE_DIMENSION = 640
         private const val MAX_CAPTURE_DIMENSION_VALUE = 3840
 

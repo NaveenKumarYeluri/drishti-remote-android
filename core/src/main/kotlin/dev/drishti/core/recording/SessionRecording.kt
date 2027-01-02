@@ -509,6 +509,27 @@ class SessionRecordingFile private constructor(
         }
     }
 
+    /** Opens a reusable random-access reader to avoid reopening the file for every frame. */
+    fun openFrameReader(): FrameReader = FrameReader(File(filePath), frames)
+
+    class FrameReader internal constructor(
+        file: File,
+        private val frames: List<SessionRecordingFrameInfo>,
+    ) : Closeable {
+        private val stream = RandomAccessFile(file, "r")
+
+        fun readFrameData(index: Int): ByteArray {
+            require(index in frames.indices) { "Frame index is out of range." }
+            val frame = frames[index]
+            stream.seek(frame.offset)
+            return stream.readExact(frame.length)
+        }
+
+        override fun close() {
+            stream.close()
+        }
+    }
+
     companion object {
         private const val MAX_ACCEPTED_FILE_BYTES =
             SessionRecordingConstants.MAX_FILE_BYTES + 1024L * 1024L

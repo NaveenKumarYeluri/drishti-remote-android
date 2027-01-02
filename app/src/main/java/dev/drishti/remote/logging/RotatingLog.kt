@@ -245,30 +245,43 @@ class RotatingLog(
             }
         }.trim()
 
-        private fun formatUtcMillis(timestampMs: Long): String {
-            val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-            formatter.timeZone = TimeZone.getTimeZone("UTC")
-            return formatter.format(Date(timestampMs.coerceAtLeast(0L)))
+        private val utcMillisFormatter: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
         }
+
+        private val utcMillisParser: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                    isLenient = false
+                }
+        }
+
+        private val utcDisplayFormatter: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+        }
+
+        private fun formatUtcMillis(timestampMs: Long): String =
+            utcMillisFormatter.get()!!.format(Date(timestampMs.coerceAtLeast(0L)))
 
         internal fun parseLineTimestampMs(line: String): Long? {
             if (line.length < 26 || line[0] != '[' || line[25] != ']') {
                 return null
             }
             return try {
-                val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                formatter.timeZone = TimeZone.getTimeZone("UTC")
-                formatter.isLenient = false
-                formatter.parse(line.substring(1, 25))?.time
+                utcMillisParser.get()!!.parse(line.substring(1, 25))?.time
             } catch (_: Exception) {
                 null
             }
         }
 
-        fun formatUtc(timestampMs: Long): String {
-            val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US)
-            formatter.timeZone = TimeZone.getTimeZone("UTC")
-            return formatter.format(Date(timestampMs.coerceAtLeast(0L)))
-        }
+        fun formatUtc(timestampMs: Long): String =
+            utcDisplayFormatter.get()!!.format(Date(timestampMs.coerceAtLeast(0L)))
     }
 }

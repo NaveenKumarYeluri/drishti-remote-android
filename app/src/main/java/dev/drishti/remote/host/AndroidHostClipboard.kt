@@ -10,6 +10,7 @@ import dev.drishti.core.session.HostClipboardFileBatch
 import dev.drishti.core.session.HostClipboardSink
 import dev.drishti.remote.transfer.ContentUriFileSource
 import dev.drishti.remote.ui.input.AndroidClipboard
+import java.lang.ref.SoftReference
 
 /**
  * Android clipboard bridge for the host session. Text, PNG image and copied-file reads use the
@@ -26,11 +27,20 @@ class AndroidHostClipboard(context: Context) : HostClipboardSink {
 
     private var cachedClipStamp: Long? = null
     private var cachedClipUri: String? = null
-    private var cachedImagePng: ByteArray? = null
+    private var cachedImagePng: SoftReference<ByteArray>? = null
 
     private var cachedFilesStamp: Long? = null
     private var cachedFilesKey: String? = null
     private var cachedFileBatch: HostClipboardFileBatch? = null
+
+    fun clearCache() {
+        cachedClipStamp = null
+        cachedClipUri = null
+        cachedImagePng = null
+        cachedFilesStamp = null
+        cachedFilesKey = null
+        cachedFileBatch = null
+    }
 
     override fun readText(): String? = AndroidClipboard.read(appContext)
 
@@ -47,12 +57,12 @@ class AndroidHostClipboard(context: Context) : HostClipboardSink {
         val stamp = clip.description.timestamp
         val uri = if (clip.itemCount > 0) clip.getItemAt(0).uri?.toString() else null
         if (cachedClipStamp == stamp && cachedClipUri == uri) {
-            return cachedImagePng
+            cachedImagePng?.get()?.let { return it }
         }
         val png = AndroidClipboard.readImagePng(appContext)
         cachedClipStamp = stamp
         cachedClipUri = uri
-        cachedImagePng = png
+        cachedImagePng = png?.let { SoftReference(it) }
         return png
     }
 
