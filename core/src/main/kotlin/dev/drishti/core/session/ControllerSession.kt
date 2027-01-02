@@ -81,6 +81,7 @@ data class ControllerSessionInfo(
     val supportsClipboard: Boolean = false,
     val supportsFileTransfer: Boolean = false,
     val supportsAudio: Boolean = false,
+    val supportsMicrophone: Boolean = false,
     val audioCodec: String = AudioAdpcmCodec.CODEC_PCM,
     val protocolVersion: Int? = null,
 ) {
@@ -175,6 +176,16 @@ class ControllerSession private constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val audioChunks: SharedFlow<ByteArray> = _audioChunks.asSharedFlow()
+
+    /**
+     * Validated opt-in microphone PCM chunks from the host, emitted only when the host
+     * advertised `supportsMicrophone`. Old chunks are dropped if playback falls behind.
+     */
+    private val _microphoneChunks = MutableSharedFlow<ByteArray>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val microphoneChunks: SharedFlow<ByteArray> = _microphoneChunks.asSharedFlow()
 
     val transportKind: TransportKind
         get() = secureSession.transportKind
@@ -320,8 +331,18 @@ class ControllerSession private constructor(
                             }
                         }
                     }
-                    is SessionPacket.MicrophoneAudio,
-                    is SessionPacket.MicrophoneAudioAdpcm -> Unit
+                    is SessionPacket.MicrophoneAudio -> {
+                        if (info.supportsMicrophone) {
+                            _microphoneChunks.tryEmit(packet.pcm)
+                        }
+                    }
+                    is SessionPacket.MicrophoneAudioAdpcm -> {
+                        if (info.supportsMicrophone && info.supportsAdpcmAudio) {
+                            AudioAdpcmCodec.decodeChunk(packet.data)?.let { pcm ->
+                                _microphoneChunks.tryEmit(pcm)
+                            }
+                        }
+                    }
                     is SessionPacket.Control -> {
                         val message = packet.message
                         when (message.type) {
@@ -542,7 +563,8 @@ class ControllerSession private constructor(
                 supportsFileTransfer = !effectiveViewOnly && (sessionInfo.supportsFileTransfer ?: false),
                 // Audio is playback only, so it stays available in view-only sessions.
                 supportsAudio = sessionInfo.supportsAudio ?: false,
-                audioCodec = if ((sessionInfo.supportsAudio ?: false) &&
+                supportsMicrophone = sessionInfo.supportsMicrophone ?: false,
+                audioCodec = if (((sessionInfo.supportsAudio ?: false) || (sessionInfo.supportsMicrophone ?: false)) &&
                     sessionInfo.audioCodec.equals(AudioAdpcmCodec.CODEC_ADPCM, ignoreCase = true)
                 ) {
                     AudioAdpcmCodec.CODEC_ADPCM
