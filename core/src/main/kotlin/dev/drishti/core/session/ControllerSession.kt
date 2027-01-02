@@ -82,6 +82,7 @@ data class ControllerSessionInfo(
     val supportsFileTransfer: Boolean = false,
     val supportsAudio: Boolean = false,
     val supportsMicrophone: Boolean = false,
+    val supportsControllerMicrophone: Boolean = false,
     val audioCodec: String = AudioAdpcmCodec.CODEC_PCM,
     val protocolVersion: Int? = null,
 ) {
@@ -235,6 +236,21 @@ class ControllerSession private constructor(
     /** Switches the host to the display at [index] from [ControllerSessionInfo.displays]. */
     suspend fun selectDisplay(index: Int) {
         secureSession.sendControl(ControlMessage(type = ControlTypes.SELECT_DISPLAY, display = index))
+    }
+
+    /**
+     * Sends one opt-in controller-to-host microphone PCM chunk (encoded as IMA ADPCM when
+     * negotiated). Silently ignored in view-only sessions or when the host did not opt in.
+     */
+    suspend fun sendMicrophoneAudio(pcm: ByteArray) {
+        if (!info.supportsControllerMicrophone || info.viewOnly || !AudioRules.isValidChunk(pcm)) {
+            return
+        }
+        if (info.supportsAdpcmAudio) {
+            secureSession.sendMicrophoneAudioAdpcm(AudioAdpcmCodec.encodeChunk(pcm))
+        } else {
+            secureSession.sendMicrophoneAudio(pcm)
+        }
     }
 
     /** Asks the host to send its current clipboard text. */
@@ -564,7 +580,10 @@ class ControllerSession private constructor(
                 // Audio is playback only, so it stays available in view-only sessions.
                 supportsAudio = sessionInfo.supportsAudio ?: false,
                 supportsMicrophone = sessionInfo.supportsMicrophone ?: false,
-                audioCodec = if (((sessionInfo.supportsAudio ?: false) || (sessionInfo.supportsMicrophone ?: false)) &&
+                supportsControllerMicrophone = !effectiveViewOnly && (sessionInfo.supportsControllerMicrophone ?: false),
+                audioCodec = if (((sessionInfo.supportsAudio ?: false) ||
+                        (sessionInfo.supportsMicrophone ?: false) ||
+                        (!effectiveViewOnly && (sessionInfo.supportsControllerMicrophone ?: false))) &&
                     sessionInfo.audioCodec.equals(AudioAdpcmCodec.CODEC_ADPCM, ignoreCase = true)
                 ) {
                     AudioAdpcmCodec.CODEC_ADPCM

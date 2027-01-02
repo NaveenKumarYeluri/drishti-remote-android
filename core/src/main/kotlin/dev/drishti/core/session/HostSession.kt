@@ -160,6 +160,8 @@ class HostSession(
     private val audioSupported: Boolean = false,
     private val audioAdpcmSupported: Boolean = false,
     private val microphoneSupported: Boolean = false,
+    private val controllerMicrophoneSupported: Boolean = false,
+    private val onControllerMicrophone: ((ByteArray) -> Unit)? = null,
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
     private val onIncomingFileProgress: ((FileTransferProgress?) -> Unit)? = null,
@@ -285,8 +287,20 @@ class HostSession(
                         is SessionPacket.Video -> Unit
                         is SessionPacket.Audio -> Unit
                         is SessionPacket.AudioAdpcm -> Unit
-                        is SessionPacket.MicrophoneAudio -> Unit
-                        is SessionPacket.MicrophoneAudioAdpcm -> Unit
+                        is SessionPacket.MicrophoneAudio -> {
+                            if (controllerMicrophoneSupported && !viewOnly && AudioRules.isValidChunk(packet.pcm)) {
+                                onControllerMicrophone?.invoke(packet.pcm)
+                            }
+                        }
+                        is SessionPacket.MicrophoneAudioAdpcm -> {
+                            if (controllerMicrophoneSupported && !viewOnly && audioAdpcmSupported) {
+                                AudioAdpcmCodec.decodeChunk(packet.data)?.let { pcm ->
+                                    if (AudioRules.isValidChunk(pcm)) {
+                                        onControllerMicrophone?.invoke(pcm)
+                                    }
+                                }
+                            }
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -394,7 +408,8 @@ class HostSession(
                 supportsFileTransfer = !viewOnly && fileReceiver != null,
                 supportsAudio = audioSupported,
                 supportsMicrophone = microphoneSupported,
-                audioCodec = if ((audioSupported || microphoneSupported) && audioAdpcmSupported) {
+                supportsControllerMicrophone = if (controllerMicrophoneSupported && !viewOnly) true else null,
+                audioCodec = if ((audioSupported || microphoneSupported || (controllerMicrophoneSupported && !viewOnly)) && audioAdpcmSupported) {
                     AudioAdpcmCodec.CODEC_ADPCM
                 } else {
                     null
