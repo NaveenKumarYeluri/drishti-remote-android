@@ -44,6 +44,7 @@ import dev.drishti.remote.audio.AndroidAudioPlayback
 import dev.drishti.remote.audio.AudioUiState
 import dev.drishti.remote.audio.NoOpAudioFocusManager
 import dev.drishti.remote.audio.SessionAudioController
+import dev.drishti.remote.host.HostMicrophoneCapture
 import dev.drishti.remote.data.AppSettings
 import dev.drishti.remote.data.ConnectErrors
 import dev.drishti.remote.data.ConnectRules
@@ -210,6 +211,10 @@ class SessionViewModel(
     )
     val microphoneState: StateFlow<AudioUiState> = microphoneController.state
     val microphoneMessages: SharedFlow<String> = microphoneController.messages
+
+    private var controllerMicCapture: HostMicrophoneCapture? = null
+    private val _controllerMicActive = MutableStateFlow(false)
+    val controllerMicActive: StateFlow<Boolean> = _controllerMicActive.asStateFlow()
 
     private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Idle)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -396,6 +401,50 @@ class SessionViewModel(
 
     fun toggleMicrophoneMute() {
         microphoneController.toggleMute()
+    }
+
+    fun toggleControllerMicrophone() {
+        val current = active ?: return
+        if (!current.info.supportsControllerMicrophone || current.info.viewOnly) {
+            return
+        }
+        if (_controllerMicActive.value) {
+            stopControllerMicrophone()
+            return
+        }
+        val session = current.session
+        val capture = HostMicrophoneCapture(
+            context = appContext,
+            onChunk = { pcm ->
+                if (_controllerMicActive.value) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching { session.sendMicrophoneAudio(pcm) }
+                    }
+                }
+            },
+            onFailure = { reason ->
+                stopControllerMicrophone()
+                AppLog.warn("Audio", "Controller microphone stopped: $reason")
+            },
+        )
+        if (capture.start()) {
+            controllerMicCapture = capture
+            _controllerMicActive.value = true
+        } else {
+            capture.stop()
+            AppLog.warn("Audio", "Controller microphone failed to start.")
+        }
+    }
+
+    private fun stopControllerMicrophone() {
+        val capture = controllerMicCapture
+        controllerMicCapture = null
+        _controllerMicActive.value = false
+        try {
+            capture?.stop()
+        } catch (_: Exception) {
+            // ignored
+        }
     }
 
     /**
@@ -1368,6 +1417,7 @@ class SessionViewModel(
         recordingManager.endSession()
         audioController.onSessionClosed()
         microphoneController.onSessionClosed()
+        stopControllerMicrophone()
         stopTransferEngine()
         stopInputSender()
         _reconnectNeedsSecret.value = false
@@ -1427,6 +1477,7 @@ class SessionViewModel(
         recordingManager.dispose()
         audioController.dispose()
         microphoneController.dispose()
+        stopControllerMicrophone()
         stopTransferEngine()
         stopInputSender()
         // Do not close a live controller session when only the Activity/ViewModel is destroyed:

@@ -103,6 +103,7 @@ private data class HostStartRequest(
     val unattendedVerifier: String,
     val shareAudio: Boolean,
     val shareMicrophone: Boolean,
+    val acceptControllerMicrophone: Boolean,
     val enableP2P: Boolean,
     val captureMaxDimension: Int,
     val autoAcceptFiles: Boolean,
@@ -181,6 +182,7 @@ fun HostScreen(
                 unattendedVerifier = request.unattendedVerifier,
                 shareAudio = request.shareAudio,
                 shareMicrophone = request.shareMicrophone,
+                acceptControllerMicrophone = request.acceptControllerMicrophone,
                 enableP2P = request.enableP2P,
                 captureMaxDimension = request.captureMaxDimension,
                 autoAcceptFiles = request.autoAcceptFiles,
@@ -655,6 +657,7 @@ fun HostScreen(
                                 unattendedVerifier = settings.hostUnattendedVerifier,
                                 shareAudio = settings.hostShareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
                                 shareMicrophone = settings.hostShareMicrophone,
+                                acceptControllerMicrophone = settings.hostAcceptControllerMicrophone,
                                 enableP2P = settings.hostEnableP2P,
                                 captureMaxDimension = HostRules.normalizeCaptureMaxDimension(settings.hostCaptureMaxDimension),
                                 autoAcceptFiles = settings.hostAutoAcceptFiles,
@@ -1085,6 +1088,14 @@ private fun HostAudioCard(
                 color = MaterialTheme.colorScheme.error,
             )
         }
+        ToggleRow(
+            title = "Allow controller microphone (opt-in)",
+            description = "Let full-control viewers send live microphone audio to this device's speakers (off by default; blocked in view-only sessions). Never recorded or logged. Changes apply next hosting start.",
+            checked = settings.hostAcceptControllerMicrophone,
+            onCheckedChange = { enabled ->
+                settingsViewModel.setHostAcceptControllerMicrophone(enabled)
+            },
+        )
     }
 }
 

@@ -26,6 +26,9 @@ import dev.drishti.core.transport.TcpTransport
 import dev.drishti.core.transport.Transport
 import dev.drishti.core.transport.upgradeHostRelayToP2P
 import dev.drishti.remote.BuildConfig
+import dev.drishti.remote.audio.AndroidAudioPlayback
+import dev.drishti.remote.audio.NoOpAudioFocusManager
+import dev.drishti.remote.audio.SessionAudioController
 import dev.drishti.remote.data.ConnectionRoute
 import dev.drishti.remote.data.HostRules
 import dev.drishti.remote.data.SessionDirection
@@ -76,6 +79,7 @@ class HostEngine(
         val unattendedVerifier: String = "",
         val shareAudio: Boolean = false,
         val shareMicrophone: Boolean = false,
+        val acceptControllerMicrophone: Boolean = false,
         val enableP2P: Boolean = true,
         val captureMaxDimension: Int = HostRules.DEFAULT_CAPTURE_MAX_DIMENSION,
         val autoAcceptFiles: Boolean = false,
@@ -1039,6 +1043,15 @@ class HostEngine(
             val display = capture?.displayInfo ?: defaultDisplayInfo()
             val sessionId = UUID.randomUUID().toString()
             var sessionHolder: HostSession? = null
+            val acceptControllerMic = config.acceptControllerMicrophone && !handshake.viewOnly
+            val controllerMicPlayback = if (acceptControllerMic) {
+                SessionAudioController(
+                    playback = AndroidAudioPlayback(),
+                    audioFocus = NoOpAudioFocusManager(),
+                ).also { it.onConnected(true) }
+            } else {
+                null
+            }
             val session = HostSession(
                 secure = secure,
                 controllerName = handshake.controllerName,
@@ -1080,6 +1093,10 @@ class HostEngine(
                 audioSupported = audioCapture?.isRunning == true,
                 audioAdpcmSupported = handshake.supportsAdpcmAudio,
                 microphoneSupported = micCapture?.isRunning == true,
+                controllerMicrophoneSupported = controllerMicPlayback != null,
+                onControllerMicrophone = controllerMicPlayback?.let { player ->
+                    { pcm -> player.onAudio(pcm) }
+                },
                 onChat = { message ->
                     HostRuntime.appendChatMessage(
                         sessionId = sessionId,
@@ -1215,6 +1232,8 @@ class HostEngine(
                 entry.audioQueue.close()
                 entry.micQueue.close()
                 entry.senderJob.cancel()
+                controllerMicPlayback?.onSessionClosed()
+                controllerMicPlayback?.dispose()
                 if (activeFileReceiveSession === sessionHolder) {
                     activeFileReceiveSession = null
                 }

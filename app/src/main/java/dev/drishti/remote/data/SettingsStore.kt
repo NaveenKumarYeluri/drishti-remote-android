@@ -159,6 +159,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         update { current -> current.copy(hostShareMicrophone = enabled) }
     }
 
+    suspend fun setHostAcceptControllerMicrophone(enabled: Boolean) {
+        update { current -> current.copy(hostAcceptControllerMicrophone = enabled) }
+    }
+
     suspend fun setHostEnableP2P(enabled: Boolean) {
         update { current -> current.copy(hostEnableP2P = enabled) }
     }
@@ -250,6 +254,7 @@ private object Keys {
     val HOST_UNATTENDED_VERIFIER = stringPreferencesKey("host.unattendedVerifier")
     val HOST_SHARE_AUDIO = booleanPreferencesKey("host.shareAudio")
     val HOST_SHARE_MICROPHONE = booleanPreferencesKey("host.shareMicrophone")
+    val HOST_ACCEPT_CONTROLLER_MICROPHONE = booleanPreferencesKey("host.acceptControllerMicrophone")
     val HOST_ENABLE_P2P = booleanPreferencesKey("host.enableP2P")
     val HOST_CAPTURE_MAX_DIMENSION = intPreferencesKey("host.captureMaxDimension")
     val HOST_AUTO_ACCEPT_FILES = booleanPreferencesKey("host.autoAcceptFiles")
@@ -300,6 +305,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         ),
         hostShareAudio = this[Keys.HOST_SHARE_AUDIO] ?: false,
         hostShareMicrophone = this[Keys.HOST_SHARE_MICROPHONE] ?: false,
+        hostAcceptControllerMicrophone = this[Keys.HOST_ACCEPT_CONTROLLER_MICROPHONE] ?: false,
         hostEnableP2P = this[Keys.HOST_ENABLE_P2P] ?: true,
         hostCaptureMaxDimension = HostRules.normalizeCaptureMaxDimension(
             this[Keys.HOST_CAPTURE_MAX_DIMENSION],
@@ -362,6 +368,7 @@ private fun MutablePreferences.writeSettings(settings: AppSettings) {
     )
     this[Keys.HOST_SHARE_AUDIO] = settings.hostShareAudio
     this[Keys.HOST_SHARE_MICROPHONE] = settings.hostShareMicrophone
+    this[Keys.HOST_ACCEPT_CONTROLLER_MICROPHONE] = settings.hostAcceptControllerMicrophone
     this[Keys.HOST_ENABLE_P2P] = settings.hostEnableP2P
     this[Keys.HOST_CAPTURE_MAX_DIMENSION] = HostRules.normalizeCaptureMaxDimension(
         settings.hostCaptureMaxDimension,

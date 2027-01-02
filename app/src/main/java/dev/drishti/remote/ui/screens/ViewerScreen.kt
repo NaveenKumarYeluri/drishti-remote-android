@@ -175,6 +175,16 @@ fun ViewerScreen(
     val recordingState by sessionViewModel.recordingState.collectAsStateWithLifecycle()
     val audioState by sessionViewModel.audioState.collectAsStateWithLifecycle()
     val microphoneState by sessionViewModel.microphoneState.collectAsStateWithLifecycle()
+    val controllerMicActive by sessionViewModel.controllerMicActive.collectAsStateWithLifecycle()
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            sessionViewModel.toggleControllerMicrophone()
+        } else {
+            Toast.makeText(appContext, "Microphone permission is required to talk.", Toast.LENGTH_SHORT).show()
+        }
+    }
     val chat by sessionViewModel.chat.collectAsStateWithLifecycle()
     val chatError by sessionViewModel.chatError.collectAsStateWithLifecycle()
     var chatInputFocused by remember { mutableStateOf(false) }
@@ -494,6 +504,20 @@ fun ViewerScreen(
                     onToggleAudioMute = sessionViewModel::toggleAudioMute,
                     microphone = microphoneState,
                     onToggleMicrophoneMute = sessionViewModel::toggleMicrophoneMute,
+                    controllerMicActive = controllerMicActive,
+                    onToggleControllerMicrophone = {
+                        if (controllerMicActive) {
+                            sessionViewModel.toggleControllerMicrophone()
+                        } else if (ContextCompat.checkSelfPermission(
+                                appContext,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            sessionViewModel.toggleControllerMicrophone()
+                        } else {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
                     hasFrame = hasFrame,
                     stats = stats,
                     latencyMs = latencyMs,
@@ -730,6 +754,8 @@ private fun ConnectedOverlay(
     onToggleAudioMute: () -> Unit,
     microphone: AudioUiState,
     onToggleMicrophoneMute: () -> Unit,
+    controllerMicActive: Boolean,
+    onToggleControllerMicrophone: () -> Unit,
     hasFrame: Boolean,
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
@@ -875,6 +901,22 @@ private fun ConnectedOverlay(
                         },
                     ) {
                         Text(micLabel)
+                    }
+                }
+                if (info.supportsControllerMicrophone && !info.viewOnly) {
+                    val talkLabel = if (controllerMicActive) "Mic off" else "Talk"
+                    val talkDescription = if (controllerMicActive) {
+                        "Stop sending your microphone audio to the remote PC"
+                    } else {
+                        "Send your microphone audio to the remote PC"
+                    }
+                    FilledTonalButton(
+                        onClick = onToggleControllerMicrophone,
+                        modifier = Modifier.semantics {
+                            contentDescription = talkDescription
+                        },
+                    ) {
+                        Text(talkLabel)
                     }
                 }
                 Button(onClick = onDisconnect) {

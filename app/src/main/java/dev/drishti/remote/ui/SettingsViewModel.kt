@@ -567,6 +567,13 @@ class SettingsViewModel(
         }
     }
 
+    fun setHostAcceptControllerMicrophone(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setHostAcceptControllerMicrophone(enabled)
+            AppLog.info("Host", "Controller microphone playback " + if (enabled) "enabled." else "disabled.")
+        }
+    }
+
     fun setHostEnableP2P(enabled: Boolean) {
         viewModelScope.launch {
             store.setHostEnableP2P(enabled)

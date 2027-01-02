@@ -356,6 +356,7 @@ data class AppSettings(
     val hostShareAudio: Boolean = false,
     /** Opt-in: share this phone's microphone with controllers (off by default). */
     val hostShareMicrophone: Boolean = false,
+    val hostAcceptControllerMicrophone: Boolean = false,
     /** Opt-out: allow relay sessions to upgrade to direct UDP hole punching when available. */
     val hostEnableP2P: Boolean = true,
     /** Longest-side capture cap while hosting (1280/1920/2560). */
