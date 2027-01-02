@@ -55,11 +55,13 @@ class FileTransferEngine(
     private val offerTimeoutMs: Long = DEFAULT_OFFER_TIMEOUT_MS,
     private val responseTimeoutMs: Long = DEFAULT_RESPONSE_TIMEOUT_MS,
     private val progressIntervalMs: Long = DEFAULT_PROGRESS_INTERVAL_MS,
+    private val ownedScope: CoroutineScope? = null,
 ) {
     private val lock = Any()
     private val engineJob = SupervisorJob(scope.coroutineContext[Job])
     private val engineScope = CoroutineScope(scope.coroutineContext + engineJob)
-    private val commands = Channel<EngineCommand>(Channel.UNLIMITED)
+    private val commands = Channel<EngineCommand>(DEFAULT_COMMAND_CAPACITY)
+    private val localCommands = Channel<EngineCommand>(Channel.UNLIMITED)
 
     @Volatile
     private var closed = false
@@ -80,6 +82,7 @@ class FileTransferEngine(
     private var receiveState: ReceiveState? = null
     private var activeOffer: PendingOffer? = null
     private val hostClipboardGroups = mutableMapOf<String, ClipboardFileBatch>()
+    private val hostClipboardGroupTimestamps = ArrayDeque<Long>()
 
     private val _pendingOffer = MutableStateFlow<FileTransferOffer?>(null)
     val pendingOffer: StateFlow<FileTransferOffer?> = _pendingOffer.asStateFlow()
@@ -97,7 +100,7 @@ class FileTransferEngine(
                     is FileSessionEvent.Chunk -> EngineCommand.IncomingChunk(event.chunk)
                     is FileSessionEvent.Control -> EngineCommand.IncomingControl(event.message)
                 }
-                commands.trySend(command)
+                commands.send(command)
             }
         }
         engineScope.launch { processCommands() }
@@ -248,12 +251,12 @@ class FileTransferEngine(
         if (autoAcceptForSession) {
             autoAcceptOffers = true
         }
-        commands.trySend(EngineCommand.AcceptOffer(transferId))
+        localCommands.trySend(EngineCommand.AcceptOffer(transferId))
     }
 
     /** Declines [transferId] if it is still the pending host offer. */
     fun declineOffer(transferId: UUID) {
-        commands.trySend(EngineCommand.DeclineOffer(transferId))
+        localCommands.trySend(EngineCommand.DeclineOffer(transferId))
     }
 
     /** Cancels the active incoming transfer (or only [transferId]) and deletes its partial file. */
@@ -262,7 +265,7 @@ class FileTransferEngine(
         if (state != null && (transferId == null || state.id == transferId)) {
             state.cancelRequested = true
         }
-        commands.trySend(EngineCommand.CancelReceive(transferId))
+        localCommands.trySend(EngineCommand.CancelReceive(transferId))
     }
 
     /** Stops the engine and deletes any partial incoming file. Idempotent. */
@@ -282,14 +285,29 @@ class FileTransferEngine(
         job?.cancel()
         _pendingOffer.value = null
         engineJob.cancel()
+        ownedScope?.cancel()
         clearAllProgress()
     }
 
     private suspend fun processCommands() {
         try {
-            for (command in commands) {
+            while (true) {
+                while (true) {
+                    val local = localCommands.tryReceive().getOrNull() ?: break
+                    try {
+                        handleCommand(local)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // One malformed event must not stop transfers for the rest of the session.
+                    }
+                }
+                val next = kotlinx.coroutines.selects.select<EngineCommand?> {
+                    localCommands.onReceiveCatching { it.getOrNull() }
+                    commands.onReceiveCatching { it.getOrNull() }
+                } ?: break
                 try {
-                    handleCommand(command)
+                    handleCommand(next)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -665,15 +683,28 @@ class FileTransferEngine(
             }
             clipboardGroup = parsedGroup.toString()
             clipboardLast = message.clipboardLast ?: false
+            val nowMs = System.currentTimeMillis()
+            pruneHostClipboardGroups(nowMs)
             val batch = hostClipboardGroups[clipboardGroup]
             val limitError = when {
+                batch == null && hostClipboardGroups.size >= MAX_ACTIVE_CLIPBOARD_GROUPS ->
+                    "Too many clipboard file batches are already in progress."
+
+                batch == null && hostClipboardGroupTimestamps.size >= MAX_CLIPBOARD_GROUPS_PER_WINDOW ->
+                    "Too many clipboard file batches received. Wait a moment and try again."
+
                 batch != null && batch.fileCount >= ClipboardRules.MAX_FILES ->
                     "Clipboard sync supports at most ${ClipboardRules.MAX_FILES} files at a time."
 
                 batch != null && batch.totalBytes + size > ClipboardRules.MAX_FILES_TOTAL_BYTES ->
                     "Clipboard sync skips more than ${ClipboardRules.MAX_FILES_TOTAL_BYTES / (1024 * 1024)} MB of files at a time."
 
-                else -> null
+                else -> {
+                    if (batch == null) {
+                        hostClipboardGroupTimestamps.addLast(nowMs)
+                    }
+                    null
+                }
             }
             if (limitError != null) {
                 rejectHostFile(transferId, limitError)
@@ -715,7 +746,7 @@ class FileTransferEngine(
         val pending = PendingOffer(offer)
         pending.expiryJob = engineScope.launch {
             delay(offerTimeoutMs)
-            commands.trySend(EngineCommand.OfferExpired(transferId))
+            localCommands.trySend(EngineCommand.OfferExpired(transferId))
         }
         activeOffer = pending
         _pendingOffer.value = offer
@@ -1179,7 +1210,24 @@ class FileTransferEngine(
             }
         }
         hostClipboardGroups.clear()
+        hostClipboardGroupTimestamps.clear()
         clearAllProgress()
+    }
+
+    private fun pruneHostClipboardGroups(nowMs: Long) {
+        val iterator = hostClipboardGroups.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.createdAtMs > CLIPBOARD_GROUP_TTL_MS) {
+                iterator.remove()
+            }
+        }
+        val windowCutoff = nowMs - CLIPBOARD_GROUP_RATE_WINDOW_MS
+        while (hostClipboardGroupTimestamps.isNotEmpty() &&
+            hostClipboardGroupTimestamps.first() < windowCutoff
+        ) {
+            hostClipboardGroupTimestamps.removeFirst()
+        }
     }
 
     private fun clearHostClipboardGroup(group: String?) {
@@ -1327,12 +1375,18 @@ class FileTransferEngine(
         val locations: MutableList<String> = mutableListOf(),
         var fileCount: Int = 0,
         var totalBytes: Long = 0L,
+        val createdAtMs: Long = System.currentTimeMillis(),
     )
 
     companion object {
         const val DEFAULT_OFFER_TIMEOUT_MS = 60_000L
         const val DEFAULT_RESPONSE_TIMEOUT_MS = 75_000L
         const val DEFAULT_PROGRESS_INTERVAL_MS = 100L
+        private const val DEFAULT_COMMAND_CAPACITY = 128
+        private const val CLIPBOARD_GROUP_TTL_MS = 60_000L
+        private const val CLIPBOARD_GROUP_RATE_WINDOW_MS = 60_000L
+        private const val MAX_ACTIVE_CLIPBOARD_GROUPS = 2
+        private const val MAX_CLIPBOARD_GROUPS_PER_WINDOW = 10
 
         /**
          * Creates an engine backed by a live [dev.drishti.core.session.ControllerSession]. The
@@ -1343,24 +1397,33 @@ class FileTransferEngine(
             session: dev.drishti.core.session.ControllerSession,
             createReceiveTarget: (String, String?, Long) -> FileTransferTarget?,
             inspectResumeOffset: (String, Long) -> Long = { _, _ -> 0L },
-            scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            scope: CoroutineScope? = null,
             offerTimeoutMs: Long = DEFAULT_OFFER_TIMEOUT_MS,
             responseTimeoutMs: Long = DEFAULT_RESPONSE_TIMEOUT_MS,
-        ): FileTransferEngine = FileTransferEngine(
-            eventsFlow = session.fileEvents,
-            sendControl = { session.sendControl(it) },
-            sendFileChunk = { session.sendFileChunk(it) },
-            createReceiveTarget = createReceiveTarget,
-            scope = scope,
-            inspectResumeOffset = inspectResumeOffset,
-            enabled = session.info.supportsFileTransfer,
-            disabledMessage = if (session.info.viewOnly) {
-                "File transfer is disabled in view-only sessions."
+        ): FileTransferEngine {
+            val defaultScope = if (scope == null) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO)
             } else {
-                "File transfer is not available in this session."
-            },
-            offerTimeoutMs = offerTimeoutMs,
-            responseTimeoutMs = responseTimeoutMs,
-        )
+                null
+            }
+            val effectiveScope = scope ?: defaultScope!!
+            return FileTransferEngine(
+                eventsFlow = session.fileEvents,
+                sendControl = { session.sendControl(it) },
+                sendFileChunk = { session.sendFileChunk(it) },
+                createReceiveTarget = createReceiveTarget,
+                scope = effectiveScope,
+                inspectResumeOffset = inspectResumeOffset,
+                enabled = session.info.supportsFileTransfer,
+                disabledMessage = if (session.info.viewOnly) {
+                    "File transfer is disabled in view-only sessions."
+                } else {
+                    "File transfer is not available in this session."
+                },
+                offerTimeoutMs = offerTimeoutMs,
+                responseTimeoutMs = responseTimeoutMs,
+                ownedScope = defaultScope,
+            )
+        }
     }
 }

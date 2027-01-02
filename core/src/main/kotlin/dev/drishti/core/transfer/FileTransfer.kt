@@ -432,7 +432,7 @@ class LocalFileReceiveTargets(
                 }
                 offset = 0L
             }
-            return ResumableLocalTarget(partial, directory, safeName, offset)
+            return ResumableLocalTarget(partial, directory, safeName, offset, key)
         }
 
         val candidate = allocateUniqueFile(directory, safeName) ?: return null
@@ -508,6 +508,7 @@ class LocalFileReceiveTargets(
         private val directory: File,
         private val offeredName: String,
         override val resumeOffset: Long,
+        private val expectedResumeKey: String,
     ) : FileTransferTarget {
         override val fileName: String = offeredName
         private var stream: FileOutputStream? = null
@@ -536,6 +537,18 @@ class LocalFileReceiveTargets(
             stream = null
             if (!partial.isFile) {
                 throw IOException("The partial transfer file is missing.")
+            }
+            val actualHash = FileInputStream(partial).use { input ->
+                FileTransferRules.computeResumeKey(input)
+            }
+            if (!actualHash.equals(expectedResumeKey, ignoreCase = true)) {
+                try {
+                    partial.delete()
+                } catch (_: Exception) {
+                    // Best effort cleanup of a corrupted partial.
+                }
+                finished = true
+                throw IOException("The received file failed integrity verification.")
             }
             val (stem, extension) = LocalFileReceiveTargets.splitName(offeredName)
             val maxAttempts = LocalFileReceiveTargets.MAX_NAME_ATTEMPTS

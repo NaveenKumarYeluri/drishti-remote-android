@@ -172,10 +172,15 @@ class HostSession(
     @Volatile
     private var clipboardAppliedAtNanos: Long = 0L
 
+    private val incomingLock = Any()
     private var incomingFile: IncomingFile? = null
     private var pendingIncomingOffer: PendingIncomingOffer? = null
 
+    @Volatile
+    private var sessionScope: CoroutineScope? = null
+
     private val clipboardFileGroups = mutableMapOf<String, IncomingClipboardGroup>()
+    private val clipboardGroupTimestamps = ArrayDeque<Long>()
     private val clipboardFileQueue = Channel<List<HostClipboardFile>>(Channel.CONFLATED)
 
     private val outgoingLock = Any()
@@ -204,6 +209,7 @@ class HostSession(
      * secure session and returns the end reason metadata.
      */
     suspend fun run(): HostSessionEnd = coroutineScope {
+        sessionScope = this
         var reason = "connection_lost"
         var clipboardJob: Job? = null
         var clipboardFileJob: Job? = null
@@ -297,6 +303,7 @@ class HostSession(
         } catch (_: Exception) {
             reason = "connection_lost"
         } finally {
+            sessionScope = null
             clipboardJob?.cancel()
             clipboardFileJob?.cancel()
         }
@@ -883,9 +890,25 @@ class HostSession(
         var expiryJob: Job? = null
     }
 
-    private class IncomingClipboardGroup {
+    private class IncomingClipboardGroup(
+        val createdAtMs: Long = System.currentTimeMillis(),
+    ) {
         val locations = mutableListOf<String>()
         var totalBytes: Long = 0L
+    }
+
+    private fun pruneClipboardGroupsLocked(nowMs: Long) {
+        val iterator = clipboardFileGroups.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.createdAtMs > CLIPBOARD_GROUP_TTL_MS) {
+                iterator.remove()
+            }
+        }
+        val windowCutoff = nowMs - CLIPBOARD_GROUP_RATE_WINDOW_MS
+        while (clipboardGroupTimestamps.isNotEmpty() && clipboardGroupTimestamps.first() < windowCutoff) {
+            clipboardGroupTimestamps.removeFirst()
+        }
     }
 
     private class OutgoingFile(
@@ -1090,7 +1113,8 @@ class HostSession(
             sendFileError(transferId, "File transfer is not available on this Android host.")
             return
         }
-        if (incomingFile != null || pendingIncomingOffer != null) {
+        val busy = synchronized(incomingLock) { incomingFile != null || pendingIncomingOffer != null }
+        if (busy) {
             sendFileError(transferId, "Another file transfer is already in progress on the host.")
             return
         }
@@ -1136,18 +1160,33 @@ class HostSession(
             }
             clipboardGroup = parsedGroup.toString()
             clipboardLast = message.clipboardLast ?: false
-            val batch = clipboardFileGroups[clipboardGroup]
-            val limitError = when {
-                batch != null && batch.locations.size >= ClipboardRules.MAX_FILES ->
-                    "Clipboard sync supports at most ${ClipboardRules.MAX_FILES} files at a time."
+            val nowMs = System.currentTimeMillis()
+            val limitError = synchronized(incomingLock) {
+                pruneClipboardGroupsLocked(nowMs)
+                val batch = clipboardFileGroups[clipboardGroup]
+                when {
+                    batch == null && clipboardFileGroups.size >= MAX_ACTIVE_CLIPBOARD_GROUPS ->
+                        "Too many clipboard file batches are already in progress."
 
-                batch != null && batch.totalBytes + size > ClipboardRules.MAX_FILES_TOTAL_BYTES ->
-                    "Clipboard sync skips more than ${ClipboardRules.MAX_FILES_TOTAL_BYTES / (1024 * 1024)} MB of files at a time."
+                    batch == null && clipboardGroupTimestamps.size >= MAX_CLIPBOARD_GROUPS_PER_WINDOW ->
+                        "Too many clipboard file batches received. Wait a moment and try again."
 
-                else -> null
+                    batch != null && batch.locations.size >= ClipboardRules.MAX_FILES ->
+                        "Clipboard sync supports at most ${ClipboardRules.MAX_FILES} files at a time."
+
+                    batch != null && batch.totalBytes + size > ClipboardRules.MAX_FILES_TOTAL_BYTES ->
+                        "Clipboard sync skips more than ${ClipboardRules.MAX_FILES_TOTAL_BYTES / (1024 * 1024)} MB of files at a time."
+
+                    else -> {
+                        if (batch == null) {
+                            clipboardGroupTimestamps.addLast(nowMs)
+                        }
+                        null
+                    }
+                }
             }
             if (limitError != null) {
-                clipboardFileGroups.remove(clipboardGroup)
+                synchronized(incomingLock) { clipboardFileGroups.remove(clipboardGroup) }
                 sendFileError(transferId, limitError)
                 return
             }
@@ -1162,17 +1201,30 @@ class HostSession(
                 clipboardGroup = null,
                 clipboardLast = false,
             )
-            pendingIncomingOffer = pending
+            val alreadyPending = synchronized(incomingLock) {
+                if (incomingFile != null || pendingIncomingOffer != null) {
+                    true
+                } else {
+                    pendingIncomingOffer = pending
+                    false
+                }
+            }
+            if (alreadyPending) {
+                sendFileError(transferId, "Another file transfer is already in progress on the host.")
+                return
+            }
             val request = HostFileOfferRequest(
                 transferId = transferId,
                 fileName = safeName,
                 fileSize = size,
                 expiresAtMs = System.currentTimeMillis() + FILE_OFFER_TIMEOUT_MS,
             )
-            val timeoutScope = CoroutineScope(currentCoroutineContext())
-            pending.expiryJob = timeoutScope.launch {
-                delay(FILE_OFFER_TIMEOUT_MS)
-                declineIncomingOfferInternal(transferId, "The file offer timed out.")
+            val timerScope = sessionScope
+            if (timerScope != null) {
+                pending.expiryJob = timerScope.launch {
+                    delay(FILE_OFFER_TIMEOUT_MS)
+                    declineIncomingOfferInternal(transferId, "The file offer timed out.")
+                }
             }
             try {
                 onFileOffered.invoke(request)
@@ -1197,8 +1249,11 @@ class HostSession(
      * false when the offer is no longer pending (expired, declined, canceled or replaced).
      */
     suspend fun acceptIncomingFileOffer(transferId: UUID): Boolean {
-        val pending = pendingIncomingOffer?.takeIf { it.transferId == transferId } ?: return false
-        pendingIncomingOffer = null
+        val pending = synchronized(incomingLock) {
+            val current = pendingIncomingOffer?.takeIf { it.transferId == transferId } ?: return false
+            pendingIncomingOffer = null
+            current
+        }
         pending.expiryJob?.cancel()
         return acceptIncomingTransfer(
             transferId = pending.transferId,
@@ -1217,10 +1272,13 @@ class HostSession(
     ): Boolean = declineIncomingOfferInternal(transferId, reason)
 
     private suspend fun declineIncomingOfferInternal(transferId: UUID, reason: String): Boolean {
-        val pending = pendingIncomingOffer?.takeIf { it.transferId == transferId } ?: return false
-        pendingIncomingOffer = null
+        val pending = synchronized(incomingLock) {
+            val current = pendingIncomingOffer?.takeIf { it.transferId == transferId } ?: return false
+            pendingIncomingOffer = null
+            current.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+            current
+        }
         pending.expiryJob?.cancel()
-        pending.clipboardGroup?.let { clipboardFileGroups.remove(it) }
         sendFileError(transferId, reason)
         return true
     }
@@ -1268,7 +1326,7 @@ class HostSession(
             return false
         }
         val displayName = target.fileName.ifBlank { safeName }
-        incomingFile = IncomingFile(
+        val active = IncomingFile(
             transferId = transferId,
             fileName = displayName,
             size = size,
@@ -1279,6 +1337,28 @@ class HostSession(
             clipboardLast = clipboardLast,
             wasResumed = offset > 0L,
         )
+        val installed = synchronized(incomingLock) {
+            if (incomingFile != null) {
+                false
+            } else {
+                incomingFile = active
+                true
+            }
+        }
+        if (!installed) {
+            try {
+                stream.close()
+            } catch (_: Exception) {
+                // ignored
+            }
+            try {
+                target.abort(preservePartial = resumeKey != null)
+            } catch (_: Exception) {
+                // ignored
+            }
+            sendFileError(transferId, "Another file transfer is already in progress on the host.")
+            return false
+        }
         sendControl(
             ControlMessage(
                 type = ControlTypes.FILE_ACCEPT,
@@ -1287,17 +1367,17 @@ class HostSession(
                 resumeOffset = offset,
             ),
         )
-        incomingFile?.takeIf { it.transferId == transferId }?.let { active ->
-            active.lastReportNanos = System.nanoTime()
-            if (active.clipboardGroup == null) {
+        synchronized(incomingLock) { incomingFile?.takeIf { it.transferId == transferId } }?.let { current ->
+            current.lastReportNanos = System.nanoTime()
+            if (current.clipboardGroup == null) {
                 onIncomingFileProgress?.invoke(
                     FileTransferProgress(
-                        transferId = active.transferId,
+                        transferId = current.transferId,
                         direction = FileTransferDirection.Receive,
-                        fileName = active.fileName,
-                        bytesTransferred = active.received,
-                        totalBytes = active.size,
-                        resumed = active.wasResumed,
+                        fileName = current.fileName,
+                        bytesTransferred = current.received,
+                        totalBytes = current.size,
+                        resumed = current.wasResumed,
                     ),
                 )
             }
@@ -1306,7 +1386,7 @@ class HostSession(
     }
 
     private suspend fun handleFileChunk(chunk: FileChunkPacket) {
-        val incoming = incomingFile ?: return
+        val incoming = synchronized(incomingLock) { incomingFile } ?: return
         if (incoming.transferId != chunk.transferId) {
             return
         }
@@ -1345,7 +1425,7 @@ class HostSession(
 
     private suspend fun handleFileComplete(message: ControlMessage) {
         val transferId = parseTransferId(message.transferId) ?: return
-        val incoming = incomingFile ?: return
+        val incoming = synchronized(incomingLock) { incomingFile } ?: return
         if (incoming.transferId != transferId) {
             return
         }
@@ -1359,8 +1439,10 @@ class HostSession(
             failIncomingFile(incoming, "The host could not finish writing the file.")
             return
         }
-        if (incomingFile === incoming) {
-            incomingFile = null
+        synchronized(incomingLock) {
+            if (incomingFile === incoming) {
+                incomingFile = null
+            }
         }
         var clipboardLocations: List<String>? = null
         val group = incoming.clipboardGroup
@@ -1370,16 +1452,18 @@ class HostSession(
             } catch (_: Exception) {
                 null
             }
-            if (!savedLocation.isNullOrEmpty()) {
-                val batch = clipboardFileGroups.getOrPut(group) { IncomingClipboardGroup() }
-                batch.locations += savedLocation
-                batch.totalBytes += incoming.size
-                if (incoming.clipboardLast) {
-                    clipboardLocations = batch.locations.toList()
+            synchronized(incomingLock) {
+                if (!savedLocation.isNullOrEmpty()) {
+                    val batch = clipboardFileGroups.getOrPut(group) { IncomingClipboardGroup() }
+                    batch.locations += savedLocation
+                    batch.totalBytes += incoming.size
+                    if (incoming.clipboardLast) {
+                        clipboardLocations = batch.locations.toList()
+                        clipboardFileGroups.remove(group)
+                    }
+                } else if (incoming.clipboardLast) {
                     clipboardFileGroups.remove(group)
                 }
-            } else if (incoming.clipboardLast) {
-                clipboardFileGroups.remove(group)
             }
         }
         sendControl(
@@ -1413,9 +1497,12 @@ class HostSession(
      * replies with `file_error` so the controller stops sending. Returns false when idle.
      */
     suspend fun cancelIncomingFile(): Boolean {
-        val incoming = incomingFile ?: return false
-        incomingFile = null
-        incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+        val incoming = synchronized(incomingLock) {
+            val current = incomingFile ?: return false
+            incomingFile = null
+            current.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+            current
+        }
         try {
             incoming.stream.close()
         } catch (_: Exception) {
@@ -1435,19 +1522,26 @@ class HostSession(
 
     private suspend fun handleFileCancel(message: ControlMessage) {
         val transferId = parseTransferId(message.transferId) ?: return
-        val pending = pendingIncomingOffer
-        if (pending != null && pending.transferId == transferId) {
-            pendingIncomingOffer = null
-            pending.expiryJob?.cancel()
-            pending.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+        val cancelledPending = synchronized(incomingLock) {
+            val pending = pendingIncomingOffer
+            if (pending != null && pending.transferId == transferId) {
+                pendingIncomingOffer = null
+                pending.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+                pending
+            } else {
+                null
+            }
+        }
+        if (cancelledPending != null) {
+            cancelledPending.expiryJob?.cancel()
             return
         }
-        val incoming = incomingFile ?: return
-        if (incoming.transferId != transferId) {
-            return
+        val incoming = synchronized(incomingLock) {
+            val current = incomingFile?.takeIf { it.transferId == transferId } ?: return
+            incomingFile = null
+            current.clipboardGroup?.let { clipboardFileGroups.remove(it) }
+            current
         }
-        incomingFile = null
-        incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
         try {
             incoming.stream.close()
         } catch (_: Exception) {
@@ -1464,10 +1558,12 @@ class HostSession(
     }
 
     private suspend fun failIncomingFile(incoming: IncomingFile, error: String) {
-        if (incomingFile === incoming) {
-            incomingFile = null
+        synchronized(incomingLock) {
+            if (incomingFile === incoming) {
+                incomingFile = null
+            }
+            incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
         }
-        incoming.clipboardGroup?.let { clipboardFileGroups.remove(it) }
         try {
             incoming.stream.close()
         } catch (_: Exception) {
@@ -1501,11 +1597,15 @@ class HostSession(
     }
 
     private fun cleanupIncomingFile(preservePartial: Boolean) {
-        val pending = pendingIncomingOffer
-        pendingIncomingOffer = null
+        val pending: PendingIncomingOffer?
+        val incoming: IncomingFile?
+        synchronized(incomingLock) {
+            pending = pendingIncomingOffer
+            pendingIncomingOffer = null
+            incoming = incomingFile
+            incomingFile = null
+        }
         pending?.expiryJob?.cancel()
-        val incoming = incomingFile
-        incomingFile = null
         if (incoming == null) {
             return
         }
@@ -1684,7 +1784,10 @@ class HostSession(
 
     private fun finish(reason: String): HostSessionEnd {
         cleanupIncomingFile(preservePartial = true)
-        clipboardFileGroups.clear()
+        synchronized(incomingLock) {
+            clipboardFileGroups.clear()
+            clipboardGroupTimestamps.clear()
+        }
         failOutgoingOnClose()
         if (closed.compareAndSet(false, true)) {
             try {
@@ -1705,5 +1808,9 @@ class HostSession(
         private const val RESPONSE_TIMEOUT_MS = 30_000L
         private const val PROGRESS_INTERVAL_NANOS = 100_000_000L
         const val FILE_OFFER_TIMEOUT_MS = 60_000L
+        private const val CLIPBOARD_GROUP_TTL_MS = 60_000L
+        private const val CLIPBOARD_GROUP_RATE_WINDOW_MS = 60_000L
+        private const val MAX_ACTIVE_CLIPBOARD_GROUPS = 2
+        private const val MAX_CLIPBOARD_GROUPS_PER_WINDOW = 10
     }
 }

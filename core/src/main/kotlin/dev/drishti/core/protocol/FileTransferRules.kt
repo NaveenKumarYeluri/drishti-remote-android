@@ -88,6 +88,9 @@ object FileTransferRules {
 
         val builder = StringBuilder(normalized.length)
         for (c in normalized) {
+            if (isBidiControl(c)) {
+                continue
+            }
             builder.append(if (c.code < 32 || invalidFileNameChars.contains(c)) '_' else c)
         }
 
@@ -112,6 +115,13 @@ object FileTransferRules {
 
         return sanitized
     }
+
+    private fun isBidiControl(c: Char): Boolean =
+        c == '\u061C' ||
+            c == '\u200E' ||
+            c == '\u200F' ||
+            c in '\u202A'..'\u202E' ||
+            c in '\u2066'..'\u2069'
 
     private fun isReservedDeviceName(fileName: String): Boolean {
         val stem = fileNameWithoutExtension(fileName).trim()
