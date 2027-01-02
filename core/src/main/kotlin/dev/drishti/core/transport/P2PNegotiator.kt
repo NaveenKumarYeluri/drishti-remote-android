@@ -114,8 +114,8 @@ internal object P2PNegotiator {
             return@withContext P2PNegotiationResult(false, relay)
         }
         val totalMs = timeoutMs.coerceIn(150L, 15_000L).toInt()
-        val messages = Channel<P2PMessage>(Channel.UNLIMITED)
-        val fallbackFrames = Channel<TransportFrame>(Channel.UNLIMITED)
+        val messages = Channel<P2PMessage>(64)
+        val fallbackFrames = Channel<TransportFrame>(256)
         val relayClosed = AtomicBoolean(false)
         val readerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val reader = readerScope.launch {
@@ -126,7 +126,7 @@ internal object P2PNegotiator {
                     if (message != null) {
                         messages.trySend(message)
                     } else {
-                        fallbackFrames.trySend(frame)
+                        fallbackFrames.send(frame)
                     }
                 }
             } catch (e: CancellationException) {

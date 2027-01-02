@@ -35,7 +35,8 @@ internal class FailoverTransport(
         private const val ACK_TIMEOUT_MS = 750L
         private const val MAX_REORDER_FRAMES = 512
         private const val MAX_UNACKED_FRAMES = 512
-        private const val MAX_UNACKED_BYTES = 64L * 1024 * 1024
+        private const val MAX_UNACKED_BYTES = 16L * 1024 * 1024
+        private const val MAX_INBOUND_FRAMES = 256
         private val MAGIC = byteArrayOf('D'.code.toByte(), 'R'.code.toByte(), 'F'.code.toByte(), '1'.code.toByte())
 
         private fun buildFrame(type: Byte, seq: Long, payload: ByteArray): ByteArray {
@@ -76,8 +77,9 @@ internal class FailoverTransport(
     private data class ParsedFrame(val type: Byte, val seq: Long, val payload: ByteArray)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inbound = Channel<TransportFrame>(Channel.UNLIMITED)
+    private val inbound = Channel<TransportFrame>(MAX_INBOUND_FRAMES)
     private val sendWake = Channel<Unit>(Channel.CONFLATED)
+    private val pendingAck = Channel<Pair<Long, Boolean>>(Channel.CONFLATED)
     private val lock = Any()
     private val unacked = TreeMap<Long, OutgoingFrame>()
     private val reorder = TreeMap<Long, IncomingFrame>()
@@ -109,6 +111,7 @@ internal class FailoverTransport(
 
     init {
         scope.launch { sendLoop() }
+        scope.launch { ackLoop() }
         scope.launch { monitorLoop() }
         scope.launch { readLoop(primary, fromFallback = false) }
         scope.launch { readLoop(fallback, fromFallback = true) }
@@ -328,6 +331,7 @@ internal class FailoverTransport(
         }
 
         var ackSeq: Long? = null
+        var overflow = false
         synchronized(lock) {
             if (closed) {
                 return
@@ -335,15 +339,21 @@ internal class FailoverTransport(
             when {
                 parsed.seq < nextDeliverSeq -> ackSeq = nextDeliverSeq
                 parsed.seq == nextDeliverSeq -> {
-                    deliverLocked(parsed.type, parsed.payload)
-                    nextDeliverSeq++
-                    while (true) {
-                        val next = reorder.remove(nextDeliverSeq) ?: break
-                        reorderBytes -= next.payload.size
-                        deliverLocked(next.type, next.payload)
+                    if (!deliverLocked(parsed.type, parsed.payload)) {
+                        overflow = true
+                    } else {
                         nextDeliverSeq++
+                        while (true) {
+                            val next = reorder.remove(nextDeliverSeq) ?: break
+                            reorderBytes -= next.payload.size
+                            if (!deliverLocked(next.type, next.payload)) {
+                                overflow = true
+                                break
+                            }
+                            nextDeliverSeq++
+                        }
+                        ackSeq = nextDeliverSeq
                     }
-                    ackSeq = nextDeliverSeq
                 }
                 else -> {
                     val ahead = parsed.seq - nextDeliverSeq
@@ -358,16 +368,28 @@ internal class FailoverTransport(
                 }
             }
         }
+        if (overflow) {
+            failSession(IOException("Inbound frame buffer overflow."))
+            return
+        }
         val ack = ackSeq
         if (ack != null) {
-            scope.launch { sendAckBestEffort(ack, fromFallback) }
+            pendingAck.trySend(ack to fromFallback)
         }
     }
 
-    private fun deliverLocked(type: Byte, payload: ByteArray) {
-        when (type) {
-            FRAME_TEXT -> inbound.trySend(TransportFrame.Text(String(payload, Charsets.UTF_8)))
-            FRAME_BINARY -> inbound.trySend(TransportFrame.Binary(payload))
+    private fun deliverLocked(type: Byte, payload: ByteArray): Boolean {
+        val frame = when (type) {
+            FRAME_TEXT -> TransportFrame.Text(String(payload, Charsets.UTF_8))
+            FRAME_BINARY -> TransportFrame.Binary(payload)
+            else -> return true
+        }
+        return inbound.trySend(frame).isSuccess
+    }
+
+    private suspend fun ackLoop() {
+        for ((ack, viaFallback) in pendingAck) {
+            sendAckBestEffort(ack, viaFallback)
         }
     }
 

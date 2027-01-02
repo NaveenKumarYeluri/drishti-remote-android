@@ -177,6 +177,17 @@ class LanDiscoveryListener(
         if (excludeDeviceId != null && packet.deviceId == excludeDeviceId) {
             return
         }
+        if (!devices.containsKey(packet.deviceId) && devices.size >= MAX_DEVICES) {
+            val cutoff = nowMs - LanDiscoveryProtocol.DEFAULT_MAX_AGE_MS
+            for (entry in devices.entries) {
+                if (entry.value.lastSeenUtcMs < cutoff) {
+                    devices.remove(entry.key, entry.value)
+                }
+            }
+            if (devices.size >= MAX_DEVICES) {
+                return
+            }
+        }
         val device = DiscoveredDevice(
             deviceId = packet.deviceId,
             name = packet.name,
@@ -232,5 +243,9 @@ class LanDiscoveryListener(
                 Thread.currentThread().interrupt()
             }
         }
+    }
+
+    companion object {
+        private const val MAX_DEVICES = 128
     }
 }

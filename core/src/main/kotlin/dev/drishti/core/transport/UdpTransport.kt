@@ -111,6 +111,7 @@ class UdpTransport internal constructor(
         const val MAX_IN_FLIGHT_FRAGMENTS = 128
         const val MAX_AHEAD_MESSAGES = 64
         const val MAX_BUFFERED_BYTES = 32 * 1024 * 1024
+        private const val MAX_INBOUND_FRAMES = 256
 
         private const val HEADER_SIZE = 16
         private const val DATA_HEADER_SIZE = 28
@@ -156,7 +157,7 @@ class UdpTransport internal constructor(
     private val closed = AtomicBoolean(false)
     private val inboundCompleted = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inbound = Channel<TransportFrame>(Channel.UNLIMITED)
+    private val inbound = Channel<TransportFrame>(MAX_INBOUND_FRAMES)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val lock = Any()
     private val sendLock = Any()
@@ -414,7 +415,11 @@ class UdpTransport internal constructor(
                 }
                 if (shouldAck) {
                     val ackPacket = buildAckPacket(ackSeq, sackLow, sackHigh)
-                    scope.launch { sendBestEffort(ackPacket) }
+                    try {
+                        sendRaw(ackPacket)
+                    } catch (_: Exception) {
+                        // ACK loss is recovered by retransmission.
+                    }
                 }
                 true
             }
@@ -455,7 +460,7 @@ class UdpTransport internal constructor(
         binary: Boolean,
         payload: ByteArray,
     ): Boolean {
-        if (messageId < nextDeliverMessageId) {
+        if (isBefore32(messageId, nextDeliverMessageId)) {
             return true
         }
         val messageAhead = (messageId - nextDeliverMessageId) and MASK32
@@ -471,7 +476,7 @@ class UdpTransport internal constructor(
         }
 
         var duplicateSeq = false
-        if (seq < receiveNextSeq) {
+        if (isBefore32(seq, receiveNextSeq)) {
             duplicateSeq = true
         } else {
             val ahead = (seq - receiveNextSeq) and MASK32
@@ -504,11 +509,10 @@ class UdpTransport internal constructor(
         if (assembly.parts[fragmentIndex] != null) {
             return
         }
-        val copy = payload.copyOf()
-        assembly.parts[fragmentIndex] = copy
+        assembly.parts[fragmentIndex] = payload
         assembly.received += 1
-        assembly.totalBytes += copy.size
-        bufferedBytes += copy.size
+        assembly.totalBytes += payload.size
+        bufferedBytes += payload.size
         if (assembly.received < assembly.fragmentCount) {
             return
         }
@@ -522,8 +526,7 @@ class UdpTransport internal constructor(
         assemblies.remove(messageId)
         completed[messageId] = CompletedMessage(binary, assembled)
         while (true) {
-            val done = completed.remove(nextDeliverMessageId) ?: break
-            bufferedBytes = (bufferedBytes - done.data.size).coerceAtLeast(0L)
+            val done = completed[nextDeliverMessageId] ?: break
             val frame = if (done.binary) {
                 TransportFrame.Binary(done.data)
             } else {
@@ -532,6 +535,8 @@ class UdpTransport internal constructor(
             if (!inbound.trySend(frame).isSuccess) {
                 break
             }
+            completed.remove(nextDeliverMessageId)
+            bufferedBytes = (bufferedBytes - done.data.size).coerceAtLeast(0L)
             nextDeliverMessageId = (nextDeliverMessageId + 1) and MASK32
         }
     }
@@ -566,7 +571,7 @@ class UdpTransport internal constructor(
             var removed = false
             for (i in inFlight.indices.reversed()) {
                 val seq = inFlight[i].seq
-                var acked = seq < ackSeq
+                var acked = isBefore32(seq, ackSeq)
                 if (!acked) {
                     val delta = (seq - ackSeq) and MASK32
                     if (delta < 64) {
@@ -632,13 +637,7 @@ class UdpTransport internal constructor(
         ByteBuffer.wrap(packet).putLong(8, sessionToken)
     }
 
-    private suspend fun sendBestEffort(packet: ByteArray) {
-        try {
-            sendRaw(packet)
-        } catch (_: Exception) {
-            // ACK loss is recovered by retransmission.
-        }
-    }
+    private fun isBefore32(a: Long, b: Long): Boolean = ((a - b).toInt()) < 0
 
     private fun sendRaw(packet: ByteArray) {
         synchronized(sendLock) {

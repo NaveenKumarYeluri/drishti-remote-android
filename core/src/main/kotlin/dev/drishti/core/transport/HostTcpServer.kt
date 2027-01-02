@@ -69,9 +69,20 @@ class HostTcpServer(
                 }
                 continue
             }
+            if (connections.size >= MAX_CONNECTIONS) {
+                try {
+                    client.close()
+                } catch (_: IOException) {
+                    // ignored
+                }
+                continue
+            }
             val job = scope.launch(Dispatchers.IO) {
                 try {
-                    onConnection(TcpTransport.fromConnectedSocket(client))
+                    val transport = TcpTransport.fromConnectedSocket(client)
+                    transport.setReadTimeout(PRE_AUTH_READ_TIMEOUT_MS)
+                    transport.setMaxReceiveFrameBytes(TcpTransport.PRE_AUTH_MAX_FRAME_BYTES)
+                    onConnection(transport)
                 } catch (e: CancellationException) {
                     try {
                         client.close()
@@ -105,5 +116,10 @@ class HostTcpServer(
         val active = connections.toList()
         connections.clear()
         active.forEach { job -> job.cancel() }
+    }
+
+    companion object {
+        const val MAX_CONNECTIONS = 32
+        private const val PRE_AUTH_READ_TIMEOUT_MS = 25_000
     }
 }

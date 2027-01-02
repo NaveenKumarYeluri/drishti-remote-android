@@ -11,6 +11,7 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
@@ -49,6 +50,8 @@ class RelaySession private constructor(
 ) : Transport, P2PRelayEndpoint {
     companion object {
         const val DEFAULT_CONNECT_TIMEOUT_MS = 20_000L
+        private const val MAX_INCOMING_FRAMES = 256
+        private const val MAX_INCOMING_BYTES = 32L * 1024 * 1024
 
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -221,8 +224,11 @@ class RelaySession private constructor(
         }
     }
 
-    override suspend fun receive(): TransportFrame? =
-        listener.incoming.receiveCatching().getOrNull()
+    override suspend fun receive(): TransportFrame? {
+        val frame = listener.incoming.receiveCatching().getOrNull() ?: return null
+        listener.releaseBytes(frame)
+        return frame
+    }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) {
@@ -251,10 +257,36 @@ class RelaySession private constructor(
     internal class ControllerListener : WebSocketListener() {
         val opened = CompletableDeferred<WebSocket>()
         val connectResult = CompletableDeferred<SignalMessage>()
-        val incoming = Channel<TransportFrame>(Channel.UNLIMITED)
+        val incoming = Channel<TransportFrame>(MAX_INCOMING_FRAMES)
+        private val incomingBytes = AtomicLong(0L)
 
         @Volatile
         var expectedSessionIdHex: String? = null
+
+        fun releaseBytes(frame: TransportFrame) {
+            val updated = incomingBytes.addAndGet(-frameSize(frame))
+            if (updated < 0L) {
+                incomingBytes.set(0L)
+            }
+        }
+
+        private fun enqueue(webSocket: WebSocket, frame: TransportFrame) {
+            val size = frameSize(frame)
+            if (incomingBytes.addAndGet(size) > MAX_INCOMING_BYTES || !incoming.trySend(frame).isSuccess) {
+                incomingBytes.addAndGet(-size)
+                incoming.close()
+                try {
+                    webSocket.close(1008, "buffer overflow")
+                } catch (_: Exception) {
+                    // ignored
+                }
+            }
+        }
+
+        private fun frameSize(frame: TransportFrame): Long = when (frame) {
+            is TransportFrame.Binary -> frame.data.size.toLong()
+            is TransportFrame.Text -> frame.value.length.toLong() * 2L
+        }
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened.complete(webSocket)
@@ -288,7 +320,7 @@ class RelaySession private constructor(
                     } catch (_: IllegalArgumentException) {
                         return
                     }
-                    incoming.trySend(TransportFrame.Text(String(raw, Charsets.UTF_8)))
+                    enqueue(webSocket, TransportFrame.Text(String(raw, Charsets.UTF_8)))
                 }
 
                 SignalTypes.PEER_LEFT -> {
@@ -319,7 +351,7 @@ class RelaySession private constructor(
             val expected = expectedSessionIdHex ?: return
             val frame = RelayFraming.tryUnwrap(bytes.toByteArray()) ?: return
             if (!UuidWire.toHex32(frame.sessionId).equals(expected, ignoreCase = true)) return
-            incoming.trySend(TransportFrame.Binary(frame.payload))
+            enqueue(webSocket, TransportFrame.Binary(frame.payload))
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

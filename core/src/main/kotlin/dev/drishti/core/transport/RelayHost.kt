@@ -12,6 +12,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
@@ -43,6 +44,9 @@ class RelayHostConnection private constructor(
 ) : AutoCloseable {
     companion object {
         const val DEFAULT_CONNECT_TIMEOUT_MS = 20_000L
+        const val MAX_ACTIVE_SESSIONS = 32
+        internal const val MAX_INCOMING_FRAMES = 256
+        internal const val MAX_INCOMING_BYTES = 32L * 1024 * 1024
 
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -168,7 +172,7 @@ class RelayHostConnection private constructor(
     private val sendMutex = Mutex()
     private val closed = AtomicBoolean(false)
     private val sessions = ConcurrentHashMap<String, RelayHostSessionTransport>()
-    private val incomingChannel = Channel<RelayHostSessionTransport>(Channel.UNLIMITED)
+    private val incomingChannel = Channel<RelayHostSessionTransport>(MAX_ACTIVE_SESSIONS)
 
     /** Newly paired controller sessions, ready for the host handshake. */
     val incoming: ReceiveChannel<RelayHostSessionTransport> = incomingChannel
@@ -215,6 +219,16 @@ class RelayHostConnection private constructor(
             return
         }
         val sessionHex = UuidWire.toHex32(sessionId)
+        if (sessions.size >= MAX_ACTIVE_SESSIONS || sessions.containsKey(sessionHex)) {
+            sendSignalBestEffort(
+                SignalMessage(
+                    type = SignalTypes.CLOSE_SESSION,
+                    sessionId = sessionHex,
+                    reason = "host_busy",
+                ),
+            )
+            return
+        }
         val udpPort = message.udpPort?.takeIf { it in 1..65535 }
         val useP2P = enableP2P && message.p2p == true && udpPort != null && relayHost.isNotBlank()
         val transport = RelayHostSessionTransport(
@@ -225,9 +239,11 @@ class RelayHostConnection private constructor(
             udpReflectorPort = if (useP2P) udpPort else null,
             relayHost = if (useP2P) relayHost else "",
         )
-        sessions[sessionHex] = transport
+        if (sessions.putIfAbsent(sessionHex, transport) != null) {
+            return
+        }
         if (!incomingChannel.trySend(transport).isSuccess) {
-            sessions.remove(sessionHex)
+            sessions.remove(sessionHex, transport)
             transport.close()
         }
     }
@@ -403,15 +419,28 @@ class RelayHostSessionTransport internal constructor(
     override val relayHost: String = "",
 ) : Transport, P2PRelayEndpoint {
     internal val sessionHex: String = UuidWire.toHex32(sessionId)
-    private val incoming = Channel<TransportFrame>(Channel.UNLIMITED)
+    private val incoming = Channel<TransportFrame>(RelayHostConnection.MAX_INCOMING_FRAMES)
+    private val incomingBytes = AtomicLong(0L)
     private val closed = AtomicBoolean(false)
 
     override val kind: TransportKind = TransportKind.Relay
 
     internal fun deliver(frame: TransportFrame) {
-        if (!closed.get()) {
-            incoming.trySend(frame)
+        if (closed.get()) {
+            return
         }
+        val size = frameSize(frame)
+        if (incomingBytes.addAndGet(size) > RelayHostConnection.MAX_INCOMING_BYTES ||
+            !incoming.trySend(frame).isSuccess
+        ) {
+            incomingBytes.addAndGet(-size)
+            close()
+        }
+    }
+
+    private fun frameSize(frame: TransportFrame): Long = when (frame) {
+        is TransportFrame.Binary -> frame.data.size.toLong()
+        is TransportFrame.Text -> frame.value.length.toLong() * 2L
     }
 
     internal fun closeFromPeer() {
@@ -441,8 +470,13 @@ class RelayHostSessionTransport internal constructor(
         connection.sendBinary(RelayFraming.wrap(sessionId, data))
     }
 
-    override suspend fun receive(): TransportFrame? =
-        incoming.receiveCatching().getOrNull()
+    override suspend fun receive(): TransportFrame? {
+        val frame = incoming.receiveCatching().getOrNull() ?: return null
+        if (incomingBytes.addAndGet(-frameSize(frame)) < 0L) {
+            incomingBytes.set(0L)
+        }
+        return frame
+    }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) {

@@ -29,6 +29,8 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
         const val DEFAULT_PORT = 47821
         const val DEFAULT_CONNECT_TIMEOUT_MS = 12_000
         const val MAX_FRAME_BYTES = 16 * 1024 * 1024
+        internal const val PRE_AUTH_MAX_FRAME_BYTES = 64 * 1024
+        internal const val MAX_PARALLEL_CONNECT_ATTEMPTS = 8
         internal const val HAPPY_EYEBALLS_DELAY_MS = 250L
         private const val FRAME_KIND_TEXT = 1
         private const val FRAME_KIND_BINARY = 2
@@ -72,13 +74,14 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
             require(addresses.isNotEmpty()) { "At least one address is required." }
             require(port in 1..65535) { "Port must be between 1 and 65535." }
             require(connectTimeoutMs > 0) { "Connect timeout must be positive." }
+            val bounded = addresses.take(MAX_PARALLEL_CONNECT_ATTEMPTS)
             return suspendCancellableCoroutine { continuation ->
                 val openSockets = Collections.synchronizedList(ArrayList<Socket>())
                 val finished = AtomicBoolean(false)
                 val failedCount = AtomicInteger(0)
                 val winner = AtomicReference<Socket?>(null)
                 val lastError = AtomicReference<Throwable?>(null)
-                val attemptCount = addresses.size
+                val attemptCount = bounded.size
 
                 fun closeOthers(keep: Socket?) {
                     val snapshot = synchronized(openSockets) { openSockets.toList() }
@@ -93,7 +96,7 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
                     }
                 }
 
-                addresses.forEachIndexed { index, address ->
+                bounded.forEachIndexed { index, address ->
                     val thread = Thread({
                         var socket: Socket? = null
                         try {
@@ -157,8 +160,25 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
     private val input: InputStream = socket.getInputStream()
     private val output: OutputStream = socket.getOutputStream()
 
+    @Volatile
+    private var maxReceiveFrameBytes: Int = MAX_FRAME_BYTES
+
     val remoteEndPoint: String?
         get() = socket.remoteSocketAddress?.toString()
+
+    /** Configures the socket read timeout in milliseconds (0 disables timeout). */
+    internal fun setReadTimeout(timeoutMs: Int) {
+        try {
+            socket.soTimeout = timeoutMs.coerceAtLeast(0)
+        } catch (_: IOException) {
+            // Socket may already be closed.
+        }
+    }
+
+    /** Caps accepted inbound frame payload length (used to tighten pre-auth allocation limits). */
+    internal fun setMaxReceiveFrameBytes(limit: Int) {
+        maxReceiveFrameBytes = limit.coerceIn(1024, MAX_FRAME_BYTES)
+    }
 
     override suspend fun sendText(text: String) {
         sendFrame(FRAME_KIND_TEXT, text.toByteArray(Charsets.UTF_8))
@@ -210,7 +230,7 @@ class TcpTransport private constructor(private val socket: Socket) : Transport {
             readFully(header, 1, HEADER_SIZE - 1)
             val kind = header[0].toInt() and 0xFF
             val length = ByteBuffer.wrap(header).getInt(1)
-            if (length < 0 || length > MAX_FRAME_BYTES) {
+            if (length < 0 || length > maxReceiveFrameBytes) {
                 return@withContext null
             }
             val payload = ByteArray(length)
