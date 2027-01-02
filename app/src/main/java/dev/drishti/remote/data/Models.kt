@@ -29,18 +29,29 @@ enum class AppLanguage(val label: String, val code: String) {
     }
 }
 
-/** Accent color preset used when Android dynamic color is unavailable or turned off. */
+/** Accent color preset (Bharatiya names) used when Android dynamic color is unavailable or turned off. */
 enum class AccentColor(val label: String) {
-    Indigo("Indigo"),
-    Blue("Blue"),
-    Teal("Teal"),
-    Emerald("Emerald"),
-    Rose("Rose"),
-    Amber("Amber");
+    Neel("Neel"),
+    Aasmani("Aasmani"),
+    Firozi("Firozi"),
+    Panna("Panna"),
+    Gulab("Gulab"),
+    Kesari("Kesari");
 
     companion object {
-        fun fromName(value: String?): AccentColor =
-            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: Indigo
+        fun fromName(value: String?): AccentColor {
+            val normalized = value?.trim().orEmpty()
+            entries.firstOrNull { it.name.equals(normalized, ignoreCase = true) }?.let { return it }
+            return when (normalized.lowercase()) {
+                "indigo" -> Neel
+                "blue" -> Aasmani
+                "teal" -> Firozi
+                "emerald" -> Panna
+                "rose" -> Gulab
+                "amber" -> Kesari
+                else -> Neel
+            }
+        }
     }
 }
 
@@ -318,7 +329,7 @@ data class UpdatePreferences(
 data class AppSettings(
     val controllerName: String = DEFAULT_CONTROLLER_NAME,
     val theme: ThemeMode = ThemeMode.System,
-    val accentColor: AccentColor = AccentColor.Indigo,
+    val accentColor: AccentColor = AccentColor.Neel,
     val language: AppLanguage = AppLanguage.System,
     val dynamicColor: Boolean = true,
     val stream: StreamDefaults = StreamDefaults(),

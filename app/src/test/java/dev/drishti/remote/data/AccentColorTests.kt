@@ -5,20 +5,26 @@ import org.junit.Test
 
 class AccentColorTests {
     @Test
-    fun fromNameHandlesKnownCaseInsensitiveAndFallback() {
-        assertEquals(AccentColor.Indigo, AccentColor.fromName("indigo"))
-        assertEquals(AccentColor.Blue, AccentColor.fromName("BLUE"))
-        assertEquals(AccentColor.Teal, AccentColor.fromName("Teal"))
-        assertEquals(AccentColor.Emerald, AccentColor.fromName("emerald"))
-        assertEquals(AccentColor.Rose, AccentColor.fromName("rose"))
-        assertEquals(AccentColor.Amber, AccentColor.fromName("amber"))
-        assertEquals(AccentColor.Indigo, AccentColor.fromName("unknown"))
-        assertEquals(AccentColor.Indigo, AccentColor.fromName(""))
-        assertEquals(AccentColor.Indigo, AccentColor.fromName(null))
+    fun fromNameHandlesBharatiyaPresetsLegacyAliasesAndFallback() {
+        assertEquals(AccentColor.Neel, AccentColor.fromName("neel"))
+        assertEquals(AccentColor.Aasmani, AccentColor.fromName("AASMANI"))
+        assertEquals(AccentColor.Firozi, AccentColor.fromName("Firozi"))
+        assertEquals(AccentColor.Panna, AccentColor.fromName("panna"))
+        assertEquals(AccentColor.Gulab, AccentColor.fromName("gulab"))
+        assertEquals(AccentColor.Kesari, AccentColor.fromName("kesari"))
+        assertEquals(AccentColor.Neel, AccentColor.fromName("indigo"))
+        assertEquals(AccentColor.Aasmani, AccentColor.fromName("BLUE"))
+        assertEquals(AccentColor.Firozi, AccentColor.fromName("Teal"))
+        assertEquals(AccentColor.Panna, AccentColor.fromName("emerald"))
+        assertEquals(AccentColor.Gulab, AccentColor.fromName("rose"))
+        assertEquals(AccentColor.Kesari, AccentColor.fromName("amber"))
+        assertEquals(AccentColor.Neel, AccentColor.fromName("unknown"))
+        assertEquals(AccentColor.Neel, AccentColor.fromName(""))
+        assertEquals(AccentColor.Neel, AccentColor.fromName(null))
     }
 
     @Test
-    fun defaultAppSettingsUsesIndigoAccent() {
-        assertEquals(AccentColor.Indigo, AppSettings().accentColor)
+    fun defaultAppSettingsUsesNeelAccent() {
+        assertEquals(AccentColor.Neel, AppSettings().accentColor)
     }
 }

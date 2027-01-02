@@ -27,7 +27,7 @@ private data class AccentPalette(
 )
 
 private fun paletteFor(accent: AccentColor): AccentPalette = when (accent) {
-    AccentColor.Indigo -> AccentPalette(
+    AccentColor.Neel -> AccentPalette(
         lightPrimary = Color(0xFF4F46E5),
         lightContainer = Color(0xFFE0E7FF),
         lightOnContainer = Color(0xFF1E1B4B),
@@ -39,7 +39,7 @@ private fun paletteFor(accent: AccentColor): AccentPalette = when (accent) {
         darkSecondary = Color(0xFFC4B5FD),
     )
 
-    AccentColor.Blue -> AccentPalette(
+    AccentColor.Aasmani -> AccentPalette(
         lightPrimary = Color(0xFF2563EB),
         lightContainer = Color(0xFFDBEAFE),
         lightOnContainer = Color(0xFF1E3A8A),
@@ -51,7 +51,7 @@ private fun paletteFor(accent: AccentColor): AccentPalette = when (accent) {
         darkSecondary = Color(0xFF7DD3FC),
     )
 
-    AccentColor.Teal -> AccentPalette(
+    AccentColor.Firozi -> AccentPalette(
         lightPrimary = Color(0xFF0D9488),
         lightContainer = Color(0xFFCCFBF1),
         lightOnContainer = Color(0xFF134E4A),
@@ -63,7 +63,7 @@ private fun paletteFor(accent: AccentColor): AccentPalette = when (accent) {
         darkSecondary = Color(0xFF67E8F9),
     )
 
-    AccentColor.Emerald -> AccentPalette(
+    AccentColor.Panna -> AccentPalette(
         lightPrimary = Color(0xFF059669),
         lightContainer = Color(0xFFD1FAE5),
         lightOnContainer = Color(0xFF064E3B),
@@ -75,7 +75,7 @@ private fun paletteFor(accent: AccentColor): AccentPalette = when (accent) {
         darkSecondary = Color(0xFF5EEAD4),
     )
 
-    AccentColor.Rose -> AccentPalette(
+    AccentColor.Gulab -> AccentPalette(
         lightPrimary = Color(0xFFE11D48),
         lightContainer = Color(0xFFFFE4E6),
         lightOnContainer = Color(0xFF881337),
@@ -87,7 +87,7 @@ private fun paletteFor(accent: AccentColor): AccentPalette = when (accent) {
         darkSecondary = Color(0xFFF9A8D4),
     )
 
-    AccentColor.Amber -> AccentPalette(
+    AccentColor.Kesari -> AccentPalette(
         lightPrimary = Color(0xFFD97706),
         lightContainer = Color(0xFFFEF3C7),
         lightOnContainer = Color(0xFF78350F),
@@ -156,7 +156,7 @@ private fun darkColorsFor(accent: AccentColor): ColorScheme {
 fun DrishtiTheme(
     themeMode: ThemeMode = ThemeMode.System,
     dynamicColor: Boolean = true,
-    accentColor: AccentColor = AccentColor.Indigo,
+    accentColor: AccentColor = AccentColor.Neel,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
