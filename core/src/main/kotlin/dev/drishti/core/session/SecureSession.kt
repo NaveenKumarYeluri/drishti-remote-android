@@ -60,6 +60,14 @@ class SecureSession internal constructor(
         sendPlaintext(SessionPacketCodec.encodeAudioAdpcm(adpcm))
     }
 
+    suspend fun sendMicrophoneAudio(pcm: ByteArray) {
+        sendPlaintext(SessionPacketCodec.encodeMicrophoneAudio(pcm))
+    }
+
+    suspend fun sendMicrophoneAudioAdpcm(adpcm: ByteArray) {
+        sendPlaintext(SessionPacketCodec.encodeMicrophoneAudioAdpcm(adpcm))
+    }
+
     suspend fun sendFileChunk(chunk: FileChunkPacket) {
         sendPlaintext(SessionPacketCodec.encode(chunk))
     }

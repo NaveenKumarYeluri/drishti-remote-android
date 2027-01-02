@@ -12,6 +12,8 @@ enum class PacketKind(val code: Int) {
     ClipboardImage(5),
     Audio(6),
     AudioAdpcm(7),
+    MicrophoneAudio(8),
+    MicrophoneAudioAdpcm(9),
 }
 
 data class VideoFramePacket(
@@ -134,6 +136,8 @@ sealed interface SessionPacket {
     data class FileChunk(val chunk: FileChunkPacket) : SessionPacket
     data class Audio(val pcm: ByteArray) : SessionPacket
     data class AudioAdpcm(val data: ByteArray) : SessionPacket
+    data class MicrophoneAudio(val pcm: ByteArray) : SessionPacket
+    data class MicrophoneAudioAdpcm(val data: ByteArray) : SessionPacket
 }
 
 object SessionPacketCodec {
@@ -171,6 +175,18 @@ object SessionPacketCodec {
         return wrap(PacketKind.AudioAdpcm, adpcm)
     }
 
+    fun encodeMicrophoneAudio(pcm: ByteArray): ByteArray {
+        require(AudioRules.isValidChunk(pcm)) { "Microphone audio chunk is not valid PCM." }
+        return wrap(PacketKind.MicrophoneAudio, pcm)
+    }
+
+    fun encodeMicrophoneAudioAdpcm(adpcm: ByteArray): ByteArray {
+        require(AudioAdpcmCodec.isValidEncodedChunk(adpcm)) {
+            "Microphone ADPCM chunk is not a valid compressed block."
+        }
+        return wrap(PacketKind.MicrophoneAudioAdpcm, adpcm)
+    }
+
     fun decode(plaintext: ByteArray): SessionPacket? {
         if (plaintext.isEmpty() || plaintext.size > MAX_PLAINTEXT_BYTES) {
             return null
@@ -196,6 +212,14 @@ object SessionPacketCodec {
             PacketKind.AudioAdpcm.code -> {
                 val payload = plaintext.copyOfRange(1, plaintext.size)
                 if (AudioAdpcmCodec.isValidEncodedChunk(payload)) SessionPacket.AudioAdpcm(payload) else null
+            }
+            PacketKind.MicrophoneAudio.code -> {
+                val payload = plaintext.copyOfRange(1, plaintext.size)
+                if (AudioRules.isValidChunk(payload)) SessionPacket.MicrophoneAudio(payload) else null
+            }
+            PacketKind.MicrophoneAudioAdpcm.code -> {
+                val payload = plaintext.copyOfRange(1, plaintext.size)
+                if (AudioAdpcmCodec.isValidEncodedChunk(payload)) SessionPacket.MicrophoneAudioAdpcm(payload) else null
             }
             else -> null
         }

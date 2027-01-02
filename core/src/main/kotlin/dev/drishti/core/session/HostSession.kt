@@ -159,6 +159,7 @@ class HostSession(
     private val onFileOffered: ((HostFileOfferRequest) -> Unit)? = null,
     private val audioSupported: Boolean = false,
     private val audioAdpcmSupported: Boolean = false,
+    private val microphoneSupported: Boolean = false,
     private val onChat: (String) -> Unit = {},
     private val onStreamChanged: (HostStreamConfig) -> Unit = {},
     private val onIncomingFileProgress: ((FileTransferProgress?) -> Unit)? = null,
@@ -390,7 +391,12 @@ class HostSession(
                 supportsClipboard = !viewOnly,
                 supportsFileTransfer = !viewOnly && fileReceiver != null,
                 supportsAudio = audioSupported,
-                audioCodec = if (audioSupported && audioAdpcmSupported) AudioAdpcmCodec.CODEC_ADPCM else null,
+                supportsMicrophone = microphoneSupported,
+                audioCodec = if ((audioSupported || microphoneSupported) && audioAdpcmSupported) {
+                    AudioAdpcmCodec.CODEC_ADPCM
+                } else {
+                    null
+                },
             ),
         )
     }
@@ -407,6 +413,21 @@ class HostSession(
             secure.sendAudioAdpcm(AudioAdpcmCodec.encodeChunk(pcm))
         } else {
             secure.sendAudio(pcm)
+        }
+    }
+
+    /**
+     * Sends one opt-in microphone 48 kHz/16-bit/stereo PCM chunk (packet kind 8, or ADPCM kind 9
+     * when negotiated). Invalid/oversized chunks are ignored. Available in view-only sessions.
+     */
+    suspend fun sendMicrophoneAudio(pcm: ByteArray) {
+        if (closed.get() || !microphoneSupported || !AudioRules.isValidChunk(pcm)) {
+            return
+        }
+        if (audioAdpcmSupported) {
+            secure.sendMicrophoneAudioAdpcm(AudioAdpcmCodec.encodeChunk(pcm))
+        } else {
+            secure.sendMicrophoneAudio(pcm)
         }
     }
 
