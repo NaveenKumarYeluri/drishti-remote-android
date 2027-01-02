@@ -174,6 +174,7 @@ fun ViewerScreen(
     val pendingOffer by sessionViewModel.pendingOffer.collectAsStateWithLifecycle()
     val recordingState by sessionViewModel.recordingState.collectAsStateWithLifecycle()
     val audioState by sessionViewModel.audioState.collectAsStateWithLifecycle()
+    val microphoneState by sessionViewModel.microphoneState.collectAsStateWithLifecycle()
     val chat by sessionViewModel.chat.collectAsStateWithLifecycle()
     val chatError by sessionViewModel.chatError.collectAsStateWithLifecycle()
     var chatInputFocused by remember { mutableStateOf(false) }
@@ -375,6 +376,12 @@ fun ViewerScreen(
         }
     }
 
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.microphoneMessages.collect { message ->
+            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     DisposableEffect(clipboardManager, interactive, settings.clipboardAutoSync, clipboardSupported) {
         val enabled = interactive && settings.clipboardAutoSync && clipboardSupported
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -485,6 +492,8 @@ fun ViewerScreen(
                     onToggleRecording = sessionViewModel::toggleRecording,
                     audio = audioState,
                     onToggleAudioMute = sessionViewModel::toggleAudioMute,
+                    microphone = microphoneState,
+                    onToggleMicrophoneMute = sessionViewModel::toggleMicrophoneMute,
                     hasFrame = hasFrame,
                     stats = stats,
                     latencyMs = latencyMs,
@@ -719,6 +728,8 @@ private fun ConnectedOverlay(
     onToggleRecording: () -> Unit,
     audio: AudioUiState,
     onToggleAudioMute: () -> Unit,
+    microphone: AudioUiState,
+    onToggleMicrophoneMute: () -> Unit,
     hasFrame: Boolean,
     stats: ViewerStatsSnapshot,
     latencyMs: Long?,
@@ -848,6 +859,22 @@ private fun ConnectedOverlay(
                         },
                     ) {
                         Text(audio.buttonText)
+                    }
+                }
+                if (microphone.isSupported) {
+                    val micLabel = if (microphone.isMuted) "Mic muted" else "Mic live"
+                    val micDescription = if (microphone.isMuted) {
+                        "Unmute the remote PC's microphone audio"
+                    } else {
+                        "Mute the remote PC's microphone audio"
+                    }
+                    FilledTonalButton(
+                        onClick = onToggleMicrophoneMute,
+                        modifier = Modifier.semantics {
+                            contentDescription = micDescription
+                        },
+                    ) {
+                        Text(micLabel)
                     }
                 }
                 Button(onClick = onDisconnect) {

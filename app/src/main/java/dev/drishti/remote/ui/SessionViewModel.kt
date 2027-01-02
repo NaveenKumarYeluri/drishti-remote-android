@@ -204,6 +204,13 @@ class SessionViewModel(
     val audioState: StateFlow<AudioUiState> = audioController.state
     val audioMessages: SharedFlow<String> = audioController.messages
 
+    private val microphoneController = SessionAudioController(
+        playback = AndroidAudioPlayback(),
+        audioFocus = NoOpAudioFocusManager(),
+    )
+    val microphoneState: StateFlow<AudioUiState> = microphoneController.state
+    val microphoneMessages: SharedFlow<String> = microphoneController.messages
+
     private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Idle)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
@@ -385,6 +392,10 @@ class SessionViewModel(
     /** Toggles host system audio playback mute; allowed in view-only sessions. */
     fun toggleAudioMute() {
         audioController.toggleMute()
+    }
+
+    fun toggleMicrophoneMute() {
+        microphoneController.toggleMute()
     }
 
     /**
@@ -951,6 +962,7 @@ class SessionViewModel(
         _reconnectUsesPassword.value = false
         _reconnectError.value = null
         audioController.onConnected(info.supportsAudio)
+        microphoneController.onConnected(info.supportsMicrophone)
         _uiState.value = SessionUiState.Connected(
             info = info,
             route = request.route,
@@ -1199,6 +1211,9 @@ class SessionViewModel(
             val audioCollector = launch {
                 session.audioChunks.collect { pcm -> audioController.onAudio(pcm) }
             }
+            val microphoneCollector = launch {
+                session.microphoneChunks.collect { pcm -> microphoneController.onAudio(pcm) }
+            }
             val displaysCollector = launch {
                 session.displays.collect { displays -> applyDisplaysUpdate(session, displays) }
             }
@@ -1235,6 +1250,7 @@ class SessionViewModel(
                 clipboardImageCollector.cancel()
                 chatCollector.cancel()
                 audioCollector.cancel()
+                microphoneCollector.cancel()
                 displaysCollector.cancel()
                 decoder.cancel()
                 statsTicker.cancel()
@@ -1351,6 +1367,7 @@ class SessionViewModel(
         _activeSession.value = null
         recordingManager.endSession()
         audioController.onSessionClosed()
+        microphoneController.onSessionClosed()
         stopTransferEngine()
         stopInputSender()
         _reconnectNeedsSecret.value = false
@@ -1409,6 +1426,7 @@ class SessionViewModel(
         watchJob?.cancel()
         recordingManager.dispose()
         audioController.dispose()
+        microphoneController.dispose()
         stopTransferEngine()
         stopInputSender()
         // Do not close a live controller session when only the Activity/ViewModel is destroyed:
@@ -1503,6 +1521,7 @@ class SessionViewModel(
             transportKind = reattachedKind,
         )
         audioController.onConnected(held.info.supportsAudio)
+        microphoneController.onConnected(held.info.supportsMicrophone)
         recordingManager.onConnected(held.info.hostName)
         if (reattachedKind == TransportKind.DirectUdp) {
             attachFailoverListener(session)
